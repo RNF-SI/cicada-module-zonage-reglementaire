@@ -23,9 +23,9 @@ export function renderReferentielTabs() {
 
   // Attributs & Pratiques
   const attrHtml = `
-    <h3>Attributs transversaux (${state.referentiel.attributs_transversaux.length})</h3>
-    <div class="table-wrap" style="margin-bottom:22px;">
-      <table>
+    <h3 class="ref-section-title">Attributs transversaux (${state.referentiel.attributs_transversaux.length})</h3>
+    <div class="table-container" style="margin-bottom:24px;">
+      <table class="cicada-table">
         <thead><tr><th>Attribut</th><th>Code</th><th>Valeur</th><th>Description</th></tr></thead>
         <tbody>
           ${state.referentiel.attributs_transversaux.map((a) => `
@@ -39,9 +39,9 @@ export function renderReferentielTabs() {
         </tbody>
       </table>
     </div>
-    <h3>Pratiques et modalités associées (${state.referentiel.pratiques_associees.length})</h3>
-    <div class="table-wrap">
-      <table>
+    <h3 class="ref-section-title">Pratiques et modalités associées (${state.referentiel.pratiques_associees.length})</h3>
+    <div class="table-container">
+      <table class="cicada-table">
         <thead><tr><th>Branche ZPF</th><th>Attribut</th><th>Code</th><th>Valeur</th></tr></thead>
         <tbody>
           ${state.referentiel.pratiques_associees.map((p) => `
@@ -61,8 +61,8 @@ export function renderReferentielTabs() {
   // Nomenclatures
   const nom = state.referentiel.nomenclatures;
   document.getElementById('ref-subtab-nomenclatures').innerHTML = Object.entries(nom).map(([key, items]) => `
-    <div style="margin-bottom:18px;">
-      <h3>${esc(key)} (${items.length})</h3>
+    <div class="ref-card">
+      <h3 class="ref-section-title">${esc(key)} (${items.length})</h3>
       <div style="display:flex; flex-wrap:wrap; gap:6px;">
         ${items.map((it) => `
           <span class="tag ${it.variant ? 'tag--' + it.variant : ''}" title="${esc(it.detail || '')}">
@@ -76,11 +76,11 @@ export function renderReferentielTabs() {
   // Matrice Thème <-> ZPF
   const mat = state.referentiel.matrice_theme_zpf;
   document.getElementById('ref-subtab-matrice').innerHTML = `
-    <p class="muted" style="margin-top:0;">
-      Cette matrice relie chaque thème transversal aux branches d'activités ZPF les plus susceptibles d'être visées en exception (aide à la saisie à l'Étape 4).
+    <p class="section-description">
+      Cette matrice relie chaque thème transversal aux branches d'activités ZPF les plus susceptibles d'être visées en exception (aide à la saisie des exceptions).
     </p>
-    <div class="table-wrap">
-      <table>
+    <div class="table-container">
+      <table class="cicada-table">
         <thead><tr><th>Thème transversal</th><th>Branches / activités ZPF associées</th></tr></thead>
         <tbody>
           ${Object.entries(mat).map(([theme, codes]) => `

@@ -124,6 +124,7 @@ class LayoutAndSqlTests(unittest.TestCase):
             settings.FRONTEND_DIR / 'app' / 'features' / 'zones' / 'zones.js',
             settings.FRONTEND_DIR / 'app' / 'features' / 'dispositions' / 'dispositions.js',
             settings.FRONTEND_DIR / 'app' / 'features' / 'referentiel' / 'referentiel.js',
+            settings.FRONTEND_DIR / 'assets' / 'images' / 'banner-waves.png',
             settings.FRONTEND_DIR / 'assets' / 'vendor' / 'leaflet' / 'leaflet.js',
             settings.FRONTEND_DIR / 'assets' / 'vendor' / 'leaflet-draw' / 'leaflet.draw.js',
         ]
@@ -416,6 +417,27 @@ class HttpPerTexteEnforcementTests(unittest.TestCase):
                 self._req('GET', '/_cicada/resources/autre:1', headers={'X-Cicada-Internal-Call': '1'})[0],
                 404,
             )
+
+    def test_index_renders_theme_server_side_without_flash(self) -> None:
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn.request('GET', '/?color=salmon&name=Zonages+test&icon=fi-rr-map')
+        resp = conn.getresponse()
+        body = resp.read().decode('utf-8')
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertIn('data-theme="salmon"', body)
+        self.assertNotIn('data-theme="primary"', body)
+        self.assertIn('<h1 id="hero-title">Zonages test</h1>', body)
+        self.assertIn('class="fi fi-rr-map" id="hero-subtitle-icon"', body)
+
+        # Valeur de couleur non autorisée -> reste sur primary
+        conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn2.request('GET', '/?color=invalid%22onload=1')
+        resp2 = conn2.getresponse()
+        body2 = resp2.read().decode('utf-8')
+        conn2.close()
+        self.assertEqual(resp2.status, 200)
+        self.assertIn('data-theme="primary"', body2)
 
 
 if __name__ == '__main__':

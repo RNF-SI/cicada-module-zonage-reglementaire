@@ -41,14 +41,14 @@ export function renderTextes() {
     const emptyMsg = !state.textes.length && !state.access?.has_global_access
       ? "Aucun texte réglementaire dans votre périmètre pour le moment. Enregistrez un texte ou demandez l'accès à un texte existant ci-dessous."
       : 'Aucun texte réglementaire trouvé.';
-    tbody.innerHTML = `<tr><td colspan="6" class="muted">${emptyMsg}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding:28px;">${emptyMsg}</td></tr>`;
     return;
   }
 
   const accessSourceTag = (src) => {
-    if (src === 'organisme') return '<span class="tag tag--info">Organisme gestionnaire</span>';
-    if (src === 'granted') return '<span class="tag tag--success">Accès accordé</span>';
-    if (src === 'owner') return '<span class="tag tag--primary">Créé par vous</span>';
+    if (src === 'organisme') return '<span class="tag tag--info"><i class="fi fi-rr-building"></i> Organisme gestionnaire</span>';
+    if (src === 'granted') return '<span class="tag tag--success"><i class="fi fi-rr-check"></i> Accès accordé</span>';
+    if (src === 'owner') return '<span class="tag tag--warning"><i class="fi fi-rr-star"></i> Créé par vous</span>';
     return '';
   };
 
@@ -57,51 +57,63 @@ export function renderTextes() {
       ? '<span class="tag tag--info">Permanent</span>'
       : `<span class="tag tag--warning">Temporaire${t.date_fin ? ' (fin ' + esc(t.date_fin) + ')' : ''}</span>`;
     const docLink = t.document
-      ? `<a href="./api/documents/${encodeURIComponent(t.document)}" download class="mono">Pièce jointe</a>`
+      ? `<a href="./api/documents/${encodeURIComponent(t.document)}" download><i class="fi fi-rr-clip"></i> Pièce jointe</a>`
       : '';
     const urlLink = t.url
-      ? `<a href="${esc(t.url)}" target="_blank" rel="noopener" class="mono">Lien texte</a>`
+      ? `<a href="${esc(t.url)}" target="_blank" rel="noopener"><i class="fi fi-rr-link-alt"></i> Lien officiel</a>`
       : '';
-    const links = [docLink, urlLink].filter(Boolean).join(' · ');
+    const links = [docLink, urlLink].filter(Boolean).join('');
 
     return `
       <tr>
-        <td class="mono">#${t.id_texte}</td>
-        <td>
-          <strong style="color:var(--primary);">${esc(t.nom_reglementation)}</strong>
-          <div style="margin-top:2px;">${esc(t.titre_texte)}</div>
-          <div class="muted" style="margin-top:4px;">
+        <td class="col-texte-name">
+          <div>
+            <span class="texte-id-meta">#${t.id_texte}</span>
+            <span class="texte-name">${esc(t.nom_reglementation)}</span>
+          </div>
+          <div class="texte-title">${esc(t.titre_texte)}</div>
+          <div class="texte-meta">
             ${t.type_reglementation ? esc(t.type_reglementation) : ''}
             ${t.ref ? ` · Réf. <span class="mono">${esc(t.ref)}</span>` : ''}
-            ${t.id_site ? ` · Site ${state.cicadaSitesById[t.id_site] ? esc(state.cicadaSitesById[t.id_site].nom_site) + ' (#' + t.id_site + ')' : '#' + t.id_site}` : ''}
+            ${t.id_site ? ` · Site ${state.cicadaSitesById[t.id_site] ? esc(state.cicadaSitesById[t.id_site].nom_site) : '#' + t.id_site}` : ''}
             ${t.id_texte_modifie ? ` · Modifie texte #${t.id_texte_modifie}` : ''}
           </div>
-          ${links ? `<div style="margin-top:4px;">${links}</div>` : ''}
+          ${links ? `<div class="texte-links">${links}</div>` : ''}
         </td>
-        <td>
+        <td class="col-texte-forme">
           <div><strong>${esc(t.type_texte || '—')}</strong></div>
           <div class="muted">${esc(t.autorite || '—')}</div>
           ${t.date_entree_vigueur ? `<div class="muted">Vigueur : ${esc(t.date_entree_vigueur)}</div>` : ''}
         </td>
-        <td>
-          <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
+        <td class="col-texte-statut">
+          <div class="cell-stack">
             ${statutTag(t.statut_texte)}
             ${permTag}
             ${accessSourceTag(t.access_source)}
             ${t.periode ? `<span class="muted">${esc(t.periode)}</span>` : ''}
           </div>
         </td>
-        <td>
+        <td class="col-texte-stats">
           <div><strong>${t.nb_zones}</strong> zone(s)</div>
           <div><strong>${t.nb_dispositions}</strong> disposition(s)</div>
           ${t.auteur_saisie ? `<div class="muted">Par ${esc(t.auteur_saisie)}</div>` : ''}
         </td>
-        <td>
-          <div style="display:flex; flex-wrap:wrap; gap:6px;">
-            <button type="button" class="btn btn-secondary btn-sm" data-open-zones="${t.id_texte}">Zones</button>
-            <button type="button" class="btn btn-primary btn-sm" data-open-disps="${t.id_texte}">Dispositions</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-edit-texte="${t.id_texte}">Modifier</button>
-            <button type="button" class="btn btn-danger btn-sm" data-del-texte="${t.id_texte}">Suppr.</button>
+        <td class="col-actions">
+          <div class="actions-content">
+            <button type="button" class="btn-action" data-open-zones="${t.id_texte}" title="Voir les zones géographiques">
+              <span>Zones</span>
+              <i class="fi fi-rr-map" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="btn-action" data-open-disps="${t.id_texte}" title="Voir les dispositions">
+              <span>Dispositions</span>
+              <i class="fi fi-rr-eye" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="btn-icon-only" data-edit-texte="${t.id_texte}" title="Modifier le texte" aria-label="Modifier le texte">
+              <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="btn-icon-only btn-icon-only--danger" data-del-texte="${t.id_texte}" title="Supprimer le texte" aria-label="Supprimer le texte">
+              <i class="fi fi-rr-trash" aria-hidden="true"></i>
+            </button>
           </div>
         </td>
       </tr>
@@ -193,13 +205,18 @@ function setupDocDropzone() {
 export function showTextesList() {
   document.getElementById('textes-list-view').style.display = 'block';
   document.getElementById('texte-form-view').style.display = 'none';
+  if (actions.setHeroFormMode) actions.setHeroFormMode(null);
 }
 
 export function openTexteForm(t) {
   document.getElementById('form-texte').reset();
-  document.getElementById('page-texte-title').textContent = t
+  const formTitle = t
     ? `Modifier le texte #${t.id_texte} — ${t.nom_reglementation}`
     : 'Enregistrer un texte réglementaire';
+  document.getElementById('page-texte-title').textContent = formTitle;
+  if (actions.setHeroFormMode) {
+    actions.setHeroFormMode(t ? t.nom_reglementation : 'Enregistrer un texte réglementaire');
+  }
   document.getElementById('t-id').value = t ? t.id_texte : '';
   document.getElementById('t-nom').value = t ? t.nom_reglementation : '';
   document.getElementById('t-titre').value = t ? t.titre_texte : '';

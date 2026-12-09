@@ -4,6 +4,7 @@ Vues et serveur HTTP du module Docker CICADA « Zonages réglementaires ».
 from __future__ import annotations
 
 import base64
+import html
 import json
 import mimetypes
 import re
@@ -28,6 +29,8 @@ from config import settings
 from . import geo_utils, repository, seed, services_export
 
 LOCK = threading.Lock()
+VALID_THEMES = frozenset({'primary', 'terra-cotta', 'salmon', 'yellow'})
+RE_SAFE_ICON = re.compile(r'^fi-rr-[a-z0-9-]+$')
 
 
 class ZonagesHandler(BaseHTTPRequestHandler):
@@ -121,6 +124,40 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _serve_index(self, qs: dict[str, list[str]]) -> None:
+        target = (settings.FRONTEND_DIR / 'index.html').resolve()
+        if not target.is_file():
+            self._send_json({'detail': 'Fichier statique introuvable.'}, code=404)
+            return
+        content = target.read_text(encoding='utf-8')
+        color = ((qs.get('color') or [''])[0] or '').strip()
+        if color in VALID_THEMES:
+            content = content.replace('data-theme="primary"', f'data-theme="{color}"', 1)
+        name = ((qs.get('name') or [''])[0] or '').strip()[:100]
+        if name:
+            safe_name = html.escape(name, quote=True)
+            content = content.replace(
+                '<title>Zonages réglementaires — CICADA</title>',
+                f'<title>{safe_name} — CICADA</title>',
+                1,
+            ).replace(
+                'id="breadcrumb-root-label">Zonages réglementaires</span>',
+                f'id="breadcrumb-root-label">{safe_name}</span>',
+                1,
+            ).replace(
+                'id="hero-title">Zonages réglementaires</h1>',
+                f'id="hero-title">{safe_name}</h1>',
+                1,
+            )
+        icon = ((qs.get('icon') or [''])[0] or '').strip()
+        if RE_SAFE_ICON.match(icon):
+            content = content.replace(
+                'class="fi fi-rr-layers" id="hero-subtitle-icon"',
+                f'class="fi {icon}" id="hero-subtitle-icon"',
+                1,
+            )
+        self._send_bytes(content.encode('utf-8'), 'text/html; charset=utf-8', code=200)
+
     def _serve_static(self, rel_path: str) -> None:
         clean = unquote(rel_path).lstrip('/')
         target = (settings.FRONTEND_DIR / clean).resolve()
@@ -200,7 +237,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             return
 
         if path == '/':
-            self._serve_static('index.html')
+            self._serve_index(qs)
             return
 
         if path.startswith('/static/'):

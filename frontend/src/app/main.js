@@ -11,10 +11,88 @@ import { renderTextes, setupTextesEvents, showTextesList } from './features/text
 import { ensureZonesMap, renderZonesList, renderZonesOnMap, setupZonesEvents } from './features/zones/zones.js';
 import { closeModal, confirmDialog, esc, fillSelect, showToast } from './shared/ui.js';
 
+const VALID_THEMES = new Set(['primary', 'terra-cotta', 'salmon', 'yellow']);
+let moduleTitle = 'Zonages réglementaires';
+
+function isEmbeddedInCicada() {
+  return Boolean(window.parent && window.parent !== window);
+}
+
+function applyHostThemeFromQuery() {
+  const params = new URLSearchParams(window.location.search);
+  const color = (params.get('color') || '').trim();
+  if (VALID_THEMES.has(color)) {
+    document.documentElement.dataset.theme = color;
+    document.body.dataset.theme = color;
+  }
+  const name = (params.get('name') || '').trim();
+  if (name) {
+    moduleTitle = name;
+    document.getElementById('hero-title').textContent = name;
+    document.getElementById('breadcrumb-root-label').textContent = name;
+    document.title = `${name} — CICADA`;
+  }
+  const icon = (params.get('icon') || '').trim();
+  if (/^fi-rr-[a-z0-9-]+$/.test(icon)) {
+    const iconEl = document.getElementById('hero-subtitle-icon');
+    if (iconEl) iconEl.className = `fi ${icon}`;
+  }
+}
+
+function updateHeroActionsForTab(tabName, isFormOpen = false) {
+  const btnTexte = document.getElementById('btn-new-texte');
+  const btnZone = document.getElementById('btn-new-zone');
+  const btnDisp = document.getElementById('btn-new-disp');
+  if (btnTexte) btnTexte.style.display = !isFormOpen && tabName === 'textes' ? 'inline-flex' : 'none';
+  if (btnZone) btnZone.style.display = !isFormOpen && tabName === 'zones' ? 'inline-flex' : 'none';
+  if (btnDisp) btnDisp.style.display = !isFormOpen && tabName === 'dispositions' ? 'inline-flex' : 'none';
+}
+
+function setHeroFormMode(formTitle = null) {
+  const tabsBar = document.getElementById('module-tabs-bar');
+  const rootLabel = document.getElementById('breadcrumb-root-label');
+  const subSep = document.getElementById('breadcrumb-sub-sep');
+  const subLabel = document.getElementById('breadcrumb-sub-label');
+  const heroTitle = document.getElementById('hero-title');
+
+  if (formTitle) {
+    if (tabsBar) tabsBar.style.display = 'none';
+    if (rootLabel) {
+      rootLabel.className = 'breadcrumb-link';
+      rootLabel.setAttribute('role', 'button');
+      rootLabel.setAttribute('tabindex', '0');
+    }
+    if (subSep) subSep.style.display = 'inline-flex';
+    if (subLabel) {
+      subLabel.style.display = 'inline';
+      subLabel.textContent = formTitle;
+    }
+    if (heroTitle) heroTitle.textContent = formTitle;
+    updateHeroActionsForTab(state.activeTab, true);
+  } else {
+    if (tabsBar) tabsBar.style.display = 'flex';
+    if (rootLabel) {
+      rootLabel.className = 'breadcrumb-current';
+      rootLabel.removeAttribute('role');
+      rootLabel.removeAttribute('tabindex');
+    }
+    if (subSep) subSep.style.display = 'none';
+    if (subLabel) {
+      subLabel.style.display = 'none';
+      subLabel.textContent = '';
+    }
+    if (heroTitle) heroTitle.textContent = moduleTitle;
+    updateHeroActionsForTab(state.activeTab, false);
+  }
+}
+
 async function init() {
+  applyHostThemeFromQuery();
+
   registerActions({
     refreshAllData,
     switchTab,
+    setHeroFormMode,
     openZonesForTexte: (texteId) => {
       document.getElementById('zone-filter-texte').value = texteId;
       switchTab('zones');
@@ -53,6 +131,10 @@ async function init() {
 
     const resetDemoBtn = document.getElementById('btn-reset-demo');
     if (resetDemoBtn) resetDemoBtn.style.display = state.access.is_super_admin ? 'inline-flex' : 'none';
+    const adminModulesBtn = document.getElementById('btn-admin-modules');
+    if (adminModulesBtn) {
+      adminModulesBtn.style.display = state.access.is_super_admin && isEmbeddedInCicada() ? 'inline-flex' : 'none';
+    }
 
     populateStaticSelects();
     populateCicadaSiteControls();
@@ -99,18 +181,19 @@ function renderContext() {
   document.getElementById('ctx-user').textContent = ctx.user_name || 'Utilisateur local';
   const badge = document.getElementById('ctx-bridge-badge');
   if (state.cicadaBridgeAvailable) {
-    badge.className = 'tag tag--primary';
-    badge.textContent = `Noyau CICADA (lecture seule) : ${state.cicadaSites.length} site(s) · ${state.cicadaPlans.length} plan(s)`;
+    badge.className = 'tag tag--success';
+    badge.textContent = `Noyau CICADA connecté · ${state.cicadaSites.length} site(s) · ${state.cicadaPlans.length} plan(s)`;
   } else {
     badge.className = 'tag tag--info';
-    badge.textContent = 'Base module autonome (hors pont CICADA)';
+    badge.textContent = 'Base module autonome';
   }
   document.getElementById('ctx-meta').textContent =
-    `Conteneur : ${ctx.hostname} · Préfixe : ${ctx.base_path} · ${ctx.isolation_notice}`;
+    `${ctx.stats.nb_exceptions} exception(s) · PostgreSQL / PostGIS · Standard ZPF`;
   document.getElementById('kpi-textes').textContent = ctx.stats.nb_textes;
   document.getElementById('kpi-zones').textContent = ctx.stats.nb_zones;
   document.getElementById('kpi-dispositions').textContent = ctx.stats.nb_dispositions;
-  document.getElementById('kpi-exceptions').textContent = ctx.stats.nb_exceptions;
+  const kpiExc = document.getElementById('kpi-exceptions');
+  if (kpiExc) kpiExc.textContent = ctx.stats.nb_exceptions;
   document.getElementById('kpi-zpf').textContent = ctx.stats.nb_activites_zpf;
 }
 
@@ -187,13 +270,18 @@ function switchTab(tabName) {
   state.activeTab = tabName;
   if (tabName === 'textes') {
     showTextesList();
+  } else {
+    setHeroFormMode(null);
   }
   document.querySelectorAll('.tab-btn').forEach((b) => {
-    b.classList.toggle('active', b.dataset.tab === tabName);
+    const isActive = b.dataset.tab === tabName;
+    b.classList.toggle('active', isActive);
+    b.setAttribute('aria-selected', String(isActive));
   });
   document.querySelectorAll('.tab-panel').forEach((p) => {
     p.classList.toggle('active', p.id === `tab-${tabName}`);
   });
+  updateHeroActionsForTab(tabName, false);
   if (tabName === 'zones') {
     setTimeout(() => {
       ensureZonesMap();
@@ -204,6 +292,68 @@ function switchTab(tabName) {
 }
 
 function setupEvents() {
+  // Fil d'Ariane : retour accueil CICADA
+  const homeBtn = document.getElementById('btn-breadcrumb-home');
+  if (homeBtn) {
+    homeBtn.addEventListener('click', () => {
+      if (isEmbeddedInCicada()) {
+        window.parent.postMessage({ type: 'cicada:module:navigate-home' }, window.location.origin);
+      } else {
+        switchTab('textes');
+      }
+    });
+  }
+
+  // Clic sur la racine du fil d'Ariane quand on est dans le formulaire
+  const rootLabel = document.getElementById('breadcrumb-root-label');
+  if (rootLabel) {
+    const goBackList = () => {
+      if (rootLabel.classList.contains('breadcrumb-link')) {
+        showTextesList();
+      }
+    };
+    rootLabel.addEventListener('click', goBackList);
+    rootLabel.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        goBackList();
+      }
+    });
+  }
+
+  // Menu déroulant Exporter
+  const exportDd = document.getElementById('export-dropdown');
+  const exportToggle = document.getElementById('btn-export-toggle');
+  if (exportDd && exportToggle) {
+    exportToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = exportDd.classList.toggle('open');
+      exportToggle.setAttribute('aria-expanded', String(open));
+    });
+    document.addEventListener('click', (e) => {
+      if (!exportDd.contains(e.target)) {
+        exportDd.classList.remove('open');
+        exportToggle.setAttribute('aria-expanded', 'false');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        exportDd.classList.remove('open');
+        exportToggle.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  // Raccourci Administration > Modules (super admin)
+  const adminModulesBtn = document.getElementById('btn-admin-modules');
+  if (adminModulesBtn) {
+    adminModulesBtn.addEventListener('click', () => {
+      if (isEmbeddedInCicada()) {
+        window.parent.postMessage({ type: 'cicada:module:navigate-admin-modules' }, window.location.origin);
+      }
+    });
+  }
+
   // Onglets principaux
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));

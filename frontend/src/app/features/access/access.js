@@ -17,15 +17,16 @@ function formatDateTime(iso) {
 
 function accessStatusTag(status) {
   const map = {
-    pending: { cls: 'tag--warning', label: 'En attente de validation' },
-    approved: { cls: 'tag--success', label: 'Accès accordé' },
-    rejected: { cls: 'tag--danger', label: 'Demande refusée' },
-    cancelled: { cls: 'tag--neutral', label: 'Demande annulée' },
-    expired: { cls: 'tag--neutral', label: 'Demande expirée' },
-    none: { cls: 'tag--info', label: 'Accès sur demande' },
+    pending: { cls: 'tag--warning', icon: 'fi-rr-edit', label: 'En attente de validation' },
+    approved: { cls: 'tag--success', icon: 'fi-rr-check', label: 'Accès accordé' },
+    rejected: { cls: 'tag--danger', icon: 'fi-rr-cross', label: 'Demande refusée' },
+    cancelled: { cls: 'tag--neutral', icon: 'fi-rr-cross', label: 'Demande annulée' },
+    expired: { cls: 'tag--neutral', icon: 'fi-rr-clock', label: 'Demande expirée' },
+    none: { cls: 'tag--info', icon: 'fi-rr-lock', label: 'Accès sur demande' },
   };
-  const cfg = map[status] || { cls: 'tag--neutral', label: status || 'Inconnu' };
-  return `<span class="tag ${cfg.cls}">${esc(cfg.label)}</span>`;
+  const cfg = map[status] || { cls: 'tag--neutral', icon: '', label: status || 'Inconnu' };
+  const iconHtml = cfg.icon ? `<i class="fi ${cfg.icon}" aria-hidden="true"></i>` : '';
+  return `<span class="tag ${cfg.cls}">${iconHtml}${esc(cfg.label)}</span>`;
 }
 
 function isEmbeddedInCicada() {
@@ -117,16 +118,16 @@ export function renderTexteAccessSections() {
     const tbody = document.getElementById('pending-textes-tbody');
     tbody.innerHTML = pending.map((t) => `
       <tr>
-        <td class="mono">#${t.id_texte}</td>
         <td>
-          <strong style="color:var(--primary);">${esc(t.nom_reglementation)}</strong>
-          ${t.in_user_organisme ? ' <span class="tag tag--primary">Votre organisme</span>' : ''}
-          <div class="muted" style="margin-top:2px;">
-            ${t.type_reglementation ? esc(t.type_reglementation) : ''}
-            ${t.id_site ? `${t.type_reglementation ? ' · ' : ''}Site ${t.nom_site ? esc(t.nom_site) + ' (#' + t.id_site + ')' : '#' + t.id_site}` : ''}
+          <div>
+            <span class="texte-id-meta">#${t.id_texte}</span>
+            <span class="texte-name">${esc(t.nom_reglementation)}</span>
+            ${t.in_user_organisme ? ' <span class="tag tag--info">Votre organisme</span>' : ''}
           </div>
-          <div class="muted" style="margin-top:2px;">
-            ${t.nb_zones} zone(s) · ${t.nb_dispositions} disposition(s)
+          <div class="texte-meta">
+            ${t.type_reglementation ? esc(t.type_reglementation) : ''}
+            ${t.id_site ? `${t.type_reglementation ? ' · ' : ''}Site ${t.nom_site ? esc(t.nom_site) : '#' + t.id_site}` : ''}
+            · ${t.nb_zones} zone(s) · ${t.nb_dispositions} disposition(s)
           </div>
         </td>
         <td>
@@ -138,9 +139,9 @@ export function renderTexteAccessSections() {
           ${t.justification ? `<div class="muted" style="margin-top:2px;">« ${esc(t.justification)} »</div>` : ''}
         </td>
         <td>
-          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+          <div class="actions-content" style="justify-content:flex-start;">
             ${accessStatusTag('pending')}
-            ${isEmbeddedInCicada() ? '<button type="button" class="btn btn-ghost btn-sm" data-open-my-requests="1">Voir dans Mes demandes</button>' : ''}
+            ${isEmbeddedInCicada() ? '<button type="button" class="btn-action" data-open-my-requests="1"><span>Mes demandes</span><i class="fi fi-rr-arrow-right" aria-hidden="true"></i></button>' : ''}
           </div>
         </td>
       </tr>
@@ -172,7 +173,7 @@ function renderOtherTextesTable() {
   document.getElementById('other-textes-count').textContent = String(list.length);
   const tbody = document.getElementById('other-textes-tbody');
   if (!list.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="muted">Aucun autre texte réglementaire ne correspond à votre recherche.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="muted" style="text-align:center; padding:24px;">Aucun autre texte réglementaire ne correspond à votre recherche.</td></tr>';
     return;
   }
 
@@ -189,13 +190,15 @@ function renderOtherTextesTable() {
 
     return `
       <tr>
-        <td class="mono">#${t.id_texte}</td>
         <td>
-          <strong style="color:var(--primary);">${esc(t.nom_reglementation)}</strong>
-          ${t.in_user_organisme ? ' <span class="tag tag--primary">Votre organisme</span>' : ''}
-          <div class="muted" style="margin-top:2px;">
+          <div>
+            <span class="texte-id-meta">#${t.id_texte}</span>
+            <span class="texte-name">${esc(t.nom_reglementation)}</span>
+            ${t.in_user_organisme ? ' <span class="tag tag--info">Votre organisme</span>' : ''}
+          </div>
+          <div class="texte-meta">
             ${t.type_reglementation ? esc(t.type_reglementation) : ''}
-            ${t.id_site ? `${t.type_reglementation ? ' · ' : ''}Site ${t.nom_site ? esc(t.nom_site) + ' (#' + t.id_site + ')' : '#' + t.id_site}` : ''}
+            ${t.id_site ? `${t.type_reglementation ? ' · ' : ''}Site ${t.nom_site ? esc(t.nom_site) : '#' + t.id_site}` : ''}
           </div>
         </td>
         <td>
@@ -207,11 +210,12 @@ function renderOtherTextesTable() {
           <div class="muted">${t.nb_dispositions} disposition(s)</div>
         </td>
         <td>${statutTag(t.statut_texte)}</td>
-        <td>
+        <td class="col-actions">
           ${prevBadge}
           ${commentHtml}
-          <button type="button" class="btn btn-primary btn-sm" data-request-texte-access="${t.id_texte}">
-            ${esc(btnLabel)}
+          <button type="button" class="btn btn-secondary btn-sm" data-request-texte-access="${t.id_texte}">
+            <i class="fi fi-rr-lock" aria-hidden="true"></i>
+            <span>${esc(btnLabel)}</span>
           </button>
         </td>
       </tr>

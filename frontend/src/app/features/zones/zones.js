@@ -105,12 +105,19 @@ export function renderZonesList() {
         <div style="display:flex; flex-wrap:wrap; gap:4px; margin:6px 0;">
           ${textesBadges || '<span class="muted">Non rattachée à un texte</span>'}
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+        <div class="zone-item-footer">
           <span class="muted">${z.nb_dispositions} disposition(s)${z.surface_ha ? ` · ${z.surface_ha} ha` : ''}</span>
-          <div style="display:flex; gap:6px;">
-            <button type="button" class="btn btn-secondary btn-sm" data-zone-disps="${z.id_zone}">Dispositions</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-edit-zone="${z.id_zone}">Modifier</button>
-            <button type="button" class="btn btn-danger btn-sm" data-del-zone="${z.id_zone}">Suppr.</button>
+          <div class="actions-content">
+            <button type="button" class="btn-action" data-zone-disps="${z.id_zone}" title="Voir les dispositions de cette zone">
+              <span>Dispositions</span>
+              <i class="fi fi-rr-eye" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="btn-icon-only" data-edit-zone="${z.id_zone}" title="Modifier la zone" aria-label="Modifier la zone">
+              <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="btn-icon-only btn-icon-only--danger" data-del-zone="${z.id_zone}" title="Supprimer la zone" aria-label="Supprimer la zone">
+              <i class="fi fi-rr-trash" aria-hidden="true"></i>
+            </button>
           </div>
         </div>
       </div>

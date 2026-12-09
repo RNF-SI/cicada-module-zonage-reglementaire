@@ -85,17 +85,18 @@ export function regimeTag(regime) {
 
 export function statutTag(statut) {
   const map = {
-    'En vigueur': 'success',
-    'Modifié': 'info',
-    'Non en vigueur': 'warning',
-    'Suspendu': 'warning',
-    'Codifié': 'info',
-    'Annulé en partie': 'salmon',
-    'Annulé': 'danger',
-    'Abrogé': 'neutral',
+    'En vigueur': { v: 'success', icon: 'fi-rr-check' },
+    'Modifié': { v: 'info', icon: 'fi-rr-file-check' },
+    'Non en vigueur': { v: 'warning', icon: 'fi-rr-edit' },
+    'Suspendu': { v: 'warning', icon: 'fi-rr-edit' },
+    'Codifié': { v: 'info', icon: 'fi-rr-file-check' },
+    'Annulé en partie': { v: 'salmon', icon: 'fi-rr-exclamation' },
+    'Annulé': { v: 'danger', icon: 'fi-rr-cross' },
+    'Abrogé': { v: 'neutral', icon: 'fi-rr-box' },
   };
-  const v = map[statut] || 'neutral';
-  return `<span class="tag tag--${v}">${esc(statut)}</span>`;
+  const cfg = map[statut] || { v: 'neutral', icon: '' };
+  const iconHtml = cfg.icon ? `<i class="fi ${cfg.icon}" aria-hidden="true"></i>` : '';
+  return `<span class="tag tag--${cfg.v}">${iconHtml}${esc(statut)}</span>`;
 }
 
 export function porteeLabel(typePortee, codePortee) {

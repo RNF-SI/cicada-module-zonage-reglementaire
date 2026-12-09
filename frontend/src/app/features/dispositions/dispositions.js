@@ -123,10 +123,14 @@ export function renderDispositions() {
         </div>
         <div class="disp-actions">
           ${!isException
-            ? `<button type="button" class="btn btn-terra btn-sm" data-add-exc="${d.id_disposition}">+ Exception</button>`
+            ? `<button type="button" class="btn btn-terra btn-sm" data-add-exc="${d.id_disposition}"><i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception</button>`
             : ''}
-          <button type="button" class="btn btn-ghost btn-sm" data-edit-disp="${d.id_disposition}">Modifier</button>
-          <button type="button" class="btn btn-danger btn-sm" data-del-disp="${d.id_disposition}">Suppr.</button>
+          <button type="button" class="btn-icon-only" data-edit-disp="${d.id_disposition}" title="Modifier la disposition" aria-label="Modifier la disposition">
+            <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="btn-icon-only btn-icon-only--danger" data-del-disp="${d.id_disposition}" title="Supprimer la disposition" aria-label="Supprimer la disposition">
+            <i class="fi fi-rr-trash" aria-hidden="true"></i>
+          </button>
         </div>
       </div>
     `;
