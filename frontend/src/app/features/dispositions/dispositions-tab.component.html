@@ -1,0 +1,274 @@
+<div class="content-section">
+  <div class="toolbar">
+    <div class="search-bar">
+      <i class="fi fi-rr-search search-bar__icon" aria-hidden="true"></i>
+      <input
+        type="search"
+        class="search-bar__input"
+        placeholder="Filtrer verbatim, article, code, condition…"
+        aria-label="Rechercher une disposition"
+        [ngModel]="filterQuery()"
+        (ngModelChange)="filterQuery.set($event)"
+      />
+    </div>
+
+    <div class="toolbar-filters">
+      <select
+        class="filter-select"
+        aria-label="Filtrer par texte"
+        [ngModel]="store.dispFilterTexteId()"
+        (ngModelChange)="store.dispFilterTexteId.set($event)"
+      >
+        <option value="">Tous les textes</option>
+        @for (t of store.textes(); track t.id_texte) {
+          <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+        }
+      </select>
+
+      <select
+        class="filter-select"
+        aria-label="Filtrer par zone"
+        [ngModel]="store.dispFilterZoneId()"
+        (ngModelChange)="store.dispFilterZoneId.set($event)"
+      >
+        <option value="">Toutes les zones</option>
+        @for (z of store.zones(); track z.id_zone) {
+          <option [value]="'' + z.id_zone">#{{ z.id_zone }} — {{ z.nom_zone }}</option>
+        }
+      </select>
+
+      <select
+        class="filter-select"
+        aria-label="Filtrer par type de portée"
+        [ngModel]="filterPortee()"
+        (ngModelChange)="filterPortee.set($event)"
+      >
+        <option value="">Toutes les portées</option>
+        <option value="Activité">Activité (ZPF)</option>
+        <option value="Thème">Thème transversal</option>
+        <option value="Texte">Texte général</option>
+      </select>
+
+      <select
+        class="filter-select"
+        aria-label="Filtrer par régime"
+        [ngModel]="filterRegime()"
+        (ngModelChange)="filterRegime.set($event)"
+      >
+        <option value="">Tous les régimes</option>
+        @for (r of store.referentiel()?.nomenclatures?.REGIME ?? []; track r.code) {
+          <option [value]="r.code">{{ r.label }}</option>
+        }
+      </select>
+    </div>
+  </div>
+
+  @if (validSelectedParentIds().length >= 2) {
+    <div class="selection-bar">
+      <div>
+        <strong>{{ validSelectedParentIds().length }}</strong> règle(s) mère(s) sélectionnée(s) — idéal pour appliquer une même exception à plusieurs thèmes/activités.
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button
+          type="button"
+          class="btn btn-terra btn-sm"
+          (click)="openMultiParentExceptionModal()"
+        >
+          + Créer une exception commune
+        </button>
+        <button
+          type="button"
+          class="btn btn-ghost-on-dark btn-sm"
+          (click)="clearSelection()"
+        >
+          Effacer
+        </button>
+      </div>
+    </div>
+  }
+
+  <div>
+    @if (visibleGroups().length === 0) {
+      <div class="empty-box">Aucune disposition ne correspond aux filtres courants.</div>
+    } @else {
+      @for (group of visibleGroups(); track group.root.id_disposition) {
+        <div class="disp-group">
+          <!-- Règle mère -->
+          @let d = group.root;
+          <div class="disp-row">
+            <div>
+              <input
+                type="checkbox"
+                class="parent-select-cb"
+                title="Sélectionner pour créer une exception commune"
+                [checked]="isParentSelected(d.id_disposition)"
+                (change)="toggleParentSelection(d.id_disposition, $any($event.target).checked)"
+              />
+            </div>
+
+            <div>
+              <div class="disp-meta">
+                <span class="mono" style="color:var(--gray-dark);">#{{ d.id_disposition }}</span>
+                @if (d.article) {
+                  <span class="tag tag--primary">{{ d.article }}</span>
+                }
+                <span class="tag tag--info">{{ d.type_portee }}</span>
+                <strong>{{ store.porteeLabel(d.type_portee, d.code_portee) }}</strong>
+                <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
+                @if (!store.dispFilterTexteId() && texteName(d.id_texte); as tName) {
+                  <span class="muted">· {{ tName }}</span>
+                }
+              </div>
+
+              @if (d.verbatim) {
+                <div class="disp-verbatim">« {{ d.verbatim }} »</div>
+              }
+
+              @if (d.attributs.length > 0 || d.zones.length > 0) {
+                <div class="disp-meta" style="margin-top:6px;">
+                  @for (a of d.attributs; track a.code) {
+                    <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
+                  }
+                  @for (z of d.zones; track z.id_zone) {
+                    <span class="tag">{{ z.nom_zone }}</span>
+                  }
+                </div>
+              }
+
+              @if (d.condition_temporelle || d.condition_quantitative || d.condition_autre) {
+                <div class="disp-conditions">
+                  @if (d.condition_temporelle) {
+                    <span><strong>Période :</strong> {{ d.condition_temporelle }}</span>
+                  }
+                  @if (d.condition_quantitative) {
+                    <span><strong>Quantité :</strong> {{ d.condition_quantitative }}</span>
+                  }
+                  @if (d.condition_autre) {
+                    <span><strong>Autre :</strong> {{ d.condition_autre }}</span>
+                  }
+                </div>
+              }
+            </div>
+
+            <div class="disp-actions">
+              <button
+                type="button"
+                class="btn btn-terra btn-sm"
+                (click)="openModal({ parent: d })"
+              >
+                <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
+              </button>
+              <button
+                type="button"
+                class="btn-icon-only"
+                title="Modifier la disposition"
+                aria-label="Modifier la disposition"
+                (click)="openModal({ disposition: d })"
+              >
+                <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+              </button>
+              <button
+                type="button"
+                class="btn-icon-only btn-icon-only--danger"
+                title="Supprimer la disposition"
+                aria-label="Supprimer la disposition"
+                (click)="deleteDisposition(d)"
+              >
+                <i class="fi fi-rr-trash" aria-hidden="true"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Exceptions rattachées -->
+          @for (k of group.kids; track k.id_disposition) {
+            <div class="disp-row disp-row--exception">
+              <div>
+                <span
+                  title="Exception rattachée à la règle mère"
+                  style="color:var(--terra-cotta); font-weight:800;"
+                >
+                  ↳
+                </span>
+              </div>
+
+              <div>
+                <div class="disp-meta">
+                  <span class="mono" style="color:var(--gray-dark);">#{{ k.id_disposition }}</span>
+                  <span class="tag tag--terra">Exception (parent #{{ k.id_disposition_parente }})</span>
+                  @if (k.article) {
+                    <span class="tag tag--primary">{{ k.article }}</span>
+                  }
+                  <span class="tag tag--info">{{ k.type_portee }}</span>
+                  <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
+                  <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
+                  @if (!store.dispFilterTexteId() && texteName(k.id_texte); as kTName) {
+                    <span class="muted">· {{ kTName }}</span>
+                  }
+                </div>
+
+                @if (k.verbatim) {
+                  <div class="disp-verbatim">« {{ k.verbatim }} »</div>
+                }
+
+                @if (k.attributs.length > 0 || k.zones.length > 0) {
+                  <div class="disp-meta" style="margin-top:6px;">
+                    @for (a of k.attributs; track a.code) {
+                      <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
+                    }
+                    @for (z of k.zones; track z.id_zone) {
+                      <span class="tag">{{ z.nom_zone }}</span>
+                    }
+                  </div>
+                }
+
+                @if (k.condition_temporelle || k.condition_quantitative || k.condition_autre) {
+                  <div class="disp-conditions">
+                    @if (k.condition_temporelle) {
+                      <span><strong>Période :</strong> {{ k.condition_temporelle }}</span>
+                    }
+                    @if (k.condition_quantitative) {
+                      <span><strong>Quantité :</strong> {{ k.condition_quantitative }}</span>
+                    }
+                    @if (k.condition_autre) {
+                      <span><strong>Autre :</strong> {{ k.condition_autre }}</span>
+                    }
+                  </div>
+                }
+              </div>
+
+              <div class="disp-actions">
+                <button
+                  type="button"
+                  class="btn-icon-only"
+                  title="Modifier la disposition"
+                  aria-label="Modifier la disposition"
+                  (click)="openModal({ disposition: k })"
+                >
+                  <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon-only btn-icon-only--danger"
+                  title="Supprimer la disposition"
+                  aria-label="Supprimer la disposition"
+                  (click)="deleteDisposition(k)"
+                >
+                  <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                </button>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    }
+  </div>
+</div>
+
+@if (modalContext(); as ctx) {
+  <app-disposition-modal
+    [context]="ctx"
+    [defaultTexteId]="store.dispFilterTexteId()"
+    (closed)="closeModal()"
+    (saved)="onModalSaved($event)"
+  />
+}

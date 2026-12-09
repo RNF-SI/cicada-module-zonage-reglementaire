@@ -1,0 +1,211 @@
+@if (!formOpen()) {
+  <div class="content-section">
+    <div class="toolbar">
+      <div class="search-bar">
+        <i class="fi fi-rr-search search-bar__icon" aria-hidden="true"></i>
+        <input
+          type="search"
+          class="search-bar__input"
+          placeholder="Rechercher par nom, titre, référence NOR, autorité…"
+          aria-label="Rechercher un texte réglementaire"
+          [ngModel]="filterQuery()"
+          (ngModelChange)="filterQuery.set($event)"
+        />
+      </div>
+
+      <div class="toolbar-filters">
+        <select
+          class="filter-select"
+          aria-label="Filtrer par statut"
+          [ngModel]="filterStatut()"
+          (ngModelChange)="filterStatut.set($event)"
+        >
+          <option value="">Tous les statuts</option>
+          @for (item of store.referentiel()?.nomenclatures?.STATUT_TEXTE ?? []; track item.code) {
+            <option [value]="item.code">{{ item.label }}</option>
+          }
+        </select>
+
+        <select
+          class="filter-select"
+          aria-label="Filtrer par forme juridique"
+          [ngModel]="filterType()"
+          (ngModelChange)="filterType.set($event)"
+        >
+          <option value="">Toutes les formes juridiques</option>
+          @for (item of store.referentiel()?.nomenclatures?.TYPE_TEXTE ?? []; track item.code) {
+            <option [value]="item.code">{{ item.label }}</option>
+          }
+        </select>
+
+        <span class="result-counter">
+          <strong>{{ filteredTextes().length }}</strong> texte(s)
+        </span>
+      </div>
+    </div>
+
+    <div class="table-container">
+      <table class="cicada-table">
+        <thead>
+          <tr>
+            <th class="col-texte-name">Réglementation &amp; Texte</th>
+            <th class="col-texte-forme">Forme &amp; Autorité</th>
+            <th class="col-texte-statut">Statut &amp; Validité</th>
+            <th class="col-texte-stats">Zones / Dispositions</th>
+            <th class="col-actions"></th>
+          </tr>
+        </thead>
+        <tbody>
+          @if (store.loading()) {
+            <tr>
+              <td colspan="5" class="muted">Chargement…</td>
+            </tr>
+          } @else if (filteredTextes().length === 0) {
+            <tr>
+              <td colspan="5" class="muted" style="text-align:center; padding:28px;">
+                {{ emptyMessage() }}
+              </td>
+            </tr>
+          } @else {
+            @for (t of filteredTextes(); track t.id_texte) {
+              <tr>
+                <td class="col-texte-name">
+                  <div>
+                    <span class="texte-id-meta">#{{ t.id_texte }}</span>
+                    <span class="texte-name">{{ t.nom_reglementation }}</span>
+                  </div>
+                  <div class="texte-title">{{ t.titre_texte }}</div>
+                  <div class="texte-meta">
+                    {{ t.type_reglementation }}
+                    @if (t.ref) {
+                      · Réf. <span class="mono">{{ t.ref }}</span>
+                    }
+                    @if (t.id_site) {
+                      · Site {{ siteLabel(t.id_site) }}
+                    }
+                    @if (t.id_texte_modifie) {
+                      · Modifie texte #{{ t.id_texte_modifie }}
+                    }
+                  </div>
+                  @if (t.document || t.url) {
+                    <div class="texte-links">
+                      @if (t.document) {
+                        <a [href]="documentUrl(t.document)" download>
+                          <i class="fi fi-rr-clip" aria-hidden="true"></i> Pièce jointe
+                        </a>
+                      }
+                      @if (t.url) {
+                        <a [href]="t.url" target="_blank" rel="noopener">
+                          <i class="fi fi-rr-link-alt" aria-hidden="true"></i> Lien officiel
+                        </a>
+                      }
+                    </div>
+                  }
+                </td>
+
+                <td class="col-texte-forme">
+                  <div><strong>{{ t.type_texte || '—' }}</strong></div>
+                  <div class="muted">{{ t.autorite || '—' }}</div>
+                  @if (t.date_entree_vigueur) {
+                    <div class="muted">Vigueur : {{ t.date_entree_vigueur }}</div>
+                  }
+                </td>
+
+                <td class="col-texte-statut">
+                  <div class="cell-stack">
+                    @let stCfg = ui.statutConfig(t.statut_texte);
+                    <app-tag-badge
+                      [variant]="stCfg.variant"
+                      [icon]="stCfg.icon"
+                      [label]="stCfg.label"
+                    />
+                    @if (t.permanent_temporaire) {
+                      <span class="tag tag--info">Permanent</span>
+                    } @else {
+                      <span class="tag tag--warning">
+                        Temporaire{{ t.date_fin ? ' (fin ' + t.date_fin + ')' : '' }}
+                      </span>
+                    }
+                    @if (t.access_source === 'organisme') {
+                      <span class="tag tag--info">
+                        <i class="fi fi-rr-building" aria-hidden="true"></i> Organisme gestionnaire
+                      </span>
+                    } @else if (t.access_source === 'granted') {
+                      <span class="tag tag--success">
+                        <i class="fi fi-rr-check" aria-hidden="true"></i> Accès accordé
+                      </span>
+                    } @else if (t.access_source === 'owner') {
+                      <span class="tag tag--warning">
+                        <i class="fi fi-rr-star" aria-hidden="true"></i> Créé par vous
+                      </span>
+                    }
+                    @if (t.periode) {
+                      <span class="muted">{{ t.periode }}</span>
+                    }
+                  </div>
+                </td>
+
+                <td class="col-texte-stats">
+                  <div><strong>{{ t.nb_zones }}</strong> zone(s)</div>
+                  <div><strong>{{ t.nb_dispositions }}</strong> disposition(s)</div>
+                  @if (t.auteur_saisie) {
+                    <div class="muted">Par {{ t.auteur_saisie }}</div>
+                  }
+                </td>
+
+                <td class="col-actions">
+                  <div class="actions-content">
+                    <button
+                      type="button"
+                      class="btn-action"
+                      title="Voir les zones géographiques"
+                      (click)="store.openZonesForTexte(t.id_texte)"
+                    >
+                      <span>Zones</span>
+                      <i class="fi fi-rr-map" aria-hidden="true"></i>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-action"
+                      title="Voir les dispositions"
+                      (click)="store.openDispositionsForTexte(t.id_texte)"
+                    >
+                      <span>Dispositions</span>
+                      <i class="fi fi-rr-eye" aria-hidden="true"></i>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-icon-only"
+                      title="Modifier le texte"
+                      aria-label="Modifier le texte"
+                      (click)="openForm(t)"
+                    >
+                      <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-icon-only btn-icon-only--danger"
+                      title="Supprimer le texte"
+                      aria-label="Supprimer le texte"
+                      (click)="deleteTexte(t)"
+                    >
+                      <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <app-texte-access-sections />
+  </div>
+} @else {
+  <app-texte-form
+    [texte]="editingTexte()"
+    (cancelled)="closeForm()"
+    (saved)="onFormSaved($event)"
+  />
+}

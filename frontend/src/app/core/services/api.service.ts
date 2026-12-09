@@ -1,0 +1,166 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+
+import {
+  AccessCatalogResponse,
+  CicadaBridgeResponse,
+  CicadaPlan,
+  CicadaSite,
+  Disposition,
+  DispositionPayload,
+  ModuleContext,
+  ReferentielPayload,
+  Texte,
+  TextePayload,
+  Zone,
+  ZonePayload,
+} from '../models/zonages.models';
+
+@Injectable({ providedIn: 'root' })
+export class ApiService {
+  private readonly http = inject(HttpClient);
+
+  private handleError(err: unknown): never {
+    if (err instanceof HttpErrorResponse) {
+      if (err.status === 401 && window.parent && window.parent !== window) {
+        try {
+          window.parent.postMessage(
+            { type: 'cicada:module:session-expired' },
+            window.location.origin,
+          );
+        } catch {
+          // Ignore postMessage errors outside host origin
+        }
+      }
+      const detail =
+        typeof err.error === 'object' && err.error && 'detail' in err.error
+          ? String((err.error as { detail?: unknown }).detail || '')
+          : '';
+      throw new Error(detail || `Erreur HTTP ${err.status}`);
+    }
+    if (err instanceof Error) {
+      throw err;
+    }
+    throw new Error('Erreur réseau inattendue.');
+  }
+
+  private async get<T>(url: string): Promise<T> {
+    try {
+      return await firstValueFrom(
+        this.http.get<T>(url, { withCredentials: true }),
+      );
+    } catch (err) {
+      this.handleError(err);
+    }
+  }
+
+  private async post<T>(url: string, body: unknown): Promise<T> {
+    try {
+      return await firstValueFrom(
+        this.http.post<T>(url, body, { withCredentials: true }),
+      );
+    } catch (err) {
+      this.handleError(err);
+    }
+  }
+
+  private async put<T>(url: string, body: unknown): Promise<T> {
+    try {
+      return await firstValueFrom(
+        this.http.put<T>(url, body, { withCredentials: true }),
+      );
+    } catch (err) {
+      this.handleError(err);
+    }
+  }
+
+  private async delete(url: string): Promise<void> {
+    try {
+      await firstValueFrom(
+        this.http.delete(url, { withCredentials: true }),
+      );
+    } catch (err) {
+      this.handleError(err);
+    }
+  }
+
+  getContext(): Promise<ModuleContext> {
+    return this.get<ModuleContext>('./api/context');
+  }
+
+  getReferentiel(): Promise<ReferentielPayload> {
+    return this.get<ReferentielPayload>('./api/referentiel');
+  }
+
+  getCicadaSites(): Promise<CicadaBridgeResponse<CicadaSite>> {
+    return this.get<CicadaBridgeResponse<CicadaSite>>('./api/cicada/sites');
+  }
+
+  getCicadaPlans(): Promise<CicadaBridgeResponse<CicadaPlan>> {
+    return this.get<CicadaBridgeResponse<CicadaPlan>>('./api/cicada/plans');
+  }
+
+  getTextes(): Promise<{ items: Texte[] }> {
+    return this.get<{ items: Texte[] }>('./api/textes');
+  }
+
+  createTexte(payload: TextePayload): Promise<Texte> {
+    return this.post<Texte>('./api/textes', payload);
+  }
+
+  updateTexte(id: number, payload: TextePayload): Promise<Texte> {
+    return this.put<Texte>(`./api/textes/${id}`, payload);
+  }
+
+  deleteTexte(id: number): Promise<void> {
+    return this.delete(`./api/textes/${id}`);
+  }
+
+  uploadTexteDocument(id: number, filename: string, contentBase64: string): Promise<unknown> {
+    return this.post(`./api/textes/${id}/document`, {
+      filename,
+      content_base64: contentBase64,
+    });
+  }
+
+  getAccessCatalog(): Promise<AccessCatalogResponse> {
+    return this.get<AccessCatalogResponse>('./api/access/catalog');
+  }
+
+  getZones(): Promise<{ items: Zone[] }> {
+    return this.get<{ items: Zone[] }>('./api/zones');
+  }
+
+  createZone(payload: ZonePayload): Promise<Zone> {
+    return this.post<Zone>('./api/zones', payload);
+  }
+
+  updateZone(id: number, payload: ZonePayload): Promise<Zone> {
+    return this.put<Zone>(`./api/zones/${id}`, payload);
+  }
+
+  deleteZone(id: number): Promise<void> {
+    return this.delete(`./api/zones/${id}`);
+  }
+
+  getDispositions(): Promise<{ items: Disposition[] }> {
+    return this.get<{ items: Disposition[] }>('./api/dispositions');
+  }
+
+  createDisposition(payload: DispositionPayload): Promise<{ count: number; items: Disposition[] }> {
+    return this.post<{ count: number; items: Disposition[] }>('./api/dispositions', payload);
+  }
+
+  updateDisposition(id: number, payload: DispositionPayload): Promise<Disposition> {
+    return this.put<Disposition>(`./api/dispositions/${id}`, payload);
+  }
+
+  deleteDisposition(id: number): Promise<void> {
+    return this.delete(`./api/dispositions/${id}`);
+  }
+
+  resetDemo(): Promise<unknown> {
+    return this.post('./api/demo/reset', {});
+  }
+}

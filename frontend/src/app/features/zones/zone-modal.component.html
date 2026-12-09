@@ -1,0 +1,162 @@
+<div
+  class="modal-backdrop open"
+  id="modal-zone"
+  role="dialog"
+  aria-modal="true"
+  (click)="onBackdropClick($event)"
+>
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h2>{{ modalTitle }}</h2>
+      <button type="button" class="modal-close" aria-label="Fermer" (click)="closed.emit()">
+        &times;
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <form (ngSubmit)="onSubmit()">
+        <div class="form-grid-2">
+          <div>
+            <div class="field" style="margin-bottom:12px;">
+              <label for="z-nom">
+                Nom de la zone géographique (NOM_ZONE) <span class="req">*</span>
+              </label>
+              <input
+                type="text"
+                id="z-nom"
+                name="nom_zone"
+                required
+                placeholder="Ex. Zone cœur — Secteur A"
+                [(ngModel)]="nomZone"
+              />
+            </div>
+
+            <div class="field" style="margin-bottom:12px;">
+              <label for="z-desc">Définition légale du périmètre (DESCRIPTION)</label>
+              <textarea
+                id="z-desc"
+                name="description"
+                rows="3"
+                placeholder="Parcelles, sections cadastrales, limites naturelles telles que rédigées dans le texte…"
+                [(ngModel)]="description"
+              ></textarea>
+            </div>
+
+            <div class="field" style="margin-bottom:12px;">
+              <label>Textes réglementaires associés (table de liaison 3_Texte_Zone)</label>
+              <div
+                class="picker-list"
+                style="max-height:130px; border:1px solid var(--gray); padding:6px; border-radius:4px;"
+              >
+                @if (store.textes().length === 0) {
+                  <span class="muted">Enregistrez un texte pour pouvoir le lier.</span>
+                } @else {
+                  @for (t of store.textes(); track t.id_texte) {
+                    <label class="picker-option">
+                      <input
+                        type="checkbox"
+                        [checked]="isTexteChecked(t.id_texte)"
+                        (change)="toggleTexte(t.id_texte, $any($event.target).checked)"
+                      />
+                      <span><strong>#{{ t.id_texte }}</strong> — {{ t.nom_reglementation }}</span>
+                    </label>
+                  }
+                }
+              </div>
+            </div>
+
+            @if (store.cicadaBridgeAvailable() && store.cicadaSitesWithGeom().length > 0) {
+              <div class="field" style="margin-bottom:10px;">
+                <label for="z-import-cicada-site">
+                  Copier le périmètre d'un site CICADA (lecture seule)
+                </label>
+                <div style="display:flex; gap:6px;">
+                  <select
+                    id="z-import-cicada-site"
+                    name="cicada_site"
+                    style="flex:1;"
+                    [(ngModel)]="selectedCicadaSiteId"
+                  >
+                    <option value="">— Choisir un site CICADA avec géométrie —</option>
+                    @for (s of store.cicadaSitesWithGeom(); track s.id_site) {
+                      <option [value]="'' + s.id_site">
+                        #{{ s.id_site }} — {{ s.nom_site }}{{ s.type_site ? ' (' + s.type_site + ')' : '' }}
+                      </option>
+                    }
+                  </select>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    (click)="importCicadaSiteGeometry()"
+                  >
+                    Copier
+                  </button>
+                </div>
+                <span class="hint">
+                  Copie la géométrie dans la table locale 2_Zone sans modifier le site CICADA.
+                </span>
+              </div>
+            }
+
+            <div class="field">
+              <label for="z-geojson-file">
+                Importer un fichier GeoJSON (.geojson / .json, WGS84)
+              </label>
+              <input
+                type="file"
+                id="z-geojson-file"
+                accept=".geojson,.json"
+                (change)="onGeojsonFileUpload($event)"
+              />
+            </div>
+
+            <div class="field" style="margin-top:10px;">
+              <label for="z-geom">Géométrie GeoJSON (GEOM — EPSG:4326)</label>
+              <textarea
+                id="z-geom"
+                name="geom"
+                rows="4"
+                class="mono"
+                placeholder='{"type":"Polygon","coordinates":[[[4.5,43.5],...]]}'
+                [(ngModel)]="geomText"
+              ></textarea>
+              <span class="hint">
+                Dessinez sur la carte à droite ou collez une géométrie / Feature GeoJSON.
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <label style="font-weight:700; font-size:13px; display:block; margin-bottom:6px;">
+              Dessin interactif du périmètre (WGS84 / EPSG:4326)
+            </label>
+            <div
+              #editMapContainer
+              id="zone-edit-map"
+              style="width:100%; height:410px; border:1px solid var(--gray-light); border-radius:7px;"
+            ></div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
+              <span class="hint">
+                Utilisez les outils de dessin (polygone, rectangle, ligne, point) à gauche de la carte.
+              </span>
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm"
+                (click)="syncTextareaToEditMap()"
+              >
+                Afficher le GeoJSON saisi
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" (click)="closed.emit()">Annuler</button>
+          <button type="submit" class="btn btn-primary" [disabled]="saving()">
+            Enregistrer la zone
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
