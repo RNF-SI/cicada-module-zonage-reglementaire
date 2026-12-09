@@ -110,23 +110,47 @@ class LayoutAndSqlTests(unittest.TestCase):
         self.assertIn('LABEL org.cicada.module.requires_access="true"', dockerfile)
 
     def test_frontend_assets_exist(self) -> None:
+        src = settings.FRONTEND_SRC_DIR
         expected = [
-            settings.FRONTEND_DIR / 'index.html',
-            settings.FRONTEND_DIR / 'styles.css',
-            settings.FRONTEND_DIR / 'app' / 'main.js',
-            settings.FRONTEND_DIR / 'app' / 'core' / 'api.js',
-            settings.FRONTEND_DIR / 'app' / 'core' / 'state.js',
-            settings.FRONTEND_DIR / 'app' / 'core' / 'actions.js',
-            settings.FRONTEND_DIR / 'app' / 'shared' / 'ui.js',
-            settings.FRONTEND_DIR / 'app' / 'shared' / 'map-layers.js',
-            settings.FRONTEND_DIR / 'app' / 'features' / 'access' / 'access.js',
-            settings.FRONTEND_DIR / 'app' / 'features' / 'textes' / 'textes.js',
-            settings.FRONTEND_DIR / 'app' / 'features' / 'zones' / 'zones.js',
-            settings.FRONTEND_DIR / 'app' / 'features' / 'dispositions' / 'dispositions.js',
-            settings.FRONTEND_DIR / 'app' / 'features' / 'referentiel' / 'referentiel.js',
-            settings.FRONTEND_DIR / 'assets' / 'images' / 'banner-waves.png',
-            settings.FRONTEND_DIR / 'assets' / 'vendor' / 'leaflet' / 'leaflet.js',
-            settings.FRONTEND_DIR / 'assets' / 'vendor' / 'leaflet-draw' / 'leaflet.draw.js',
+            settings.PROJECT_DIR / 'frontend' / 'package.json',
+            settings.PROJECT_DIR / 'frontend' / 'angular.json',
+            settings.PROJECT_DIR / 'frontend' / 'tsconfig.json',
+            src / 'index.html',
+            src / 'main.ts',
+            src / 'styles.css',
+            src / 'app' / 'app.config.ts',
+            src / 'app' / 'app.component.ts',
+            src / 'app' / 'app.component.html',
+            src / 'app' / 'core' / 'models' / 'zonages.models.ts',
+            src / 'app' / 'core' / 'services' / 'api.service.ts',
+            src / 'app' / 'core' / 'services' / 'ui.service.ts',
+            src / 'app' / 'core' / 'services' / 'zonages-store.service.ts',
+            src / 'app' / 'shared' / 'map-layers.ts',
+            src / 'app' / 'shared' / 'components' / 'confirm-dialog' / 'confirm-dialog.component.ts',
+            src / 'app' / 'shared' / 'components' / 'confirm-dialog' / 'confirm-dialog.component.html',
+            src / 'app' / 'shared' / 'components' / 'toast' / 'toast.component.ts',
+            src / 'app' / 'shared' / 'components' / 'toast' / 'toast.component.html',
+            src / 'app' / 'shared' / 'components' / 'tag-badge' / 'tag-badge.component.ts',
+            src / 'app' / 'shared' / 'components' / 'tag-badge' / 'tag-badge.component.html',
+            src / 'app' / 'features' / 'access' / 'texte-access-sections.component.ts',
+            src / 'app' / 'features' / 'access' / 'texte-access-sections.component.html',
+            src / 'app' / 'features' / 'textes' / 'textes-tab.component.ts',
+            src / 'app' / 'features' / 'textes' / 'textes-tab.component.html',
+            src / 'app' / 'features' / 'textes' / 'texte-form.component.ts',
+            src / 'app' / 'features' / 'textes' / 'texte-form.component.html',
+            src / 'app' / 'features' / 'zones' / 'zones-tab.component.ts',
+            src / 'app' / 'features' / 'zones' / 'zones-tab.component.html',
+            src / 'app' / 'features' / 'zones' / 'zone-modal.component.ts',
+            src / 'app' / 'features' / 'zones' / 'zone-modal.component.html',
+            src / 'app' / 'features' / 'dispositions' / 'dispositions-tab.component.ts',
+            src / 'app' / 'features' / 'dispositions' / 'dispositions-tab.component.html',
+            src / 'app' / 'features' / 'dispositions' / 'disposition-modal.component.ts',
+            src / 'app' / 'features' / 'dispositions' / 'disposition-modal.component.html',
+            src / 'app' / 'features' / 'referentiel' / 'referentiel-tab.component.ts',
+            src / 'app' / 'features' / 'referentiel' / 'referentiel-tab.component.html',
+            src / 'assets' / 'images' / 'banner-waves.png',
+            src / 'assets' / 'vendor' / 'leaflet' / 'leaflet.js',
+            src / 'assets' / 'vendor' / 'leaflet-draw' / 'leaflet.draw.js',
         ]
         for path in expected:
             self.assertTrue(path.is_file(), f'Fichier frontend manquant : {path}')
@@ -427,8 +451,8 @@ class HttpPerTexteEnforcementTests(unittest.TestCase):
         self.assertEqual(resp.status, 200)
         self.assertIn('data-theme="salmon"', body)
         self.assertNotIn('data-theme="primary"', body)
-        self.assertIn('<h1 id="hero-title">Zonages test</h1>', body)
-        self.assertIn('class="fi fi-rr-map" id="hero-subtitle-icon"', body)
+        self.assertIn('<title>Zonages test — CICADA</title>', body)
+        self.assertIn('<app-root></app-root>', body)
 
         # Valeur de couleur non autorisée -> reste sur primary
         conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
@@ -438,6 +462,23 @@ class HttpPerTexteEnforcementTests(unittest.TestCase):
         conn2.close()
         self.assertEqual(resp2.status, 200)
         self.assertIn('data-theme="primary"', body2)
+
+    def test_root_static_assets_and_traversal_protection(self) -> None:
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn.request('GET', '/assets/images/banner-waves.png')
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.getheader('Content-Type'), 'image/png')
+        self.assertGreater(len(data), 0)
+
+        conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn2.request('GET', '/../../backend/manage.py')
+        resp2 = conn2.getresponse()
+        resp2.read()
+        conn2.close()
+        self.assertEqual(resp2.status, 403)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,9 @@
+<div
+  class="toast"
+  [class.show]="ui.toast().visible"
+  [class.error]="ui.toast().isError"
+  role="status"
+  aria-live="polite"
+>
+  {{ ui.toast().message }}
+</div>

@@ -34,17 +34,22 @@ cicada-module-zonages-reglementaires/
 │   │       └── views.py
 │   └── tests/
 │       └── test_module.py
-└── frontend/
+└── frontend/                         # Application Angular 22 (TypeScript + HTML + CSS)
+    ├── angular.json
+    ├── package.json
+    ├── tsconfig.json
     └── src/
         ├── index.html
+        ├── main.ts
         ├── styles.css
         ├── app/
-        │   ├── main.js               # Point d'entrée, navigation & contexte CICADA
-        │   ├── core/                 # api.js, state.js, actions.js
-        │   ├── shared/               # ui.js, map-layers.js
-        │   └── features/             # textes/, zones/, dispositions/, referentiel/, access/
+        │   ├── app.component.{ts,html}   # Shell Hero, navigation, exports & contexte CICADA
+        │   ├── app.config.ts
+        │   ├── core/                     # models/, services/ (api, ui, zonages-store)
+        │   ├── shared/                   # components/ (confirm-dialog, toast, tag-badge), map-layers.ts
+        │   └── features/                 # textes/, zones/, dispositions/, referentiel/, access/
         └── assets/
-            └── vendor/               # leaflet/, leaflet-draw/ embarqués
+            └── vendor/                   # leaflet/, leaflet-draw/ embarqués
 ```
 
 ## Architecture PostgreSQL / PostGIS cloisonnée & lecture seule CICADA
@@ -82,7 +87,19 @@ docker build -t cicada-module-zonages-reglementaires:latest .
 5. Cliquez sur **Installer et démarrer**.
 6. La tuile **Zonages réglementaires** apparaît sur `/accueil` et ouvre `/modules/zonages_reglementaires`.
 
-## 3. Lancer les tests unitaires
+## 3. Développement & tests
+
+### Frontend Angular
+
+```bash
+cd frontend
+npm install
+npm run typecheck   # Vérification TypeScript
+npm run build       # Compile le bundle de production dans frontend/dist/browser/
+npm start           # Serveur de dev Angular (proxy /api vers http://127.0.0.1:8080)
+```
+
+### Tests unitaires backend
 
 ```bash
 python3 -m unittest discover -s backend/tests -v

@@ -1,0 +1,152 @@
+<div class="geonature-layout">
+  <!-- Colonne carte (gauche) -->
+  <div class="map-column">
+    <div class="map-card">
+      <div class="map-toolbar">
+        <label class="map-toggle-label">
+          <input
+            type="checkbox"
+            [ngModel]="showCicadaSitesLayer()"
+            (ngModelChange)="showCicadaSitesLayer.set($event)"
+          />
+          <span>Afficher les sites CICADA en fond de référence (lecture seule)</span>
+        </label>
+        <span class="muted">{{ cicadaSitesLayerLabel() }}</span>
+      </div>
+      <div #zonesMapContainer id="zones-map"></div>
+      <div class="map-help">
+        Cliquez sur une zone dans la liste ou sur la carte pour l'inspecter. En mode création/édition, utilisez les outils de dessin, importez un GeoJSON ou copiez le périmètre d'un site CICADA.
+      </div>
+    </div>
+  </div>
+
+  <!-- Colonne liste (droite) -->
+  <div class="content-column">
+    <div class="content-panel">
+      <div class="panel-header">
+        <div class="panel-header-top">
+          <h2 class="section-title">
+            <i class="fi fi-rr-map-marker section-icon" aria-hidden="true"></i>
+            <span>Zones géographiques</span>
+          </h2>
+          <select
+            class="filter-select"
+            aria-label="Filtrer les zones par texte"
+            [ngModel]="store.zoneFilterTexteId()"
+            (ngModelChange)="store.zoneFilterTexteId.set($event)"
+          >
+            <option value="">Toutes les zones</option>
+            @for (t of store.textes(); track t.id_texte) {
+              <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+            }
+          </select>
+        </div>
+        <p class="section-description" style="margin-bottom:0;">
+          Une zone conserve un identifiant stable (<span class="mono">ID_ZONE</span>) et peut être rattachée à plusieurs textes successifs (WGS84 / EPSG:4326).
+        </p>
+      </div>
+
+      @if (showLockedNotice()) {
+        <div class="access-info-banner">
+          <div>
+            <strong>{{ store.lockedZonesCount() }} autre(s) zone(s) réglementaire(s)</strong> appartiennent à des textes auxquels vous n'avez pas encore accès.
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="store.goToAccessRequests()"
+          >
+            Demander l'accès aux textes →
+          </button>
+        </div>
+      }
+
+      <div class="zone-list">
+        @if (filteredZones().length === 0) {
+          <div class="empty-box">
+            Aucune zone géographique pour ce filtre. Cliquez sur « + Nouvelle zone » pour en créer une.
+          </div>
+        } @else {
+          @for (z of filteredZones(); track z.id_zone; let idx = $index) {
+            <div
+              class="zone-item"
+              [class.selected]="selectedZoneId() === z.id_zone"
+              (click)="selectZone(z)"
+            >
+              <div class="zone-item-head">
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span
+                    style="width:12px; height:12px; border-radius:3px; display:inline-block; flex-shrink:0;"
+                    [style.background]="zoneColor(idx)"
+                  ></span>
+                  <span class="zone-item-title">#{{ z.id_zone }} — {{ z.nom_zone }}</span>
+                </div>
+                <span class="tag" [class.tag--success]="z.geom_json" [class.tag--warning]="!z.geom_json">
+                  {{ z.geom_json ? z.geom_json.type : 'Sans géom.' }}
+                </span>
+              </div>
+
+              @if (z.description) {
+                <p class="muted" style="margin:6px 0;">{{ z.description }}</p>
+              }
+
+              <div style="display:flex; flex-wrap:wrap; gap:4px; margin:6px 0;">
+                @if (z.textes.length > 0) {
+                  @for (t of z.textes; track t.id_texte) {
+                    <span class="tag tag--info">#{{ t.id_texte }} {{ t.nom_reglementation }}</span>
+                  }
+                } @else {
+                  <span class="muted">Non rattachée à un texte</span>
+                }
+              </div>
+
+              <div class="zone-item-footer">
+                <span class="muted">
+                  {{ z.nb_dispositions }} disposition(s){{ z.surface_ha ? ' · ' + z.surface_ha + ' ha' : '' }}
+                </span>
+                <div class="actions-content">
+                  <button
+                    type="button"
+                    class="btn-action"
+                    title="Voir les dispositions de cette zone"
+                    (click)="$event.stopPropagation(); store.openDispositionsForZone(z.id_zone)"
+                  >
+                    <span>Dispositions</span>
+                    <i class="fi fi-rr-eye" aria-hidden="true"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-icon-only"
+                    title="Modifier la zone"
+                    aria-label="Modifier la zone"
+                    (click)="$event.stopPropagation(); openZoneModal(z)"
+                  >
+                    <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-icon-only btn-icon-only--danger"
+                    title="Supprimer la zone"
+                    aria-label="Supprimer la zone"
+                    (click)="deleteZone(z, $event)"
+                  >
+                    <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          }
+        }
+      </div>
+    </div>
+  </div>
+</div>
+
+@if (modalOpen()) {
+  <app-zone-modal
+    [zone]="editingZone()"
+    [defaultTexteId]="store.zoneFilterTexteId()"
+    (closed)="closeZoneModal()"
+    (saved)="onZoneSaved()"
+  />
+}

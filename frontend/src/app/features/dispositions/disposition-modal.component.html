@@ -1,0 +1,361 @@
+<div
+  class="modal-backdrop open"
+  id="modal-disp"
+  role="dialog"
+  aria-modal="true"
+  (click)="onBackdropClick($event)"
+>
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h2>{{ modalTitle }}</h2>
+      <button type="button" class="modal-close" aria-label="Fermer" (click)="closed.emit()">
+        &times;
+      </button>
+    </div>
+
+    <div class="modal-body">
+      @if (multiParents.length > 0 || singleParent) {
+        <div class="suggestion-box">
+          @if (multiParents.length > 0) {
+            <div>
+              <strong>Exception répliquée sur {{ multiParents.length }} dispositions mères :</strong>
+              @for (p of multiParents; track p.id_disposition) {
+                <span class="tag tag--info" style="margin-left:4px;">
+                  #{{ p.id_disposition }} {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+                </span>
+              }
+            </div>
+          } @else {
+            @if (singleParent; as sp) {
+              <div>
+                <strong>
+                  Règle mère #{{ sp.id_disposition }} ({{ sp.article || 'sans article' }}) :
+                </strong>
+                {{ store.porteeLabel(sp.type_portee, sp.code_portee) }} —
+                <app-tag-badge [variant]="store.regimeVariant(sp.regime)" [label]="sp.regime" />
+              </div>
+            }
+          }
+
+          @if (matrixSuggestions.length > 0) {
+            <div style="margin-top:8px;">
+              <strong style="font-size:13px; color:var(--primary);">
+                Suggestions de la matrice Thème ↔ Activités ZPF (aide à la saisie d'exception) :
+              </strong>
+              <div class="suggestion-pills">
+                @for (sug of matrixSuggestions; track sug.code) {
+                  <button
+                    type="button"
+                    class="suggestion-pill"
+                    (click)="applyMatrixSuggestion(sug.code)"
+                  >
+                    + {{ sug.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
+
+      <form (ngSubmit)="onSubmit()">
+        <div class="form-grid">
+          <div class="field">
+            <label for="d-texte">Texte réglementaire (ID_TEXTE) <span class="req">*</span></label>
+            <select
+              id="d-texte"
+              name="id_texte"
+              required
+              [disabled]="texteDisabled"
+              [(ngModel)]="idTexte"
+              (ngModelChange)="onTexteChanged()"
+            >
+              @for (t of store.textes(); track t.id_texte) {
+                <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="d-article">Article / alinéa d'origine (ARTICLE)</label>
+            <input
+              type="text"
+              id="d-article"
+              name="article"
+              placeholder="Ex. Article 7, alinéa 2"
+              [(ngModel)]="article"
+            />
+          </div>
+
+          <div class="field">
+            <label for="d-regime">Régime réglementaire (REGIME) <span class="req">*</span></label>
+            <select id="d-regime" name="regime" required [(ngModel)]="regime">
+              @for (r of store.referentiel()?.nomenclatures?.REGIME ?? []; track r.code) {
+                <option [value]="r.code">{{ r.label }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="d-parent">Disposition parente si exception (ID_DISPOSITION_PARENTE)</label>
+            <select
+              id="d-parent"
+              name="id_parent"
+              [disabled]="parentDisabled"
+              [(ngModel)]="idParent"
+            >
+              <option value="">Aucune (règle principale)</option>
+              @for (c of parentCandidates; track c.id_disposition) {
+                <option [value]="'' + c.id_disposition">
+                  #{{ c.id_disposition }} ({{ c.article || '—' }}) — {{ store.porteeLabel(c.type_portee, c.code_portee) }} [{{ c.regime }}]
+                </option>
+              }
+            </select>
+          </div>
+
+          <div class="field col-span-full">
+            <label for="d-verbatim">Verbatim — phrase source du texte (VERBATIM)</label>
+            <textarea
+              id="d-verbatim"
+              name="verbatim"
+              rows="2"
+              placeholder="Copier-coller exact de la phrase source du texte réglementaire…"
+              [(ngModel)]="verbatim"
+            ></textarea>
+          </div>
+
+          <!-- Portée -->
+          <div class="field col-span-full">
+            <label>
+              Type de portée (TYPE_PORTEE) &amp; Code(s) de portée (CODE_PORTEE)
+              <span class="req">*</span>
+            </label>
+            <div class="radio-row">
+              <label>
+                <input
+                  type="radio"
+                  name="d_type_portee"
+                  value="Activité"
+                  [checked]="typePortee === 'Activité'"
+                  (change)="onTypePorteeChanged('Activité')"
+                />
+                Activité (référentiel ZPF)
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="d_type_portee"
+                  value="Thème"
+                  [checked]="typePortee === 'Thème'"
+                  (change)="onTypePorteeChanged('Thème')"
+                />
+                Thème transversal
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="d_type_portee"
+                  value="Texte"
+                  [checked]="typePortee === 'Texte'"
+                  (change)="onTypePorteeChanged('Texte')"
+                />
+                Texte (règle générale)
+              </label>
+            </div>
+
+            @if (typePortee !== 'Texte') {
+              <div class="picker-box">
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <input
+                    type="search"
+                    name="portee_search"
+                    placeholder="Filtrer les activités ZPF ou les thèmes…"
+                    [(ngModel)]="porteeSearch"
+                  />
+                  <span class="hint" style="white-space:nowrap;">
+                    {{
+                      isEdit
+                        ? 'Mode modification : 1 code unique'
+                        : 'Sélection multiple autorisée (1 disposition par code)'
+                    }}
+                  </span>
+                </div>
+
+                @if (selectedCodes.length > 0) {
+                  <div class="selected-chips">
+                    @for (c of selectedCodes; track c) {
+                      <span class="chip-remove">
+                        {{ store.porteeLabel(typePortee, c) }}
+                        <button type="button" (click)="removePorteeCode(c)">&times;</button>
+                      </span>
+                    }
+                  </div>
+                }
+
+                <div class="picker-list">
+                  @if (typePortee === 'Thème') {
+                    @for (t of filteredThemes; track t.code) {
+                      <label class="picker-option" [class.checked]="isCodeSelected(t.code)">
+                        <input
+                          [type]="isEdit ? 'radio' : 'checkbox'"
+                          name="portee_opt"
+                          [value]="t.code"
+                          [checked]="isCodeSelected(t.code)"
+                          (change)="togglePorteeCode(t.code, $any($event.target).checked)"
+                        />
+                        <span>{{ t.label }}</span>
+                      </label>
+                    }
+                  } @else {
+                    @for (a of visibleActivites; track a.code) {
+                      <label
+                        class="picker-option"
+                        [class]="'picker-option lvl-' + (porteeSearch.trim() ? 0 : a.niveau) + (isCodeSelected(a.code) ? ' checked' : '')"
+                      >
+                        <input
+                          [type]="isEdit ? 'radio' : 'checkbox'"
+                          name="portee_opt"
+                          [value]="a.code"
+                          [checked]="isCodeSelected(a.code)"
+                          (change)="togglePorteeCode(a.code, $any($event.target).checked)"
+                        />
+                        <div>
+                          <span class="mono" style="color:var(--primary); font-weight:700;">
+                            {{ a.code }}
+                          </span>
+                          <span> {{ a.libelle }}</span>
+                          @if (a.exemples) {
+                            <div class="muted" style="font-size:11.5px;">Ex. {{ a.exemples }}</div>
+                          }
+                        </div>
+                      </label>
+                    }
+                    @if (extraActivitesCount > 0) {
+                      <div class="muted" style="padding:6px;">
+                        … {{ extraActivitesCount }} autres résultats : affinez la recherche.
+                      </div>
+                    }
+                  }
+                </div>
+              </div>
+            }
+          </div>
+
+          <!-- Zones -->
+          <div class="field col-span-full">
+            <label>Zones géographiques concernées (table de liaison 5_Disposition_Zone)</label>
+            <div
+              class="check-row"
+              style="border:1px solid var(--gray-light); padding:8px 10px; border-radius:4px; background:var(--gray-lightest);"
+            >
+              @if (availableZones.length === 0) {
+                <span class="muted">
+                  Aucune zone enregistrée (vous pourrez en créer dans l'Étape 2).
+                </span>
+              } @else {
+                @for (z of availableZones; track z.id_zone) {
+                  <label>
+                    <input
+                      type="checkbox"
+                      [checked]="isZoneChecked(z.id_zone)"
+                      (change)="toggleZone(z.id_zone, $any($event.target).checked)"
+                    />
+                    #{{ z.id_zone }} {{ z.nom_zone }}
+                  </label>
+                }
+              }
+            </div>
+          </div>
+
+          <!-- Qualificatifs : Attributs transversaux & Pratiques -->
+          <div class="field col-span-full">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <label>Qualificatifs — Attributs transversaux &amp; Pratiques associées (ATTRIBUTS)</label>
+              <label style="font-weight:600; font-size:12px; cursor:pointer;">
+                <input
+                  type="checkbox"
+                  name="show_all_pratiques"
+                  [(ngModel)]="showAllPratiques"
+                />
+                Afficher toutes les pratiques (toutes branches)
+              </label>
+            </div>
+
+            @if (selectedAttrs.length > 0) {
+              <div class="selected-chips">
+                @for (a of selectedAttrs; track a.code) {
+                  <span class="chip-remove">
+                    {{ a.attribut }} : {{ a.valeur }} <span class="mono">({{ a.code }})</span>
+                    <button type="button" (click)="removeAttr(a.code)">&times;</button>
+                  </span>
+                }
+              </div>
+            }
+
+            <div class="attr-grid" style="margin-top:6px;">
+              @for (g of attributGroups; track g.title) {
+                <div class="attr-card">
+                  <div class="attr-card-title">{{ g.title }}</div>
+                  <div class="attr-chip-list">
+                    @for (it of g.items; track it.code) {
+                      <button
+                        type="button"
+                        class="attr-toggle"
+                        [class.selected]="isAttrSelected(it.code)"
+                        [attr.title]="it.description || it.valeur"
+                        (click)="toggleAttr(it)"
+                      >
+                        {{ it.valeur }}
+                      </button>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          </div>
+
+          <!-- Conditions -->
+          <div class="field">
+            <label for="d-cond-temp">Condition temporelle (CONDITION_TEMPORELLE)</label>
+            <input
+              type="text"
+              id="d-cond-temp"
+              name="condition_temporelle"
+              placeholder="Ex. Du 1er mai au 30 juin ; de nuit"
+              [(ngModel)]="conditionTemporelle"
+            />
+          </div>
+
+          <div class="field">
+            <label for="d-cond-quant">Condition quantitative (CONDITION_QUANTITATIVE)</label>
+            <input
+              type="text"
+              id="d-cond-quant"
+              name="condition_quantitative"
+              placeholder="Ex. Max 15 personnes, altitude < 300 m, vitesse < 5 nœuds"
+              [(ngModel)]="conditionQuantitative"
+            />
+          </div>
+
+          <div class="field col-span-full">
+            <label for="d-cond-autre">Condition autre / destinataire / finalité (CONDITION_AUTRE)</label>
+            <textarea
+              id="d-cond-autre"
+              name="condition_autre"
+              rows="2"
+              placeholder="Destinataire, finalité, précisions non couvertes par un attribut…"
+              [(ngModel)]="conditionAutre"
+            ></textarea>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button type="button" class="btn btn-ghost" (click)="closed.emit()">Annuler</button>
+          <button type="submit" class="btn btn-primary" [disabled]="saving()">
+            {{ submitButtonLabel }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>

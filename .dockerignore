@@ -9,3 +9,7 @@
 data/
 backend/tests/
 README.md
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/out-tsc/

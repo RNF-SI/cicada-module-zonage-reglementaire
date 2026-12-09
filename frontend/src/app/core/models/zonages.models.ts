@@ -1,0 +1,299 @@
+export type ThemeColor = 'primary' | 'terra-cotta' | 'salmon' | 'yellow';
+export type TabName = 'textes' | 'zones' | 'dispositions' | 'referentiel';
+export type ReferentielSubtab = 'zpf' | 'attributs' | 'nomenclatures' | 'matrice';
+export type TypePortee = 'Activité' | 'Thème' | 'Texte';
+export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'none';
+export type TagVariant = 'primary' | 'success' | 'info' | 'warning' | 'danger' | 'terra' | 'salmon' | 'neutral';
+
+export interface DbStatus {
+  engine: string;
+  database: string;
+  role: string;
+  schema: string;
+  postgis?: string;
+  cicada_sites_sql_ro?: number;
+}
+
+export interface ModuleStats {
+  nb_textes: number;
+  nb_zones: number;
+  nb_dispositions: number;
+  nb_exceptions: number;
+  nb_activites_zpf: number;
+}
+
+export interface ModuleAccess {
+  requires_access: boolean;
+  is_super_admin: boolean;
+  has_global_access: boolean;
+  is_org_admin?: boolean;
+  accessible_site_ids?: number[];
+}
+
+export interface ModuleContext {
+  module_code: string;
+  base_path: string;
+  user_id: string;
+  user_name: string;
+  role_level: string;
+  role_label: string;
+  nom_organisme: string;
+  hostname: string;
+  bridge_active: boolean;
+  db: DbStatus;
+  isolation_notice: string;
+  stats: ModuleStats;
+  access: ModuleAccess;
+}
+
+export interface NomenclatureItem {
+  code: string;
+  label: string;
+  detail?: string;
+  variant?: TagVariant;
+}
+
+export interface ActiviteZpf {
+  code: string;
+  niveau: number;
+  parent: string;
+  libelle: string;
+  definition: string;
+  exemples: string;
+  milieux: string[];
+}
+
+export interface AttributTransversal {
+  attribut: string;
+  code: string;
+  valeur: string;
+  description: string;
+}
+
+export interface PratiqueAssociee {
+  branche: string;
+  branche_label: string;
+  attribut: string;
+  code: string;
+  valeur: string;
+}
+
+export interface ReferentielPayload {
+  nomenclatures: {
+    TYPE_REGLEMENTATION: NomenclatureItem[];
+    TYPE_TEXTE: NomenclatureItem[];
+    AUTORITE: NomenclatureItem[];
+    STATUT_TEXTE: NomenclatureItem[];
+    REGIME: NomenclatureItem[];
+    TYPE_PORTEE: NomenclatureItem[];
+    THEME: NomenclatureItem[];
+    [key: string]: NomenclatureItem[];
+  };
+  activites_zpf: ActiviteZpf[];
+  attributs_transversaux: AttributTransversal[];
+  pratiques_associees: PratiqueAssociee[];
+  matrice_theme_zpf: Record<string, string[]>;
+}
+
+export interface CicadaSite {
+  id_site: number;
+  nom_site: string;
+  type_site?: string;
+  id_inpn?: string;
+  geom?: GeoJSONGeometry | null;
+}
+
+export interface CicadaPlan {
+  id_pg?: number;
+  nom?: string;
+  [key: string]: unknown;
+}
+
+export interface CicadaBridgeResponse<T> {
+  available: boolean;
+  items: T[];
+}
+
+export interface GeoJSONGeometry {
+  type: string;
+  coordinates?: unknown;
+  geometries?: GeoJSONGeometry[];
+}
+
+export interface TexteZoneRef {
+  id_zone: number;
+  nom_zone: string;
+}
+
+export interface Texte {
+  id_texte: number;
+  id_site: number | null;
+  type_reglementation: string;
+  nom_reglementation: string;
+  type_texte: string;
+  titre_texte: string;
+  ref: string;
+  url: string;
+  document: string;
+  autorite: string;
+  statut_texte: string;
+  permanent_temporaire: boolean;
+  date_signature: string;
+  date_publication: string;
+  date_entree_vigueur: string;
+  date_fin: string;
+  periode: string;
+  id_texte_modifie: number | null;
+  auteur_saisie: string;
+  date_validation: string;
+  validateur: string;
+  zones: TexteZoneRef[];
+  zone_ids: number[];
+  nb_zones: number;
+  nb_dispositions: number;
+  access_source?: 'organisme' | 'granted' | 'owner' | string;
+  created_by_id?: number | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface TextePayload {
+  nom_reglementation: string;
+  titre_texte: string;
+  type_reglementation: string;
+  type_texte: string;
+  autorite: string;
+  statut_texte: string;
+  id_site: string | number | null;
+  ref: string;
+  url: string;
+  permanent_temporaire: boolean;
+  date_fin: string;
+  periode: string;
+  date_signature: string;
+  date_publication: string;
+  date_entree_vigueur: string;
+  id_texte_modifie: string | number | null;
+  auteur_saisie: string;
+  validateur: string;
+  date_validation: string;
+}
+
+export interface AccessCatalogTexteItem {
+  id_texte: number;
+  resource_id?: string;
+  nom_reglementation: string;
+  titre_texte?: string;
+  type_reglementation: string;
+  type_texte: string;
+  autorite: string;
+  statut_texte: string;
+  id_site: number | null;
+  nom_site?: string;
+  in_user_organisme: boolean;
+  nb_zones: number;
+  nb_dispositions: number;
+  requested_at?: string;
+  justification?: string;
+  access_status?: AccessStatus;
+  decision_comment?: string;
+}
+
+export interface AccessCatalogResponse {
+  pending: AccessCatalogTexteItem[];
+  other: AccessCatalogTexteItem[];
+  locked_zones_count: number;
+}
+
+export interface ZoneTexteRef {
+  id_texte: number;
+  nom_reglementation: string;
+}
+
+export interface Zone {
+  id_zone: number;
+  nom_zone: string;
+  description: string;
+  geom: string | null;
+  geom_json: GeoJSONGeometry | null;
+  surface_ha: number | null;
+  textes: ZoneTexteRef[];
+  texte_ids: number[];
+  nb_dispositions: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ZonePayload {
+  nom_zone: string;
+  description: string;
+  geom: string;
+  texte_ids: number[];
+}
+
+export interface DispositionAttribut {
+  attribut: string;
+  code: string;
+  valeur: string;
+  type: 'transversal' | 'pratique' | string;
+}
+
+export interface DispositionZoneRef {
+  id_zone: number;
+  nom_zone: string;
+}
+
+export interface Disposition {
+  id_disposition: number;
+  id_texte: number;
+  type_portee: TypePortee;
+  code_portee: string;
+  regime: string;
+  attributs: DispositionAttribut[];
+  zones: DispositionZoneRef[];
+  zone_ids: number[];
+  condition_temporelle: string;
+  condition_quantitative: string;
+  condition_autre: string;
+  article: string;
+  verbatim: string;
+  id_disposition_parente: number | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DispositionPayload {
+  id_texte: number;
+  type_portee: TypePortee;
+  code_portee: string;
+  codes_portee: string[];
+  regime: string;
+  attributs: DispositionAttribut[];
+  zone_ids: number[];
+  condition_temporelle: string;
+  condition_quantitative: string;
+  condition_autre: string;
+  article: string;
+  verbatim: string;
+  id_disposition_parente: string | number | null;
+  parent_ids?: number[];
+}
+
+export interface ConfirmDialogOptions {
+  title?: string;
+  message: string;
+  confirmLabel?: string;
+  danger?: boolean;
+}
+
+export interface ToastState {
+  message: string;
+  isError: boolean;
+  visible: boolean;
+}
+
+export interface TagBadgeConfig {
+  variant: TagVariant;
+  icon: string;
+  label: string;
+}

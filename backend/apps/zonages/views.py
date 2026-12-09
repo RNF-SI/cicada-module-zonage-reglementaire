@@ -434,6 +434,19 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if not path.startswith('/api/') and not path.startswith('/_cicada/'):
+            rel = unquote(path).lstrip('/')
+            if rel:
+                candidate = (settings.FRONTEND_DIR / rel).resolve()
+                try:
+                    candidate.relative_to(settings.FRONTEND_DIR.resolve())
+                except ValueError:
+                    self._send_json({'detail': 'Chemin non autorisé.'}, code=403)
+                    return
+                if candidate.is_file():
+                    self._serve_static(rel)
+                    return
+
         self._send_json({'detail': 'Ressource introuvable.'}, code=404)
 
     def do_POST(self) -> None:

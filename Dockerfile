@@ -1,3 +1,26 @@
+# ============================================================================
+# Stage 1 : Build Angular 22 (Debian glibc pour des builds esbuild/NG rapides)
+# ============================================================================
+FROM node:24-slim AS frontend-builder
+
+ENV CI=true \
+    NG_CLI_ANALYTICS=false
+
+WORKDIR /build/frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund
+
+COPY frontend/angular.json frontend/tsconfig.json frontend/tsconfig.app.json ./
+COPY frontend/src ./src
+
+RUN --mount=type=cache,target=/build/frontend/.angular/cache \
+    npm run build -- --progress=false
+
+# ============================================================================
+# Stage 2 : Runtime Python léger (sans Node.js)
+# ============================================================================
 FROM python:3.12-slim
 
 # Contrat de métadonnées OCI reconnu automatiquement par CICADA
@@ -28,7 +51,7 @@ COPY backend/requirements.txt /module/backend/requirements.txt
 RUN pip install --no-cache-dir -r /module/backend/requirements.txt
 
 COPY backend /module/backend
-COPY frontend /module/frontend
+COPY --from=frontend-builder /build/frontend/dist/browser /module/frontend/dist/browser
 
 RUN mkdir -p /module/data/documents && \
     useradd -r -u 10001 -s /sbin/nologin moduleuser && \

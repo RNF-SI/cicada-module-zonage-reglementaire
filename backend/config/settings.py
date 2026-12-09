@@ -9,7 +9,9 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_DIR = BACKEND_DIR.parent
-FRONTEND_DIR = PROJECT_DIR / 'frontend' / 'src'
+FRONTEND_SRC_DIR = PROJECT_DIR / 'frontend' / 'src'
+FRONTEND_DIST_DIR = PROJECT_DIR / 'frontend' / 'dist' / 'browser'
+FRONTEND_DIR = FRONTEND_DIST_DIR if (FRONTEND_DIST_DIR / 'index.html').is_file() else FRONTEND_SRC_DIR
 
 PORT = int(os.environ.get('PORT', '8080'))
 MODULE_CODE = os.environ.get('CICADA_MODULE_CODE', 'zonages_reglementaires')

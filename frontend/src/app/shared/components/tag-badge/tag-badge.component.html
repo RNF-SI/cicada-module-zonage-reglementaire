@@ -1,0 +1,10 @@
+<span
+  class="tag"
+  [class]="'tag' + (variant ? ' tag--' + variant : '')"
+  [attr.title]="title || null"
+>
+  @if (icon) {
+    <i class="fi" [class]="'fi ' + icon" aria-hidden="true"></i>
+  }
+  {{ label }}
+</span>

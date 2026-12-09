@@ -21,6 +21,12 @@ htmlcov/
 *.db
 *.sqlite3
 
+# Node / Angular
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/out-tsc/
+
 # IDE / Éditeurs
 .vscode/
 .idea/

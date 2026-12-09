@@ -1,0 +1,399 @@
+<div class="form-section">
+  <div class="page-form-header">
+    <div class="page-form-breadcrumb">
+      <button type="button" class="btn-action" (click)="cancelled.emit()">
+        <i class="fi fi-rr-arrow-left" aria-hidden="true"></i>
+        <span>Retour à la liste</span>
+      </button>
+      <div>
+        <h2 class="page-form-title">{{ pageTitle }}</h2>
+        <p class="page-form-subtitle">
+          Renseignez le socle juridique de la réglementation (table <span class="mono">1_Texte</span>). Vous pourrez ensuite définir ses zones et ses dispositions.
+        </p>
+      </div>
+    </div>
+    <div>
+      @let stCfg = ui.statutConfig(form.statut_texte || 'En vigueur');
+      <app-tag-badge [variant]="stCfg.variant" [icon]="stCfg.icon" [label]="stCfg.label" />
+    </div>
+  </div>
+
+  <form (ngSubmit)="onSubmit()">
+    <!-- Section 1 : Identification & rattachement -->
+    <div class="form-section-card">
+      <div class="form-section-head">
+        <span class="form-section-num">1</span>
+        <div>
+          <h3>Identification &amp; espace protégé</h3>
+          <p>Intitulé du texte, objet principal et rattachement éventuel à un site CICADA ou à un texte antérieur.</p>
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="field col-span-full">
+          <label for="t-nom">
+            Nom usuel de la réglementation ou de l'espace protégé <span class="req">*</span>
+            <span class="field-code-tag">NOM_REGLEMENTATION</span>
+          </label>
+          <input
+            #nomInput
+            type="text"
+            id="t-nom"
+            name="nom_reglementation"
+            required
+            placeholder="Ex. RNN de Camargue — Décret de création"
+            [(ngModel)]="form.nom_reglementation"
+          />
+        </div>
+
+        <div class="field col-span-full">
+          <label for="t-titre">
+            Titre complet tel que publié <span class="req">*</span>
+            <span class="field-code-tag">TITRE_TEXTE</span>
+          </label>
+          <textarea
+            id="t-titre"
+            name="titre_texte"
+            rows="2"
+            required
+            placeholder="Ex. Décret n° 2012-1042 portant création de la réserve naturelle nationale de…"
+            [(ngModel)]="form.titre_texte"
+          ></textarea>
+        </div>
+
+        <div class="field">
+          <label [attr.for]="useCicadaSiteSelect ? 't-site-select' : 't-id-site'">
+            Site / aire protégée CICADA
+            <span class="field-code-tag">ID_SITE</span>
+          </label>
+          @if (useCicadaSiteSelect) {
+            <select id="t-site-select" name="id_site" [(ngModel)]="form.id_site">
+              <option value="">— Aucun site lié —</option>
+              @for (s of store.cicadaSites(); track s.id_site) {
+                <option [value]="'' + s.id_site">{{ formatSiteOption(s) }}</option>
+              }
+            </select>
+          } @else {
+            <input
+              type="number"
+              id="t-id-site"
+              name="id_site"
+              min="1"
+              placeholder="Identifiant numérique du site (optionnel)"
+              [(ngModel)]="form.id_site"
+            />
+          }
+          <span class="hint">{{ siteHint }}</span>
+        </div>
+
+        <div class="field">
+          <label for="t-type-regl">
+            Objet principal du texte
+            <span class="field-code-tag">TYPE_REGLEMENTATION</span>
+          </label>
+          <select id="t-type-regl" name="type_reglementation" [(ngModel)]="form.type_reglementation">
+            <option value="">— Choisir —</option>
+            @for (item of store.referentiel()?.nomenclatures?.TYPE_REGLEMENTATION ?? []; track item.code) {
+              <option [value]="item.code">{{ item.label }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="field col-span-full">
+          <label for="t-modifie">
+            Texte antérieur modifié ou abrogé (si applicable)
+            <span class="field-code-tag">ID_TEXTE_MODIFIE</span>
+          </label>
+          <select id="t-modifie" name="id_texte_modifie" [(ngModel)]="form.id_texte_modifie">
+            <option value="">Aucun</option>
+            @for (t of store.textes(); track t.id_texte) {
+              @if (!texte || t.id_texte !== texte.id_texte) {
+                <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+              }
+            }
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 2 : Qualification juridique & validité temporelle -->
+    <div class="form-section-card">
+      <div class="form-section-head">
+        <span class="form-section-num">2</span>
+        <div>
+          <h3>Qualification juridique &amp; validité dans le temps</h3>
+          <p>Forme juridique, autorité signataire, statut actuel et calendrier d'application.</p>
+        </div>
+      </div>
+
+      <div class="form-grid-3" style="margin-bottom:16px;">
+        <div class="field">
+          <label for="t-type-texte">
+            Forme juridique
+            <span class="field-code-tag">TYPE_TEXTE</span>
+          </label>
+          <select id="t-type-texte" name="type_texte" [(ngModel)]="form.type_texte">
+            <option value="">— Choisir —</option>
+            @for (item of store.referentiel()?.nomenclatures?.TYPE_TEXTE ?? []; track item.code) {
+              <option [value]="item.code">{{ item.label }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="t-autorite">
+            Autorité émettrice
+            <span class="field-code-tag">AUTORITE</span>
+          </label>
+          <select id="t-autorite" name="autorite" [(ngModel)]="form.autorite">
+            <option value="">— Choisir —</option>
+            @for (item of store.referentiel()?.nomenclatures?.AUTORITE ?? []; track item.code) {
+              <option [value]="item.code">{{ item.label }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="t-statut">
+            Statut juridique actuel
+            <span class="field-code-tag">STATUT_TEXTE</span>
+          </label>
+          <select id="t-statut" name="statut_texte" [(ngModel)]="form.statut_texte">
+            @for (item of store.referentiel()?.nomenclatures?.STATUT_TEXTE ?? []; track item.code) {
+              <option [value]="item.code">
+                {{ item.detail ? item.label + ' (' + item.detail + ')' : item.label }}
+              </option>
+            }
+          </select>
+        </div>
+      </div>
+
+      <div class="form-grid-2" style="margin-bottom:16px; align-items:start;">
+        <div class="field">
+          <label>
+            Durée d'application
+            <span class="field-code-tag">PERMANENT_TEMPORAIRE</span>
+          </label>
+          <div class="choice-cards">
+            <label class="choice-card">
+              <input
+                type="radio"
+                name="permanent_temporaire"
+                value="1"
+                [(ngModel)]="form.permanent_temporaire"
+              />
+              <div>
+                <strong>Permanent</strong>
+                <span>Applicable sans date de fin</span>
+              </div>
+            </label>
+            <label class="choice-card">
+              <input
+                type="radio"
+                name="permanent_temporaire"
+                value="0"
+                [(ngModel)]="form.permanent_temporaire"
+              />
+              <div>
+                <strong>Temporaire</strong>
+                <span>Valide jusqu'à une date de fin</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="t-periode">
+            Période d'application (si périodique)
+            <span class="field-code-tag">PERIODE</span>
+          </label>
+          <input
+            type="text"
+            id="t-periode"
+            name="periode"
+            placeholder="Ex. Du 1er avril au 31 août chaque année (période de nidification)"
+            [(ngModel)]="form.periode"
+          />
+          <span class="hint">Laissez vide si la réglementation s'applique toute l'année.</span>
+        </div>
+      </div>
+
+      <div class="form-grid-4">
+        <div class="field">
+          <label for="t-date-sig">
+            Date de signature
+            <span class="field-code-tag">DATE_SIGNATURE</span>
+          </label>
+          <input type="date" id="t-date-sig" name="date_signature" [(ngModel)]="form.date_signature" />
+        </div>
+        <div class="field">
+          <label for="t-date-pub">
+            Date de publication
+            <span class="field-code-tag">DATE_PUBLICATION</span>
+          </label>
+          <input type="date" id="t-date-pub" name="date_publication" [(ngModel)]="form.date_publication" />
+        </div>
+        <div class="field">
+          <label for="t-date-vig">
+            Entrée en vigueur
+            <span class="field-code-tag">DATE_ENTREE_VIGUEUR</span>
+          </label>
+          <input type="date" id="t-date-vig" name="date_entree_vigueur" [(ngModel)]="form.date_entree_vigueur" />
+        </div>
+        @if (form.permanent_temporaire === '0') {
+          <div class="field temp-highlight">
+            <label for="t-date-fin">
+              Date de fin de validité
+              <span class="field-code-tag">DATE_FIN</span>
+            </label>
+            <input type="date" id="t-date-fin" name="date_fin" [(ngModel)]="form.date_fin" />
+          </div>
+        }
+      </div>
+    </div>
+
+    <!-- Section 3 : Référence, source officielle & pièce jointe -->
+    <div class="form-section-card">
+      <div class="form-section-head">
+        <span class="form-section-num">3</span>
+        <div>
+          <h3>Référence officielle &amp; document source</h3>
+          <p>Numéro NOR, lien en ligne (Légifrance, recueil des actes…) et pièce jointe archivée.</p>
+        </div>
+      </div>
+
+      <div class="form-grid-2" style="margin-bottom:14px;">
+        <div class="field">
+          <label for="t-ref">
+            Numéro NOR ou référence
+            <span class="field-code-tag">REF</span>
+          </label>
+          <input
+            type="text"
+            id="t-ref"
+            name="ref"
+            placeholder="Ex. DEVL1200001D ou AP-13-2026-041"
+            [(ngModel)]="form.ref"
+          />
+        </div>
+        <div class="field">
+          <label for="t-url">
+            Lien vers le texte en ligne
+            <span class="field-code-tag">URL</span>
+          </label>
+          <input
+            type="url"
+            id="t-url"
+            name="url"
+            placeholder="https://www.legifrance.gouv.fr/..."
+            [(ngModel)]="form.url"
+          />
+        </div>
+      </div>
+
+      <div class="field">
+        <label>
+          Pièce jointe du texte (PDF, DOCX, ODT — max 10 Mo)
+          <span class="field-code-tag">DOCUMENT</span>
+        </label>
+        <div
+          class="file-dropzone"
+          [class.dragover]="dragOver()"
+          (dragenter)="onDragOver($event)"
+          (dragover)="onDragOver($event)"
+          (dragleave)="onDragLeave($event)"
+          (drop)="onDrop($event)"
+        >
+          <div>
+            <strong style="color:var(--primary);">{{ pickedDocLabel }}</strong>
+            <div class="hint" style="margin-top:2px;">
+              @if (texte?.document) {
+                Fichier actuellement archivé :
+                <a [href]="documentDownloadUrl" download>{{ texte?.document }}</a>
+              } @else {
+                Glissez-déposez le texte officiel ici ou cliquez sur « Choisir un fichier… ».
+              }
+            </div>
+          </div>
+          <label for="t-doc-file" class="btn btn-secondary btn-sm" style="margin:0; cursor:pointer;">
+            <i class="fi fi-rr-upload" aria-hidden="true"></i>
+            Choisir un fichier…
+          </label>
+          <input
+            #fileInput
+            type="file"
+            id="t-doc-file"
+            accept=".pdf,.doc,.docx,.odt,.txt"
+            (change)="onFileSelected($event)"
+          />
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 4 : Suivi & validation -->
+    <div class="form-section-card">
+      <div class="form-section-head">
+        <span class="form-section-num">4</span>
+        <div>
+          <h3>Suivi de la saisie &amp; validation</h3>
+          <p>Traçabilité de l'enregistrement (auteur pré-rempli depuis votre session CICADA).</p>
+        </div>
+      </div>
+
+      <div class="form-grid-3">
+        <div class="field">
+          <label for="t-auteur">
+            Auteur de la saisie
+            <span class="field-code-tag">AUTEUR_SAISIE</span>
+          </label>
+          <input type="text" id="t-auteur" name="auteur_saisie" [(ngModel)]="form.auteur_saisie" />
+        </div>
+        <div class="field">
+          <label for="t-validateur">
+            Validateur (le cas échéant)
+            <span class="field-code-tag">VALIDATEUR</span>
+          </label>
+          <input
+            type="text"
+            id="t-validateur"
+            name="validateur"
+            placeholder="Nom du référent / validateur"
+            [(ngModel)]="form.validateur"
+          />
+        </div>
+        <div class="field">
+          <label for="t-date-val">
+            Date de validation
+            <span class="field-code-tag">DATE_VALIDATION</span>
+          </label>
+          <input type="date" id="t-date-val" name="date_validation" [(ngModel)]="form.date_validation" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Barre d'actions collante -->
+    <div class="sticky-form-bar">
+      <button type="button" class="btn btn-ghost" (click)="cancelled.emit()">
+        Annuler et revenir à la liste
+      </button>
+      <div class="sticky-form-bar-right">
+        <button
+          type="submit"
+          class="btn btn-secondary"
+          [disabled]="saving()"
+          (click)="submitMode = 'list'"
+        >
+          Enregistrer
+        </button>
+        <button
+          type="submit"
+          class="btn btn-primary"
+          [disabled]="saving()"
+          (click)="submitMode = 'zones'"
+        >
+          Enregistrer et gérer les zones →
+        </button>
+      </div>
+    </div>
+  </form>
+</div>
