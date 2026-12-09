@@ -1,0 +1,76 @@
+SET search_path TO "{{SCHEMA}}", public;
+
+CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_texte (
+    id_texte SERIAL PRIMARY KEY,
+    id_site INTEGER,
+    type_reglementation TEXT NOT NULL DEFAULT '',
+    nom_reglementation TEXT NOT NULL,
+    type_texte TEXT NOT NULL DEFAULT '',
+    titre_texte TEXT NOT NULL,
+    ref TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    document TEXT NOT NULL DEFAULT '',
+    autorite TEXT NOT NULL DEFAULT '',
+    statut_texte TEXT NOT NULL DEFAULT 'En vigueur',
+    permanent_temporaire BOOLEAN NOT NULL DEFAULT TRUE,
+    date_signature TEXT NOT NULL DEFAULT '',
+    date_publication TEXT NOT NULL DEFAULT '',
+    date_entree_vigueur TEXT NOT NULL DEFAULT '',
+    date_fin TEXT NOT NULL DEFAULT '',
+    periode TEXT NOT NULL DEFAULT '',
+    id_texte_modifie INTEGER REFERENCES "{{SCHEMA}}".t_texte(id_texte) ON DELETE SET NULL,
+    auteur_saisie TEXT NOT NULL DEFAULT '',
+    date_validation TEXT NOT NULL DEFAULT '',
+    validateur TEXT NOT NULL DEFAULT '',
+    created_by_id INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE "{{SCHEMA}}".t_texte ADD COLUMN IF NOT EXISTS created_by_id INTEGER;
+
+CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_zone (
+    id_zone SERIAL PRIMARY KEY,
+    nom_zone TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    geom geometry(Geometry, 4326),
+    created_by_id INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE "{{SCHEMA}}".t_zone ADD COLUMN IF NOT EXISTS created_by_id INTEGER;
+
+CREATE INDEX IF NOT EXISTS idx_mod_zone_geom ON "{{SCHEMA}}".t_zone USING GIST (geom);
+
+CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".cor_texte_zone (
+    id_texte INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_texte(id_texte) ON DELETE CASCADE,
+    id_zone INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_zone(id_zone) ON DELETE CASCADE,
+    PRIMARY KEY (id_texte, id_zone)
+);
+
+CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_disposition (
+    id_disposition SERIAL PRIMARY KEY,
+    id_texte INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_texte(id_texte) ON DELETE CASCADE,
+    type_portee TEXT NOT NULL,
+    code_portee TEXT NOT NULL DEFAULT '',
+    regime TEXT NOT NULL,
+    attributs JSONB NOT NULL DEFAULT '[]'::jsonb,
+    condition_temporelle TEXT NOT NULL DEFAULT '',
+    condition_quantitative TEXT NOT NULL DEFAULT '',
+    condition_autre TEXT NOT NULL DEFAULT '',
+    article TEXT NOT NULL DEFAULT '',
+    verbatim TEXT NOT NULL DEFAULT '',
+    id_disposition_parente INTEGER REFERENCES "{{SCHEMA}}".t_disposition(id_disposition) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_mod_disp_texte ON "{{SCHEMA}}".t_disposition(id_texte);
+CREATE INDEX IF NOT EXISTS idx_mod_disp_parent ON "{{SCHEMA}}".t_disposition(id_disposition_parente);
+
+CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".cor_disposition_zone (
+    id_disposition INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_disposition(id_disposition) ON DELETE CASCADE,
+    id_zone INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_zone(id_zone) ON DELETE CASCADE,
+    PRIMARY KEY (id_disposition, id_zone)
+);

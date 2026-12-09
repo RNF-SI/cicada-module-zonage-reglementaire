@@ -1,0 +1,44 @@
+FROM python:3.12-slim
+
+# Contrat de métadonnées OCI reconnu automatiquement par CICADA
+LABEL org.cicada.module.code="zonages_reglementaires"
+LABEL org.cicada.module.name="Zonages réglementaires"
+LABEL org.cicada.module.description="Bancarisation PostgreSQL/PostGIS des textes, zones géographiques et dispositions réglementaires (standard ZPF / LIFE Biodiv'France)."
+LABEL org.cicada.module.version="0.2.0"
+LABEL org.cicada.module.icon="fi-rr-layers"
+LABEL org.cicada.module.color="primary"
+LABEL org.cicada.module.port="8080"
+# Tuile visible sur /accueil pour tous les utilisateurs connectés ;
+# si requires_access="true" (modifiable dans /administration/modules), l'utilisateur
+# demande l'accès aux textes/zones voulus via le circuit de validation CICADA.
+LABEL org.cicada.module.requires_access="true"
+LABEL org.cicada.module.database="postgres"
+LABEL org.cicada.module.memory="512M"
+LABEL org.cicada.module.cpus="1.0"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/module/backend \
+    PORT=8080 \
+    DATA_DIR=/module/data
+
+WORKDIR /module
+
+COPY backend/requirements.txt /module/backend/requirements.txt
+RUN pip install --no-cache-dir -r /module/backend/requirements.txt
+
+COPY backend /module/backend
+COPY frontend /module/frontend
+
+RUN mkdir -p /module/data/documents && \
+    useradd -r -u 10001 -s /sbin/nologin moduleuser && \
+    chown -R moduleuser:moduleuser /module
+
+USER moduleuser
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
+  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')" || exit 1
+
+CMD ["python3", "/module/backend/manage.py"]

@@ -1,0 +1,101 @@
+# Module Docker CICADA : Zonages réglementaires (Standard ZPF)
+
+Module externe autonome pour la bancarisation des zonages réglementaires (standard ZPF / LIFE Biodiv'France) dans CICADA.
+
+## Structure du projet
+
+L'organisation suit la même séparation que le dépôt principal **CICADA** (`backend/` + `frontend/`), tout en conservant le `Dockerfile` unique à la racine exigé par le contrat des modules Docker CICADA :
+
+```text
+cicada-module-zonages-reglementaires/
+├── Dockerfile                        # Image Docker du module (contrat OCI CICADA)
+├── README.md
+├── backend/
+│   ├── manage.py                     # Point d'entrée CLI (runserver, init_db, reset_demo)
+│   ├── requirements.txt              # Dépendances Python
+│   ├── config/
+│   │   └── settings.py               # Configuration centralisée (env, PostgreSQL, chemins)
+│   ├── apps/
+│   │   ├── core/                     # Socle transverse (accès par texte, pont CICADA RO, PG, HTTP)
+│   │   │   ├── access.py             # Contrôle d'accès par texte réglementaire (modèle Plans de gestion)
+│   │   │   ├── bridge.py
+│   │   │   ├── db.py
+│   │   │   ├── http_utils.py
+│   │   │   └── sql/schema.sql        # DDL PostgreSQL/PostGIS (5 tables MCD + t_texte_access)
+│   │   ├── referentiel/              # Référentiel ZPF & nomenclatures
+│   │   │   ├── data/activites_zpf.csv
+│   │   │   ├── loader.py
+│   │   │   └── nomenclatures.py
+│   │   └── zonages/                  # Domaine métier (CRUD, géométries, exports, seed)
+│   │       ├── geo_utils.py
+│   │       ├── repository.py
+│   │       ├── seed.py
+│   │       ├── services_export.py
+│   │       └── views.py
+│   └── tests/
+│       └── test_module.py
+└── frontend/
+    └── src/
+        ├── index.html
+        ├── styles.css
+        ├── app/
+        │   ├── main.js               # Point d'entrée, navigation & contexte CICADA
+        │   ├── core/                 # api.js, state.js, actions.js
+        │   ├── shared/               # ui.js, map-layers.js
+        │   └── features/             # textes/, zones/, dispositions/, referentiel/, access/
+        └── assets/
+            └── vendor/               # leaflet/, leaflet-draw/ embarqués
+```
+
+## Architecture PostgreSQL / PostGIS cloisonnée & lecture seule CICADA
+
+- Ce module s'exécute dans son **propre conteneur Docker isolé** et déclare `LABEL org.cicada.module.database="postgres"`.
+- Au démarrage du conteneur, CICADA provisionne automatiquement dans sa base PostgreSQL / PostGIS :
+  - un **rôle dédié** `cicada_mod_zonages_reglementaires` (sans droit `SUPERUSER`, `CREATEDB` ni `CREATEROLE`) ;
+  - un **schéma dédié** `mod_zonages_reglementaires` détenu par ce rôle, qui stocke les 5 tables du MCD (`t_texte`, `t_zone` avec colonne PostGIS `geometry(Geometry, 4326)` + index GIST, `cor_texte_zone`, `t_disposition` avec `attributs JSONB`, `cor_disposition_zone`) ;
+  - un accès **strictement `SELECT` (lecture seule)** sur les schémas de référence CICADA (`referentiels`, `ref_geo`, `ref_nomenclatures`, `general`, `taxonomie`, `ref_habitats`, `ref_inpg`, `ref_campanule`, `utilisateurs.bib_organismes`) — **aucun droit d'écriture sur le noyau CICADA, aucun accès à `utilisateurs.t_roles` ni aux secrets**.
+- En complément, le pont HTTP interne lecture seule (`/api/modules/bridge/sites/`, `plans/`, `organismes/`) filtre les données CICADA selon les droits réels de l'utilisateur connecté pour :
+  - proposer la liste des **espaces protégés CICADA** (`ID_SITE`) à l'Étape 1 ;
+  - afficher leurs **périmètres en fond de référence** sur la carte Leaflet à l'Étape 2 ;
+  - copier en un clic le périmètre d'un site CICADA dans `mod_zonages_reglementaires.t_zone` (sans modifier le site CICADA).
+- **Persistance** : les données étant stockées dans PostgreSQL (`mod_zonages_reglementaires`), elles persistent lors de la mise à jour ou du redémarrage du conteneur.
+- **Accès par texte réglementaire piloté par CICADA (modèle *Mes plans de gestion*)** :
+  - `LABEL org.cicada.module.requires_access="true"` par défaut (modifiable à tout moment dans **Administration › Accès modules**).
+  - La tuile **Zonages réglementaires** est toujours visible sur `/accueil` et ouvre le module pour tous les utilisateurs connectés.
+  - En mode **Ouvert à tous** (`requires_access=False`), tous les textes, zones et dispositions sont visibles sans demande.
+  - En mode **Accès sur demande** (`requires_access=True`), le module lit les droits validés en direct via le pont lecture seule `/api/modules/bridge/access/` : un utilisateur demande l'accès aux textes voulus depuis l'onglet 1 (modale native CICADA via `postMessage`), la demande remonte dans **Mes demandes** et dans **Administration › Validations** (aucun onglet d'administration d'accès dans le module).
+
+## 1. Construire l'image Docker en local
+
+Depuis ce dossier (`cicada-module-zonages-reglementaires`) :
+
+```bash
+docker build -t cicada-module-zonages-reglementaires:latest .
+```
+
+## 2. Installer et tester le module dans CICADA
+
+1. Démarrez la stack locale CICADA (`docker compose up -d`).
+2. Connectez-vous en super administrateur (`admin@test.fr` / `Test123!`).
+3. Ouvrez **Administration › Accès modules** (`/administration/modules`).
+4. Dans le panneau **Modules externes Docker**, cliquez sur l'image détectée `cicada-module-zonages-reglementaires:latest` (ou saisissez son nom puis cliquez sur **Inspecter l'image**).
+5. Cliquez sur **Installer et démarrer**.
+6. La tuile **Zonages réglementaires** apparaît sur `/accueil` et ouvre `/modules/zonages_reglementaires`.
+
+## 3. Lancer les tests unitaires
+
+```bash
+python3 -m unittest discover -s backend/tests -v
+```
+
+## 4. Fonctionnalités incluses
+
+- **Étape 1 — Textes (`1_Texte`)** : formulaire complet (21 champs), gestion Permanent / Temporaire (`DATE_FIN`), lien vers texte modifié (`ID_TEXTE_MODIFIE`), pièce jointe (`DOCUMENT`), validation.
+- **Étape 2 — Zones (`2_Zone` & `3_Texte_Zone`)** : carte Leaflet + Leaflet.draw embarquée en local (dessin polygone/rectangle/ligne/point + import GeoJSON), validation WGS84 (EPSG:4326), relation n-n avec les textes.
+- **Étapes 3 & 4 — Dispositions & Exceptions (`4_Disposition` & `5_Disposition_Zone`)** :
+  - Saisie article par article avec verbatim justificatif.
+  - Sélection multiple sur la portée (Activités ZPF 4 niveaux ou Thèmes) pour créer automatiquement une disposition par code sélectionné.
+  - Gestion hiérarchique des exceptions (`ID_DISPOSITION_PARENTE`), avec **suggestions automatiques de la matrice Thème ↔ ZPF** et **réplication d'une même exception sur plusieurs règles mères sélectionnées**.
+  - Qualificatifs : attributs transversaux et pratiques associées filtrées selon la branche ZPF.
+- **Référentiel ZPF & Nomenclatures** : explorateur complet des activités humaines ZPF (sections A à T, niveaux 0 à 3), attributs, pratiques, nomenclatures et matrice de correspondance.
+- **Exports** : Standard complet JSON (5 tables), CSV des dispositions (Excel), GeoJSON des zones enrichies (QGIS).

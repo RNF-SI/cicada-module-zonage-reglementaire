@@ -1,0 +1,973 @@
+"""
+Vues et serveur HTTP du module Docker CICADA « Zonages réglementaires ».
+"""
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import re
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
+
+from apps.core import access, bridge, db
+from apps.core.http_utils import (
+    clean_int_or_none,
+    clean_str,
+    guess_static_content_type,
+    parse_int_list,
+    sanitize_filename,
+)
+from apps.referentiel import ACTIVITES_BY_CODE, get_referentiel_payload
+from config import settings
+
+from . import geo_utils, repository, seed, services_export
+
+LOCK = threading.Lock()
+
+
+class ZonagesHandler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        print(f'[{settings.MODULE_CODE}] {self.address_string()} - {fmt % args}', flush=True)
+
+    def _send_bytes(
+        self,
+        raw: bytes,
+        content_type: str,
+        code: int = 200,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        self.send_response(code)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(raw)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(raw)
+
+    def _send_json(
+        self,
+        payload: Any,
+        code: int = 200,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self._send_bytes(raw, 'application/json; charset=utf-8', code=code, extra_headers=extra_headers)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get('Content-Length', '0') or '0')
+        if length <= 0:
+            return {}
+        if length > settings.MAX_BODY_BYTES:
+            raise ValueError('Corps de requête trop volumineux (max 15 Mo).')
+        raw = self.rfile.read(length)
+        data = json.loads(raw.decode('utf-8'))
+        if not isinstance(data, dict):
+            raise ValueError('Un objet JSON est attendu.')
+        return data
+
+    def _cicada_user_name(self) -> str:
+        return (self.headers.get('X-Cicada-User-Name') or '').strip()
+
+    def _resolve_user(self) -> dict[str, Any]:
+        return access.resolve_user(self.headers)
+
+    def _require_super_admin(self) -> dict[str, Any] | None:
+        user = self._resolve_user()
+        if not user.get('is_super_admin'):
+            self._send_json(
+                {'detail': 'Action réservée aux super administrateurs CICADA.'},
+                code=403,
+            )
+            return None
+        return user
+
+    def _check_texte_access(self, conn: Any, user: dict[str, Any], tid: int) -> bool:
+        exists = conn.execute('SELECT 1 FROM t_texte WHERE id_texte = %s', (tid,)).fetchone()
+        if not exists:
+            self._send_json({'detail': 'Texte introuvable.'}, code=404)
+            return False
+        if not access.user_can_access_texte(conn, user, tid):
+            self._send_json(
+                {
+                    'detail': (
+                        "Vous n'avez pas accès à ce texte réglementaire. "
+                        "Effectuez une demande d'accès depuis la liste des textes."
+                    )
+                },
+                code=403,
+            )
+            return False
+        return True
+
+    def _check_zone_access(self, conn: Any, user: dict[str, Any], zid: int) -> bool:
+        exists = conn.execute('SELECT 1 FROM t_zone WHERE id_zone = %s', (zid,)).fetchone()
+        if not exists:
+            self._send_json({'detail': 'Zone introuvable.'}, code=404)
+            return False
+        if not access.user_can_access_zone(conn, user, zid):
+            self._send_json(
+                {'detail': "Vous n'avez pas accès à cette zone géographique."},
+                code=403,
+            )
+            return False
+        return True
+
+    def _serve_static(self, rel_path: str) -> None:
+        clean = unquote(rel_path).lstrip('/')
+        target = (settings.FRONTEND_DIR / clean).resolve()
+        try:
+            target.relative_to(settings.FRONTEND_DIR.resolve())
+        except ValueError:
+            self._send_json({'detail': 'Chemin non autorisé.'}, code=403)
+            return
+        if not target.is_file():
+            self._send_json({'detail': 'Fichier statique introuvable.'}, code=404)
+            return
+        ctype = guess_static_content_type(target)
+        self._send_bytes(target.read_bytes(), ctype, code=200)
+
+    def _serve_document(self, filename: str) -> None:
+        clean = Path(unquote(filename)).name
+        user = self._resolve_user()
+        with LOCK, db.get_conn() as conn:
+            if not access.user_can_access_document(conn, user, clean):
+                self._send_json(
+                    {'detail': "Vous n'avez pas accès à ce document."},
+                    code=403,
+                )
+                return
+        target = (settings.DOCS_DIR / clean).resolve()
+        try:
+            target.relative_to(settings.DOCS_DIR.resolve())
+        except ValueError:
+            self._send_json({'detail': 'Chemin non autorisé.'}, code=403)
+            return
+        if not target.is_file():
+            self._send_json({'detail': 'Document introuvable.'}, code=404)
+            return
+        ctype, _ = mimetypes.guess_type(str(target))
+        self._send_bytes(
+            target.read_bytes(),
+            ctype or 'application/octet-stream',
+            code=200,
+            extra_headers={'Content-Disposition': f'attachment; filename="{clean}"'},
+        )
+
+    def do_HEAD(self) -> None:
+        self.do_GET()
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip('/') or '/'
+        qs = parse_qs(parsed.query)
+
+        if path == '/health':
+            try:
+                with db.get_conn() as conn:
+                    conn.execute('SELECT 1')
+                self._send_json({
+                    'status': 'ok',
+                    'module': settings.MODULE_CODE,
+                    'schema': settings.DB_SCHEMA,
+                })
+            except Exception as exc:
+                self._send_json({'status': 'error', 'detail': str(exc)}, code=503)
+            return
+
+        if path.startswith('/_cicada/resources/'):
+            if self.headers.get('X-Cicada-Internal-Call') != '1':
+                self._send_json(
+                    {'detail': 'Endpoint interne réservé au noyau CICADA.'},
+                    code=403,
+                )
+                return
+            resource_id = unquote(path[len('/_cicada/resources/'):]).strip()
+            with LOCK, db.get_conn() as conn:
+                meta = access.get_resource_metadata(conn, resource_id)
+            if not meta:
+                self._send_json({'detail': 'Ressource introuvable.'}, code=404)
+                return
+            self._send_json(meta, code=200)
+            return
+
+        if path == '/':
+            self._serve_static('index.html')
+            return
+
+        if path.startswith('/static/'):
+            self._serve_static(path[len('/static/'):])
+            return
+
+        if path.startswith('/api/documents/'):
+            self._serve_document(path[len('/api/documents/'):])
+            return
+
+        if path == '/api/referentiel':
+            self._send_json(get_referentiel_payload())
+            return
+
+        if path in ('/api/cicada/sites', '/api/cicada/plans', '/api/cicada/organismes', '/api/cicada/me'):
+            resource = path.rsplit('/', 1)[-1]
+            token = self.headers.get('X-Cicada-Bridge-Token') or ''
+            self._send_json(bridge.fetch_cicada_bridge(token, resource, parsed.query))
+            return
+
+        if path == '/api/context':
+            user = self._resolve_user()
+            with LOCK, db.get_conn() as conn:
+                accessible = access.get_accessible_texte_ids(conn, user)
+                stats = repository.get_stats(
+                    conn,
+                    len(ACTIVITES_BY_CODE),
+                    accessible_texte_ids=accessible,
+                    user_id=user.get('id_role'),
+                )
+                db_info = db.get_db_status(conn)
+            bridge_active = bool(settings.CICADA_CORE_API_URL and self.headers.get('X-Cicada-Bridge-Token'))
+            self._send_json({
+                'module_code': self.headers.get('X-Cicada-Module-Code', settings.MODULE_CODE),
+                'base_path': self.headers.get('X-Cicada-Base-Path', settings.BASE_PATH),
+                'user_id': str(user['id_role']) if user.get('id_role') is not None else '',
+                'user_name': user.get('full_name') or self._cicada_user_name() or 'Utilisateur local',
+                'role_level': user.get('role_level') or '',
+                'role_label': user.get('role_label') or 'Utilisateur',
+                'nom_organisme': user.get('nom_organisme') or '',
+                'hostname': socket.gethostname(),
+                'bridge_active': bridge_active,
+                'db': db_info,
+                'isolation_notice': (
+                    f"PostgreSQL / PostGIS · schéma dédié {db_info['schema']} "
+                    f"(rôle {db_info['role']} — noyau CICADA en lecture seule)"
+                ),
+                'stats': stats,
+                'access': {
+                    'requires_access': bool(user.get('requires_access')),
+                    'is_super_admin': bool(user.get('is_super_admin')),
+                    'has_global_access': bool(user.get('has_global_access')),
+                    'is_org_admin': bool(user.get('is_org_admin')),
+                    'accessible_site_ids': sorted(user.get('accessible_site_ids') or set()),
+                },
+            })
+            return
+
+        if path == '/api/access/catalog':
+            user = self._resolve_user()
+            with LOCK, db.get_conn() as conn:
+                catalog = access.list_access_catalog(conn, user)
+            self._send_json(catalog)
+            return
+
+        if path == '/api/textes':
+            user = self._resolve_user()
+            with LOCK, db.get_conn() as conn:
+                accessible = access.get_accessible_texte_ids(conn, user)
+                sources = access.get_texte_access_sources(conn, user)
+                items = repository.list_textes(
+                    conn,
+                    accessible_texte_ids=accessible,
+                    access_sources=sources,
+                )
+            self._send_json({'items': items})
+            return
+
+        m_texte = re.fullmatch(r'/api/textes/(\d+)', path)
+        if m_texte:
+            user = self._resolve_user()
+            tid = int(m_texte.group(1))
+            with LOCK, db.get_conn() as conn:
+                if not self._check_texte_access(conn, user, tid):
+                    return
+                item = repository.get_texte(conn, tid)
+            if not item:
+                self._send_json({'detail': 'Texte introuvable.'}, code=404)
+                return
+            self._send_json(item)
+            return
+
+        if path == '/api/zones':
+            user = self._resolve_user()
+            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
+            with LOCK, db.get_conn() as conn:
+                accessible = access.get_accessible_texte_ids(conn, user)
+                if id_texte is not None and accessible is not None and id_texte not in accessible:
+                    self._send_json(
+                        {'detail': "Vous n'avez pas accès aux zones de ce texte réglementaire."},
+                        code=403,
+                    )
+                    return
+                items = repository.list_zones(
+                    conn,
+                    id_texte=id_texte,
+                    accessible_texte_ids=accessible,
+                    user_id=user.get('id_role'),
+                )
+            self._send_json({'items': items})
+            return
+
+        if path == '/api/dispositions':
+            user = self._resolve_user()
+            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
+            id_zone = clean_int_or_none((qs.get('id_zone') or [None])[0])
+            type_portee = (qs.get('type_portee') or [''])[0].strip()
+            regime = (qs.get('regime') or [''])[0].strip()
+            q = (qs.get('q') or [''])[0].strip()
+            with LOCK, db.get_conn() as conn:
+                accessible = access.get_accessible_texte_ids(conn, user)
+                if id_texte is not None and accessible is not None and id_texte not in accessible:
+                    self._send_json(
+                        {'detail': "Vous n'avez pas accès aux dispositions de ce texte réglementaire."},
+                        code=403,
+                    )
+                    return
+                items = repository.list_dispositions(
+                    conn,
+                    id_texte=id_texte,
+                    id_zone=id_zone,
+                    type_portee=type_portee,
+                    regime=regime,
+                    query=q,
+                    accessible_texte_ids=accessible,
+                )
+            self._send_json({'items': items})
+            return
+
+        if path == '/api/export/json':
+            user = self._resolve_user()
+            with LOCK, db.get_conn() as conn:
+                accessible = access.get_accessible_texte_ids(conn, user)
+                payload = services_export.build_json_export(
+                    conn,
+                    accessible_texte_ids=accessible,
+                    user_id=user.get('id_role'),
+                )
+            self._send_json(
+                payload,
+                extra_headers={
+                    'Content-Disposition': 'attachment; filename="zonages_reglementaires_standard.json"'
+                },
+            )
+            return
+
+        if path == '/api/export/csv':
+            user = self._resolve_user()
+            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
+            with LOCK, db.get_conn() as conn:
+                accessible = access.get_accessible_texte_ids(conn, user)
+                if id_texte is not None and accessible is not None and id_texte not in accessible:
+                    self._send_json({'detail': "Vous n'avez pas accès à ce texte réglementaire."}, code=403)
+                    return
+                raw = services_export.build_csv_export_bytes(
+                    conn,
+                    id_texte=id_texte,
+                    accessible_texte_ids=accessible,
+                )
+            self._send_bytes(
+                raw,
+                'text/csv; charset=utf-8',
+                extra_headers={'Content-Disposition': 'attachment; filename="dispositions_reglementaires.csv"'},
+            )
+            return
+
+        if path == '/api/export/geojson':
+            user = self._resolve_user()
+            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
+            with LOCK, db.get_conn() as conn:
+                accessible = access.get_accessible_texte_ids(conn, user)
+                if id_texte is not None and accessible is not None and id_texte not in accessible:
+                    self._send_json({'detail': "Vous n'avez pas accès à ce texte réglementaire."}, code=403)
+                    return
+                fc = services_export.build_geojson_export(
+                    conn,
+                    id_texte=id_texte,
+                    accessible_texte_ids=accessible,
+                    user_id=user.get('id_role'),
+                )
+            self._send_json(
+                fc,
+                extra_headers={'Content-Disposition': 'attachment; filename="zones_reglementaires.geojson"'},
+            )
+            return
+
+        self._send_json({'detail': 'Ressource introuvable.'}, code=404)
+
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path.rstrip('/')
+        try:
+            data = self._read_json_body()
+        except ValueError as exc:
+            self._send_json({'detail': str(exc)}, code=400)
+            return
+
+        if path == '/api/demo/reset':
+            admin_user = self._require_super_admin()
+            if not admin_user:
+                return
+            with LOCK:
+                seed.reset_demo_data()
+            self._send_json({'status': 'ok', 'detail': 'Données de démonstration réinitialisées.'})
+            return
+
+        user = self._resolve_user()
+
+        if path == '/api/textes':
+            self._create_texte(data, user)
+            return
+
+        m_doc = re.fullmatch(r'/api/textes/(\d+)/document', path)
+        if m_doc:
+            self._upload_texte_document(int(m_doc.group(1)), data, user)
+            return
+
+        m_tz = re.fullmatch(r'/api/textes/(\d+)/zones', path)
+        if m_tz:
+            self._link_texte_zone(int(m_tz.group(1)), data, user)
+            return
+
+        if path == '/api/zones':
+            self._create_zone(data, user)
+            return
+
+        if path == '/api/dispositions':
+            self._create_dispositions(data, user)
+            return
+
+        self._send_json({'detail': 'Ressource introuvable.'}, code=404)
+
+    def do_PUT(self) -> None:
+        path = urlparse(self.path).path.rstrip('/')
+        try:
+            data = self._read_json_body()
+        except ValueError as exc:
+            self._send_json({'detail': str(exc)}, code=400)
+            return
+
+        user = self._resolve_user()
+
+        m_texte = re.fullmatch(r'/api/textes/(\d+)', path)
+        if m_texte:
+            self._update_texte(int(m_texte.group(1)), data, user)
+            return
+
+        m_zone = re.fullmatch(r'/api/zones/(\d+)', path)
+        if m_zone:
+            self._update_zone(int(m_zone.group(1)), data, user)
+            return
+
+        m_disp = re.fullmatch(r'/api/dispositions/(\d+)', path)
+        if m_disp:
+            self._update_disposition(int(m_disp.group(1)), data, user)
+            return
+
+        self._send_json({'detail': 'Ressource introuvable.'}, code=404)
+
+    def do_DELETE(self) -> None:
+        path = urlparse(self.path).path.rstrip('/')
+        user = self._resolve_user()
+
+        m_tz = re.fullmatch(r'/api/textes/(\d+)/zones/(\d+)', path)
+        if m_tz:
+            tid, zid = int(m_tz.group(1)), int(m_tz.group(2))
+            with LOCK, db.get_conn() as conn:
+                if not self._check_texte_access(conn, user, tid):
+                    return
+                conn.execute('DELETE FROM cor_texte_zone WHERE id_texte = %s AND id_zone = %s', (tid, zid))
+            self._send_bytes(b'', 'text/plain', code=204)
+            return
+
+        m_texte = re.fullmatch(r'/api/textes/(\d+)', path)
+        if m_texte:
+            tid = int(m_texte.group(1))
+            with LOCK, db.get_conn() as conn:
+                if not self._check_texte_access(conn, user, tid):
+                    return
+                conn.execute('DELETE FROM t_texte WHERE id_texte = %s', (tid,))
+            self._send_bytes(b'', 'text/plain', code=204)
+            return
+
+        m_zone = re.fullmatch(r'/api/zones/(\d+)', path)
+        if m_zone:
+            zid = int(m_zone.group(1))
+            with LOCK, db.get_conn() as conn:
+                if not self._check_zone_access(conn, user, zid):
+                    return
+                conn.execute('DELETE FROM t_zone WHERE id_zone = %s', (zid,))
+            self._send_bytes(b'', 'text/plain', code=204)
+            return
+
+        m_disp = re.fullmatch(r'/api/dispositions/(\d+)', path)
+        if m_disp:
+            did = int(m_disp.group(1))
+            with LOCK, db.get_conn() as conn:
+                disp = conn.execute('SELECT id_texte FROM t_disposition WHERE id_disposition = %s', (did,)).fetchone()
+                if not disp:
+                    self._send_json({'detail': 'Disposition introuvable.'}, code=404)
+                    return
+                if not access.user_can_access_texte(conn, user, int(disp['id_texte'])):
+                    self._send_json({'detail': "Vous n'avez pas accès à cette disposition."}, code=403)
+                    return
+                conn.execute('DELETE FROM t_disposition WHERE id_disposition = %s', (did,))
+            self._send_bytes(b'', 'text/plain', code=204)
+            return
+
+        self._send_json({'detail': 'Ressource introuvable.'}, code=404)
+
+    # --- Handlers métier ---
+
+    def _create_texte(self, data: dict[str, Any], user: dict[str, Any]) -> None:
+        nom = clean_str(data.get('nom_reglementation'), 300)
+        titre = clean_str(data.get('titre_texte'), 600)
+        if not nom or not titre:
+            self._send_json(
+                {'detail': 'Le nom usuel de la réglementation et le titre complet du texte sont obligatoires.'},
+                code=400,
+            )
+            return
+
+        id_site = clean_int_or_none(data.get('id_site'))
+        if (
+            id_site is not None
+            and not user.get('has_global_access')
+            and user.get('bridge_available')
+            and id_site not in (user.get('accessible_site_ids') or set())
+        ):
+            self._send_json(
+                {'detail': "Vous ne pouvez rattacher un texte qu'à un site CICADA accessible à votre compte."},
+                code=403,
+            )
+            return
+
+        permanent = bool(data.get('permanent_temporaire', True))
+        date_fin = '' if permanent else clean_str(data.get('date_fin'), 30)
+        auteur = clean_str(data.get('auteur_saisie'), 200) or user.get('full_name') or self._cicada_user_name() or 'Utilisateur CICADA'
+
+        with LOCK, db.get_conn() as conn:
+            id_modifie = clean_int_or_none(data.get('id_texte_modifie'))
+            if id_modifie is not None:
+                if not self._check_texte_access(conn, user, id_modifie):
+                    return
+
+            zone_ids = parse_int_list(data.get('zone_ids'))
+            for zid in zone_ids:
+                if not self._check_zone_access(conn, user, zid):
+                    return
+
+            tid = conn.execute(
+                """
+                INSERT INTO t_texte (
+                    id_site, type_reglementation, nom_reglementation, type_texte, titre_texte,
+                    ref, url, document, autorite, statut_texte, permanent_temporaire,
+                    date_signature, date_publication, date_entree_vigueur, date_fin, periode,
+                    id_texte_modifie, auteur_saisie, date_validation, validateur, created_by_id
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                RETURNING id_texte
+                """,
+                (
+                    id_site,
+                    clean_str(data.get('type_reglementation'), 200),
+                    nom,
+                    clean_str(data.get('type_texte'), 200),
+                    titre,
+                    clean_str(data.get('ref'), 150),
+                    clean_str(data.get('url'), 500),
+                    clean_str(data.get('document'), 300),
+                    clean_str(data.get('autorite'), 300),
+                    clean_str(data.get('statut_texte'), 100) or 'En vigueur',
+                    permanent,
+                    clean_str(data.get('date_signature'), 30),
+                    clean_str(data.get('date_publication'), 30),
+                    clean_str(data.get('date_entree_vigueur'), 30),
+                    date_fin,
+                    clean_str(data.get('periode'), 400),
+                    id_modifie,
+                    auteur,
+                    clean_str(data.get('date_validation'), 30),
+                    clean_str(data.get('validateur'), 200),
+                    user.get('id_role'),
+                ),
+            ).fetchone()['id_texte']
+            for zid in zone_ids:
+                conn.execute(
+                    'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                    (tid, zid),
+                )
+            created = repository.get_texte(conn, tid)
+
+        self._send_json(created, code=201)
+
+    def _update_texte(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
+        nom = clean_str(data.get('nom_reglementation'), 300)
+        titre = clean_str(data.get('titre_texte'), 600)
+        if not nom or not titre:
+            self._send_json(
+                {'detail': 'Le nom usuel de la réglementation et le titre complet du texte sont obligatoires.'},
+                code=400,
+            )
+            return
+
+        permanent = bool(data.get('permanent_temporaire', True))
+        date_fin = '' if permanent else clean_str(data.get('date_fin'), 30)
+        id_modifie = clean_int_or_none(data.get('id_texte_modifie'))
+        if id_modifie == tid:
+            self._send_json({'detail': 'Un texte ne peut pas se modifier lui-même.'}, code=400)
+            return
+
+        with LOCK, db.get_conn() as conn:
+            if not self._check_texte_access(conn, user, tid):
+                return
+            existing = conn.execute('SELECT document, id_site FROM t_texte WHERE id_texte = %s', (tid,)).fetchone()
+            if not existing:
+                self._send_json({'detail': 'Texte introuvable.'}, code=404)
+                return
+
+            new_site = clean_int_or_none(data.get('id_site'))
+            if (
+                new_site is not None
+                and new_site != existing.get('id_site')
+                and not user.get('has_global_access')
+                and user.get('bridge_available')
+                and new_site not in (user.get('accessible_site_ids') or set())
+            ):
+                self._send_json(
+                    {'detail': "Vous ne pouvez rattacher un texte qu'à un site CICADA accessible à votre compte."},
+                    code=403,
+                )
+                return
+
+            if id_modifie is not None and not self._check_texte_access(conn, user, id_modifie):
+                return
+
+            document = clean_str(data.get('document'), 300) if 'document' in data else existing['document']
+            conn.execute(
+                """
+                UPDATE t_texte SET
+                    id_site = %s, type_reglementation = %s, nom_reglementation = %s, type_texte = %s,
+                    titre_texte = %s, ref = %s, url = %s, document = %s, autorite = %s, statut_texte = %s,
+                    permanent_temporaire = %s, date_signature = %s, date_publication = %s,
+                    date_entree_vigueur = %s, date_fin = %s, periode = %s, id_texte_modifie = %s,
+                    auteur_saisie = %s, date_validation = %s, validateur = %s, updated_at = NOW()
+                WHERE id_texte = %s
+                """,
+                (
+                    new_site,
+                    clean_str(data.get('type_reglementation'), 200),
+                    nom,
+                    clean_str(data.get('type_texte'), 200),
+                    titre,
+                    clean_str(data.get('ref'), 150),
+                    clean_str(data.get('url'), 500),
+                    document,
+                    clean_str(data.get('autorite'), 300),
+                    clean_str(data.get('statut_texte'), 100) or 'En vigueur',
+                    permanent,
+                    clean_str(data.get('date_signature'), 30),
+                    clean_str(data.get('date_publication'), 30),
+                    clean_str(data.get('date_entree_vigueur'), 30),
+                    date_fin,
+                    clean_str(data.get('periode'), 400),
+                    id_modifie,
+                    clean_str(data.get('auteur_saisie'), 200),
+                    clean_str(data.get('date_validation'), 30),
+                    clean_str(data.get('validateur'), 200),
+                    tid,
+                ),
+            )
+            if 'zone_ids' in data and isinstance(data['zone_ids'], list):
+                zids = parse_int_list(data['zone_ids'])
+                for zid in zids:
+                    if not self._check_zone_access(conn, user, zid):
+                        return
+                conn.execute('DELETE FROM cor_texte_zone WHERE id_texte = %s', (tid,))
+                for zid in zids:
+                    conn.execute(
+                        'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                        (tid, zid),
+                    )
+            updated = repository.get_texte(conn, tid)
+
+        self._send_json(updated)
+
+    def _upload_texte_document(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
+        filename = clean_str(data.get('filename'), 180)
+        content_b64 = data.get('content_base64') or ''
+        if not filename or not content_b64:
+            self._send_json({'detail': 'Nom de fichier et contenu base64 obligatoires.'}, code=400)
+            return
+        try:
+            raw = base64.b64decode(content_b64)
+        except Exception:
+            self._send_json({'detail': 'Contenu base64 invalide.'}, code=400)
+            return
+        if len(raw) > settings.MAX_DOCUMENT_BYTES:
+            self._send_json({'detail': 'Fichier trop volumineux (max 10 Mo).'}, code=400)
+            return
+
+        safe_name = f'texte_{tid}_{sanitize_filename(filename)}'
+        with LOCK, db.get_conn() as conn:
+            if not self._check_texte_access(conn, user, tid):
+                return
+            settings.DOCS_DIR.mkdir(parents=True, exist_ok=True)
+            (settings.DOCS_DIR / safe_name).write_bytes(raw)
+            conn.execute(
+                'UPDATE t_texte SET document = %s, updated_at = NOW() WHERE id_texte = %s',
+                (safe_name, tid),
+            )
+            updated = repository.get_texte(conn, tid)
+        self._send_json(updated)
+
+    def _link_texte_zone(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
+        zid = clean_int_or_none(data.get('id_zone'))
+        if zid is None:
+            self._send_json({'detail': 'id_zone obligatoire.'}, code=400)
+            return
+        with LOCK, db.get_conn() as conn:
+            if not self._check_texte_access(conn, user, tid):
+                return
+            if not self._check_zone_access(conn, user, zid):
+                return
+            conn.execute(
+                'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                (tid, zid),
+            )
+            updated = repository.get_texte(conn, tid)
+        if not updated:
+            self._send_json({'detail': 'Texte introuvable.'}, code=404)
+            return
+        self._send_json(updated)
+
+    def _create_zone(self, data: dict[str, Any], user: dict[str, Any]) -> None:
+        nom = clean_str(data.get('nom_zone'), 250)
+        if not nom:
+            self._send_json({'detail': 'Le nom de la zone géographique est obligatoire.'}, code=400)
+            return
+        try:
+            geom_str = geo_utils.validate_wgs84_geojson(data.get('geom'))
+        except ValueError as exc:
+            self._send_json({'detail': str(exc)}, code=400)
+            return
+
+        texte_ids = parse_int_list(data.get('texte_ids'))
+        single_tid = clean_int_or_none(data.get('id_texte'))
+        if single_tid is not None and single_tid not in texte_ids:
+            texte_ids.append(single_tid)
+
+        with LOCK, db.get_conn() as conn:
+            for tid in texte_ids:
+                if not self._check_texte_access(conn, user, tid):
+                    return
+
+            if geom_str:
+                zid = conn.execute(
+                    'INSERT INTO t_zone (nom_zone, description, geom, created_by_id) '
+                    'VALUES (%s, %s, ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), %s) RETURNING id_zone',
+                    (nom, clean_str(data.get('description'), 3000), geom_str, user.get('id_role')),
+                ).fetchone()['id_zone']
+            else:
+                zid = conn.execute(
+                    'INSERT INTO t_zone (nom_zone, description, geom, created_by_id) '
+                    'VALUES (%s, %s, NULL, %s) RETURNING id_zone',
+                    (nom, clean_str(data.get('description'), 3000), user.get('id_role')),
+                ).fetchone()['id_zone']
+
+            for tid in texte_ids:
+                conn.execute(
+                    'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                    (tid, zid),
+                )
+            accessible = access.get_accessible_texte_ids(conn, user)
+            created = repository.get_zone(conn, zid, accessible_texte_ids=accessible)
+        self._send_json(created, code=201)
+
+    def _update_zone(self, zid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
+        nom = clean_str(data.get('nom_zone'), 250)
+        if not nom:
+            self._send_json({'detail': 'Le nom de la zone géographique est obligatoire.'}, code=400)
+            return
+        try:
+            geom_str = geo_utils.validate_wgs84_geojson(data.get('geom'))
+        except ValueError as exc:
+            self._send_json({'detail': str(exc)}, code=400)
+            return
+
+        with LOCK, db.get_conn() as conn:
+            if not self._check_zone_access(conn, user, zid):
+                return
+            accessible = access.get_accessible_texte_ids(conn, user)
+
+            new_tids = None
+            if 'texte_ids' in data and isinstance(data['texte_ids'], list):
+                new_tids = parse_int_list(data['texte_ids'])
+                for tid in new_tids:
+                    if not self._check_texte_access(conn, user, tid):
+                        return
+
+            if geom_str:
+                conn.execute(
+                    'UPDATE t_zone SET nom_zone = %s, description = %s, '
+                    'geom = ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), updated_at = NOW() WHERE id_zone = %s',
+                    (nom, clean_str(data.get('description'), 3000), geom_str, zid),
+                )
+            else:
+                conn.execute(
+                    'UPDATE t_zone SET nom_zone = %s, description = %s, geom = NULL, updated_at = NOW() WHERE id_zone = %s',
+                    (nom, clean_str(data.get('description'), 3000), zid),
+                )
+            if new_tids is not None:
+                if accessible is None:
+                    conn.execute('DELETE FROM cor_texte_zone WHERE id_zone = %s', (zid,))
+                elif accessible:
+                    conn.execute(
+                        'DELETE FROM cor_texte_zone WHERE id_zone = %s AND id_texte = ANY(%s)',
+                        (zid, sorted(accessible)),
+                    )
+                for tid in new_tids:
+                    conn.execute(
+                        'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                        (tid, zid),
+                    )
+            updated = repository.get_zone(conn, zid, accessible_texte_ids=accessible)
+        self._send_json(updated)
+
+    def _create_dispositions(self, data: dict[str, Any], user: dict[str, Any]) -> None:
+        id_texte = clean_int_or_none(data.get('id_texte'))
+        type_portee = clean_str(data.get('type_portee'), 50)
+        regime = clean_str(data.get('regime'), 150)
+        if id_texte is None or not type_portee or not regime:
+            self._send_json(
+                {'detail': 'Les champs texte, type de portée et régime réglementaire sont obligatoires.'},
+                code=400,
+            )
+            return
+
+        codes_portee_raw = data.get('codes_portee')
+        if isinstance(codes_portee_raw, list) and codes_portee_raw:
+            codes_portee = [clean_str(c, 250) for c in codes_portee_raw if clean_str(c, 250)]
+        else:
+            single = clean_str(data.get('code_portee'), 250)
+            codes_portee = [single] if (single or type_portee == 'Texte') else []
+
+        if not codes_portee:
+            self._send_json(
+                {'detail': 'Sélectionnez au moins une activité ZPF ou un thème pour cette portée.'},
+                code=400,
+            )
+            return
+
+        parent_ids_raw = data.get('parent_ids')
+        if isinstance(parent_ids_raw, list) and parent_ids_raw:
+            parent_ids: list[int | None] = parse_int_list(parent_ids_raw)
+        else:
+            parent_ids = [clean_int_or_none(data.get('id_disposition_parente'))]
+
+        attributs = data.get('attributs') if isinstance(data.get('attributs'), list) else []
+        zone_ids = parse_int_list(data.get('zone_ids'))
+
+        created_items: list[dict[str, Any]] = []
+        with LOCK, db.get_conn() as conn:
+            if not self._check_texte_access(conn, user, id_texte):
+                return
+
+            for parent_id in parent_ids:
+                for code_p in codes_portee:
+                    row = conn.execute(
+                        """
+                        INSERT INTO t_disposition (
+                            id_texte, type_portee, code_portee, regime, attributs,
+                            condition_temporelle, condition_quantitative, condition_autre,
+                            article, verbatim, id_disposition_parente
+                        ) VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
+                        RETURNING *
+                        """,
+                        (
+                            id_texte,
+                            type_portee,
+                            code_p,
+                            regime,
+                            json.dumps(attributs, ensure_ascii=False),
+                            clean_str(data.get('condition_temporelle'), 500),
+                            clean_str(data.get('condition_quantitative'), 500),
+                            clean_str(data.get('condition_autre'), 2000),
+                            clean_str(data.get('article'), 150),
+                            clean_str(data.get('verbatim'), 5000),
+                            parent_id,
+                        ),
+                    ).fetchone()
+                    did = row['id_disposition']
+                    for zid in zone_ids:
+                        conn.execute(
+                            'INSERT INTO cor_disposition_zone (id_disposition, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                            (did, zid),
+                        )
+                    created_items.append(repository.serialize_disposition(conn, row))
+
+        self._send_json({'created': created_items, 'count': len(created_items)}, code=201)
+
+    def _update_disposition(self, did: int, data: dict[str, Any], user: dict[str, Any]) -> None:
+        type_portee = clean_str(data.get('type_portee'), 50)
+        regime = clean_str(data.get('regime'), 150)
+        code_portee = clean_str(data.get('code_portee'), 250)
+        if not type_portee or not regime:
+            self._send_json({'detail': 'Type de portée et régime obligatoires.'}, code=400)
+            return
+        if type_portee != 'Texte' and not code_portee:
+            self._send_json({'detail': 'Code de portée obligatoire.'}, code=400)
+            return
+
+        parent_id = clean_int_or_none(data.get('id_disposition_parente'))
+        if parent_id == did:
+            self._send_json({'detail': 'Une disposition ne peut pas être sa propre parente.'}, code=400)
+            return
+
+        attributs = data.get('attributs') if isinstance(data.get('attributs'), list) else []
+        with LOCK, db.get_conn() as conn:
+            existing = conn.execute(
+                'SELECT id_texte FROM t_disposition WHERE id_disposition = %s',
+                (did,),
+            ).fetchone()
+            if not existing:
+                self._send_json({'detail': 'Disposition introuvable.'}, code=404)
+                return
+            if not access.user_can_access_texte(conn, user, int(existing['id_texte'])):
+                self._send_json({'detail': "Vous n'avez pas accès à cette disposition."}, code=403)
+                return
+
+            row = conn.execute(
+                """
+                UPDATE t_disposition SET
+                    type_portee = %s, code_portee = %s, regime = %s, attributs = %s::jsonb,
+                    condition_temporelle = %s, condition_quantitative = %s, condition_autre = %s,
+                    article = %s, verbatim = %s, id_disposition_parente = %s, updated_at = NOW()
+                WHERE id_disposition = %s
+                RETURNING *
+                """,
+                (
+                    type_portee,
+                    code_portee,
+                    regime,
+                    json.dumps(attributs, ensure_ascii=False),
+                    clean_str(data.get('condition_temporelle'), 500),
+                    clean_str(data.get('condition_quantitative'), 500),
+                    clean_str(data.get('condition_autre'), 2000),
+                    clean_str(data.get('article'), 150),
+                    clean_str(data.get('verbatim'), 5000),
+                    parent_id,
+                    did,
+                ),
+            ).fetchone()
+            if 'zone_ids' in data and isinstance(data['zone_ids'], list):
+                conn.execute('DELETE FROM cor_disposition_zone WHERE id_disposition = %s', (did,))
+                for zid in parse_int_list(data['zone_ids']):
+                    conn.execute(
+                        'INSERT INTO cor_disposition_zone (id_disposition, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                        (did, zid),
+                    )
+            updated = repository.serialize_disposition(conn, row)
+        self._send_json(updated)
