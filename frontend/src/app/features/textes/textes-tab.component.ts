@@ -44,12 +44,7 @@ export class TextesTabComponent {
     });
   });
 
-  readonly emptyMessage = computed<string>(() => {
-    if (!this.store.textes().length && !this.store.access().has_global_access) {
-      return "Aucun texte réglementaire dans votre périmètre pour le moment. Enregistrez un texte ou demandez l'accès à un texte existant ci-dessous.";
-    }
-    return 'Aucun texte réglementaire trouvé.';
-  });
+  readonly emptyMessage = computed<string>(() => 'Aucun texte réglementaire trouvé.');
 
   constructor() {
     effect(() => {
@@ -68,6 +63,17 @@ export class TextesTabComponent {
   }
 
   openForm(texte: Texte | null): void {
+    if (texte && !texte.can_edit) {
+      this.ui.showToast("Vous n'avez pas les droits de modification sur ce texte.", true);
+      return;
+    }
+    if (!texte && !this.store.canWriteAny()) {
+      this.ui.showToast(
+        "Vous êtes en lecture seule. Demandez un rôle Référent OG ou site réglementaire pour saisir un texte.",
+        true,
+      );
+      return;
+    }
     this.editingTexte.set(texte);
     this.formOpen.set(true);
     this.store.setHeroFormMode(
@@ -89,9 +95,13 @@ export class TextesTabComponent {
     }
   }
 
-  siteLabel(idSite: number): string {
-    const site = this.store.cicadaSitesById()[idSite];
-    return site ? site.nom_site : `#${idSite}`;
+  siteLabel(texte: Texte): string {
+    if (texte.nom_site) return texte.nom_site;
+    if (texte.id_site) {
+      const site = this.store.cicadaSitesById()[texte.id_site];
+      return site ? site.nom_site : `#${texte.id_site}`;
+    }
+    return '';
   }
 
   documentUrl(filename: string): string {

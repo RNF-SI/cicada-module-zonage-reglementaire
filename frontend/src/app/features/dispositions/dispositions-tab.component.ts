@@ -125,8 +125,19 @@ export class DispositionsTabComponent {
   }
 
   openModal(ctx: DispositionModalContext): void {
-    if (!this.store.textes().length) {
-      this.ui.showToast('Enregistrez d’abord un texte réglementaire (Étape 1).', true);
+    if (ctx.disposition && !ctx.disposition.can_edit) {
+      this.ui.showToast("Vous n'avez pas les droits de modification sur cette disposition.", true);
+      return;
+    }
+    if (ctx.parent && !ctx.parent.can_edit) {
+      this.ui.showToast("Vous n'avez pas les droits de modification sur ce texte.", true);
+      return;
+    }
+    if (!ctx.disposition && !ctx.parent && !ctx.multiParents?.length && !this.store.canCreateDisposition()) {
+      this.ui.showToast(
+        "Aucun texte modifiable dans votre périmètre. Demandez un rôle Référent OG ou site réglementaire.",
+        true,
+      );
       return;
     }
     this.modalContext.set(ctx);

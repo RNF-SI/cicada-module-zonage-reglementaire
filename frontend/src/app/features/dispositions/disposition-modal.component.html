@@ -70,7 +70,7 @@
               [(ngModel)]="idTexte"
               (ngModelChange)="onTexteChanged()"
             >
-              @for (t of store.textes(); track t.id_texte) {
+              @for (t of selectableTextes; track t.id_texte) {
                 <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
               }
             </select>

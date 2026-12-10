@@ -1,14 +1,17 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 
 import {
-  AccessCatalogTexteItem,
+  ActiveRole,
   ActiviteZpf,
   CicadaPlan,
   CicadaSite,
   Disposition,
   ModuleAccess,
   ModuleContext,
+  PendingRoleRequestItem,
   ReferentielPayload,
+  RequestableOrganismeItem,
+  RequestableSiteItem,
   TabName,
   TagVariant,
   Texte,
@@ -31,6 +34,10 @@ export class ZonagesStoreService {
     requires_access: false,
     is_super_admin: false,
     has_global_access: true,
+    has_global_write: false,
+    can_write_any: false,
+    editable_site_ids: [],
+    active_roles: [],
   });
   readonly referentiel = signal<ReferentielPayload | null>(null);
 
@@ -38,9 +45,9 @@ export class ZonagesStoreService {
   readonly zones = signal<Zone[]>([]);
   readonly dispositions = signal<Disposition[]>([]);
 
-  readonly pendingTexteRequests = signal<AccessCatalogTexteItem[]>([]);
-  readonly otherTextes = signal<AccessCatalogTexteItem[]>([]);
-  readonly lockedZonesCount = signal<number>(0);
+  readonly pendingRoleRequests = signal<PendingRoleRequestItem[]>([]);
+  readonly requestableOrganismes = signal<RequestableOrganismeItem[]>([]);
+  readonly requestableSites = signal<RequestableSiteItem[]>([]);
 
   readonly cicadaBridgeAvailable = signal<boolean>(false);
   readonly cicadaSites = signal<CicadaSite[]>([]);
@@ -61,8 +68,56 @@ export class ZonagesStoreService {
   // Signal pour revenir à la liste des textes depuis le fil d'Ariane
   readonly textesListResetSeq = signal<number>(0);
 
-  // Signal pour faire défiler vers la section "Demander l'accès"
+  // Signal pour faire défiler vers la section "Droits d'édition & rôles réglementaires"
   readonly scrollToAccessRequestSeq = signal<number>(0);
+
+  // Modale de demande de rôle réglementaire (style « Mes sites »)
+  readonly roleRequestModalOpen = signal<boolean>(false);
+
+  readonly hasRequestableRoles = computed<boolean>(
+    () => this.requestableSites().length > 0 || this.requestableOrganismes().length > 0,
+  );
+
+  readonly hasGlobalWrite = computed<boolean>(() => Boolean(this.access().has_global_write));
+  readonly canWriteAny = computed<boolean>(() =>
+    Boolean(this.access().has_global_write || this.access().can_write_any),
+  );
+  readonly activeRoles = computed<ActiveRole[]>(() => this.access().active_roles || []);
+
+  readonly editableSiteIdSet = computed<Set<number>>(
+    () => new Set<number>(this.access().editable_site_ids || []),
+  );
+
+  readonly editableCicadaSites = computed<CicadaSite[]>(() => {
+    const sites = this.cicadaSites();
+    if (this.hasGlobalWrite()) return sites;
+    const allowed = this.editableSiteIdSet();
+    if (!allowed.size) return [];
+    const byId = new Map<number, CicadaSite>();
+    for (const s of sites) {
+      if (allowed.has(s.id_site)) {
+        byId.set(s.id_site, s);
+      }
+    }
+    // Ajoute d'éventuels sites éditables via rôle réglementaire non retournés par /bridge/sites
+    for (const sid of allowed) {
+      if (!byId.has(sid)) {
+        const matchTexte = this.textes().find((t) => t.id_site === sid && t.nom_site);
+        const matchRole = this.activeRoles().find((r) => r.id_site === sid && r.scope);
+        byId.set(sid, {
+          id_site: sid,
+          nom_site: matchTexte?.nom_site || matchRole?.scope || `Site #${sid}`,
+        });
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.nom_site.localeCompare(b.nom_site, 'fr'));
+  });
+
+  readonly editableTextes = computed<Texte[]>(() =>
+    this.textes().filter((t) => Boolean(t.can_edit)),
+  );
+
+  readonly canCreateDisposition = computed<boolean>(() => this.editableTextes().length > 0);
 
   readonly zpfByCode = computed<Record<string, ActiviteZpf>>(() => {
     const ref = this.referentiel();
@@ -120,7 +175,15 @@ export class ZonagesStoreService {
 
       this.context.set(ctx);
       this.access.set(
-        ctx.access || { requires_access: false, is_super_admin: false, has_global_access: true },
+        ctx.access || {
+          requires_access: false,
+          is_super_admin: false,
+          has_global_access: true,
+          has_global_write: false,
+          can_write_any: false,
+          editable_site_ids: [],
+          active_roles: [],
+        },
       );
       this.referentiel.set(ref);
       this.cicadaBridgeAvailable.set(Boolean(cicadaSitesRes?.available));
@@ -143,9 +206,13 @@ export class ZonagesStoreService {
       this.api.getZones(),
       this.api.getDispositions(),
       this.api.getAccessCatalog().catch(() => ({
-        pending: [] as AccessCatalogTexteItem[],
-        other: [] as AccessCatalogTexteItem[],
-        locked_zones_count: 0,
+        requires_access: false,
+        has_global_write: false,
+        can_write_any: false,
+        active_roles: [] as ActiveRole[],
+        pending_requests: [] as PendingRoleRequestItem[],
+        requestable_organismes: [] as RequestableOrganismeItem[],
+        requestable_sites: [] as RequestableSiteItem[],
       })),
     ]);
 
@@ -156,9 +223,9 @@ export class ZonagesStoreService {
     this.textes.set(textesRes.items || []);
     this.zones.set(zonesRes.items || []);
     this.dispositions.set(dispsRes.items || []);
-    this.pendingTexteRequests.set(catalogRes?.pending || []);
-    this.otherTextes.set(catalogRes?.other || []);
-    this.lockedZonesCount.set(catalogRes?.locked_zones_count || 0);
+    this.pendingRoleRequests.set(catalogRes?.pending_requests || []);
+    this.requestableOrganismes.set(catalogRes?.requestable_organismes || []);
+    this.requestableSites.set(catalogRes?.requestable_sites || []);
   }
 
   switchTab(tabName: TabName): void {
@@ -198,9 +265,16 @@ export class ZonagesStoreService {
     this.switchTab('dispositions');
   }
 
+  openRoleRequestModal(): void {
+    this.roleRequestModalOpen.set(true);
+  }
+
+  closeRoleRequestModal(): void {
+    this.roleRequestModalOpen.set(false);
+  }
+
   goToAccessRequests(): void {
-    this.switchTab('textes');
-    this.scrollToAccessRequestSeq.update((v) => v + 1);
+    this.openRoleRequestModal();
   }
 
   porteeLabel(typePortee: TypePortee | string, codePortee: string): string {
@@ -239,10 +313,10 @@ export class ZonagesStoreService {
     }
   }
 
-  requestTexteAccess(texte: AccessCatalogTexteItem): void {
+  requestRoleAccess(resourceId: string, resourceLabel: string): void {
     if (!this.isEmbeddedInCicada()) {
       this.ui.showToast(
-        "Ouvrez ce module depuis l'interface CICADA pour soumettre une demande d'accès.",
+        "Ouvrez ce module depuis l'interface CICADA pour soumettre une demande de rôle réglementaire.",
         true,
       );
       return;
@@ -250,8 +324,8 @@ export class ZonagesStoreService {
     window.parent.postMessage(
       {
         type: 'cicada:module:request-access',
-        resourceId: texte.resource_id || `texte:${texte.id_texte}`,
-        resourceLabel: texte.nom_reglementation || `Texte #${texte.id_texte}`,
+        resourceId,
+        resourceLabel,
       },
       window.location.origin,
     );

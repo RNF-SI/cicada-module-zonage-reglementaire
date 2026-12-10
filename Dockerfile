@@ -31,10 +31,10 @@ LABEL org.cicada.module.version="0.2.0"
 LABEL org.cicada.module.icon="fi-rr-layers"
 LABEL org.cicada.module.color="primary"
 LABEL org.cicada.module.port="8080"
-# Tuile visible sur /accueil pour tous les utilisateurs connectés ;
-# si requires_access="true" (modifiable dans /administration/modules), l'utilisateur
-# demande l'accès aux textes/zones voulus via le circuit de validation CICADA.
-LABEL org.cicada.module.requires_access="true"
+# Tuile ouverte en lecture publique sur /accueil pour tous les utilisateurs connectés ;
+# les droits d'édition suivent les rôles CICADA (super_admin, Référent OG, Référent site)
+# et les rôles réglementaires validés via CICADA (role_og:<id>, role_site:<id>).
+LABEL org.cicada.module.requires_access="false"
 LABEL org.cicada.module.database="postgres"
 LABEL org.cicada.module.memory="512M"
 LABEL org.cicada.module.cpus="1.0"

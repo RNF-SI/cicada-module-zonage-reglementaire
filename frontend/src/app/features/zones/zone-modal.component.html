@@ -1,11 +1,12 @@
 <div
   class="modal-backdrop open"
+  [class.modal-backdrop--fullscreen]="editMapExpanded()"
   id="modal-zone"
   role="dialog"
   aria-modal="true"
   (click)="onBackdropClick($event)"
 >
-  <div class="modal-dialog">
+  <div class="modal-dialog modal-dialog--xl" [class.modal-dialog--fullscreen]="editMapExpanded()">
     <div class="modal-header">
       <h2>{{ modalTitle }}</h2>
       <button type="button" class="modal-close" aria-label="Fermer" (click)="closed.emit()">
@@ -15,7 +16,7 @@
 
     <div class="modal-body">
       <form (ngSubmit)="onSubmit()">
-        <div class="form-grid-2">
+        <div class="form-grid-2" [class.zone-modal-grid--expanded]="editMapExpanded()">
           <div>
             <div class="field" style="margin-bottom:12px;">
               <label for="z-nom">
@@ -43,15 +44,15 @@
             </div>
 
             <div class="field" style="margin-bottom:12px;">
-              <label>Textes réglementaires associés (table de liaison 3_Texte_Zone)</label>
+              <label>Textes réglementaires associés (3_Texte_Zone)</label>
               <div
                 class="picker-list"
-                style="max-height:130px; border:1px solid var(--gray); padding:6px; border-radius:4px;"
+                style="max-height:120px; border:1px solid var(--gray); padding:6px; border-radius:4px;"
               >
-                @if (store.textes().length === 0) {
-                  <span class="muted">Enregistrez un texte pour pouvoir le lier.</span>
+                @if (store.editableTextes().length === 0) {
+                  <span class="muted">Aucun texte modifiable dans votre périmètre.</span>
                 } @else {
-                  @for (t of store.textes(); track t.id_texte) {
+                  @for (t of store.editableTextes(); track t.id_texte) {
                     <label class="picker-option">
                       <input
                         type="checkbox"
@@ -68,7 +69,7 @@
             @if (store.cicadaBridgeAvailable() && store.cicadaSitesWithGeom().length > 0) {
               <div class="field" style="margin-bottom:10px;">
                 <label for="z-import-cicada-site">
-                  Copier le périmètre d'un site CICADA (lecture seule)
+                  Copier le périmètre d'un site CICADA
                 </label>
                 <div style="display:flex; gap:6px;">
                   <select
@@ -77,7 +78,7 @@
                     style="flex:1;"
                     [(ngModel)]="selectedCicadaSiteId"
                   >
-                    <option value="">— Choisir un site CICADA avec géométrie —</option>
+                    <option value="">— Choisir un site CICADA —</option>
                     @for (s of store.cicadaSitesWithGeom(); track s.id_site) {
                       <option [value]="'' + s.id_site">
                         #{{ s.id_site }} — {{ s.nom_site }}{{ s.type_site ? ' (' + s.type_site + ')' : '' }}
@@ -93,7 +94,7 @@
                   </button>
                 </div>
                 <span class="hint">
-                  Copie la géométrie dans la table locale 2_Zone sans modifier le site CICADA.
+                  Vous pouvez aussi cliquer directement sur un site sur la carte.
                 </span>
               </div>
             }
@@ -115,30 +116,61 @@
               <textarea
                 id="z-geom"
                 name="geom"
-                rows="4"
+                rows="3"
                 class="mono"
                 placeholder='{"type":"Polygon","coordinates":[[[4.5,43.5],...]]}'
                 [(ngModel)]="geomText"
               ></textarea>
-              <span class="hint">
-                Dessinez sur la carte à droite ou collez une géométrie / Feature GeoJSON.
-              </span>
             </div>
           </div>
 
-          <div>
-            <label style="font-weight:700; font-size:13px; display:block; margin-bottom:6px;">
-              Dessin interactif du périmètre (WGS84 / EPSG:4326)
-            </label>
-            <div
-              #editMapContainer
-              id="zone-edit-map"
-              style="width:100%; height:410px; border:1px solid var(--gray-light); border-radius:7px;"
-            ></div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
-              <span class="hint">
-                Utilisez les outils de dessin (polygone, rectangle, ligne, point) à gauche de la carte.
-              </span>
+          <div class="zone-modal-map-col">
+            <div class="map-stage map-stage--embedded">
+              <div
+                #editMapContainer
+                id="zone-edit-map"
+                class="zone-edit-map-canvas"
+                [class.zone-edit-map-canvas--expanded]="editMapExpanded()"
+              ></div>
+
+              <!-- Pilule Recentrer + bouton Plein écran identiques à Mes sites -->
+              <button
+                type="button"
+                class="map-float-recenter"
+                title="Recentrer la carte"
+                (click)="recenterEditMap()"
+              >
+                <i class="fi fi-rr-marker" aria-hidden="true"></i>
+                <span>Recentrer la carte</span>
+              </button>
+
+              <button
+                type="button"
+                class="map-float-fullscreen"
+                [title]="editMapExpanded() ? 'Réduire' : 'Plein écran'"
+                [attr.aria-label]="editMapExpanded() ? 'Réduire' : 'Plein écran'"
+                (click)="toggleEditMapExpanded()"
+              >
+                <i
+                  class="fi"
+                  [class.fi-rr-expand]="!editMapExpanded()"
+                  [class.fi-rr-compress]="editMapExpanded()"
+                  aria-hidden="true"
+                ></i>
+              </button>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; gap:8px; flex-wrap:wrap;">
+              <label class="map-toggle-label" style="font-size:12.5px;">
+                <input
+                  type="checkbox"
+                  [ngModel]="showSitesRef()"
+                  name="show_sites_ref"
+                  (ngModelChange)="toggleSitesRef($event)"
+                />
+                <span>Afficher les sites CICADA</span>
+              </label>
+
               <button
                 type="button"
                 class="btn btn-ghost btn-sm"

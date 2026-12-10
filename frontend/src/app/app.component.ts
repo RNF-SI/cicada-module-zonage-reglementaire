@@ -4,6 +4,7 @@ import { ThemeColor } from './core/models/zonages.models';
 import { ApiService } from './core/services/api.service';
 import { UiService } from './core/services/ui.service';
 import { ZonagesStoreService } from './core/services/zonages-store.service';
+import { RoleRequestModalComponent } from './features/access/role-request-modal.component';
 import { DispositionsTabComponent } from './features/dispositions/dispositions-tab.component';
 import { ReferentielTabComponent } from './features/referentiel/referentiel-tab.component';
 import { TextesTabComponent } from './features/textes/textes-tab.component';
@@ -21,6 +22,7 @@ const VALID_THEMES = new Set<ThemeColor>(['primary', 'terra-cotta', 'salmon', 'y
     ZonesTabComponent,
     DispositionsTabComponent,
     ReferentielTabComponent,
+    RoleRequestModalComponent,
     ConfirmDialogComponent,
     ToastComponent,
   ],

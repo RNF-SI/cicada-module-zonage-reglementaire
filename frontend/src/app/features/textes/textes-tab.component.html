@@ -50,19 +50,20 @@
           <tr>
             <th class="col-texte-name">Réglementation &amp; Texte</th>
             <th class="col-texte-forme">Forme &amp; Autorité</th>
-            <th class="col-texte-statut">Statut &amp; Validité</th>
+            <th class="col-texte-statut">Validité</th>
             <th class="col-texte-stats">Zones / Dispositions</th>
+            <th class="col-texte-role">Statut</th>
             <th class="col-actions"></th>
           </tr>
         </thead>
         <tbody>
           @if (store.loading()) {
             <tr>
-              <td colspan="5" class="muted">Chargement…</td>
+              <td colspan="6" class="muted">Chargement…</td>
             </tr>
           } @else if (filteredTextes().length === 0) {
             <tr>
-              <td colspan="5" class="muted" style="text-align:center; padding:28px;">
+              <td colspan="6" class="muted" style="text-align:center; padding:28px;">
                 {{ emptyMessage() }}
               </td>
             </tr>
@@ -81,7 +82,7 @@
                       · Réf. <span class="mono">{{ t.ref }}</span>
                     }
                     @if (t.id_site) {
-                      · Site {{ siteLabel(t.id_site) }}
+                      · Site {{ siteLabel(t) }}
                     }
                     @if (t.id_texte_modifie) {
                       · Modifie texte #{{ t.id_texte_modifie }}
@@ -126,19 +127,6 @@
                         Temporaire{{ t.date_fin ? ' (fin ' + t.date_fin + ')' : '' }}
                       </span>
                     }
-                    @if (t.access_source === 'organisme') {
-                      <span class="tag tag--info">
-                        <i class="fi fi-rr-building" aria-hidden="true"></i> Organisme gestionnaire
-                      </span>
-                    } @else if (t.access_source === 'granted') {
-                      <span class="tag tag--success">
-                        <i class="fi fi-rr-check" aria-hidden="true"></i> Accès accordé
-                      </span>
-                    } @else if (t.access_source === 'owner') {
-                      <span class="tag tag--warning">
-                        <i class="fi fi-rr-star" aria-hidden="true"></i> Créé par vous
-                      </span>
-                    }
                     @if (t.periode) {
                       <span class="muted">{{ t.periode }}</span>
                     }
@@ -151,6 +139,16 @@
                   @if (t.auteur_saisie) {
                     <div class="muted">Par {{ t.auteur_saisie }}</div>
                   }
+                </td>
+
+                <td class="col-texte-role">
+                  @let roleCfg = ui.referentStatusConfig(!!(t.is_referent ?? t.can_edit), t.edit_source, t.is_creator);
+                  <app-tag-badge
+                    [variant]="roleCfg.variant"
+                    [icon]="roleCfg.icon"
+                    [label]="roleCfg.label"
+                    [title]="roleCfg.title"
+                  />
                 </td>
 
                 <td class="col-actions">
@@ -173,24 +171,26 @@
                       <span>Dispositions</span>
                       <i class="fi fi-rr-eye" aria-hidden="true"></i>
                     </button>
-                    <button
-                      type="button"
-                      class="btn-icon-only"
-                      title="Modifier le texte"
-                      aria-label="Modifier le texte"
-                      (click)="openForm(t)"
-                    >
-                      <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-icon-only btn-icon-only--danger"
-                      title="Supprimer le texte"
-                      aria-label="Supprimer le texte"
-                      (click)="deleteTexte(t)"
-                    >
-                      <i class="fi fi-rr-trash" aria-hidden="true"></i>
-                    </button>
+                    @if (t.can_edit) {
+                      <button
+                        type="button"
+                        class="btn-icon-only"
+                        title="Modifier le texte"
+                        aria-label="Modifier le texte"
+                        (click)="openForm(t)"
+                      >
+                        <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-icon-only btn-icon-only--danger"
+                        title="Supprimer le texte"
+                        aria-label="Supprimer le texte"
+                        (click)="deleteTexte(t)"
+                      >
+                        <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                      </button>
+                    }
                   </div>
                 </td>
               </tr>

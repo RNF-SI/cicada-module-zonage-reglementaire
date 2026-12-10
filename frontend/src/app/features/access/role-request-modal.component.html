@@ -1,0 +1,281 @@
+@if (store.roleRequestModalOpen()) {
+  <div
+    class="modal-backdrop open"
+    id="modal-role-request"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="role-request-modal-title"
+    (click)="onBackdropClick($event)"
+  >
+    <div class="modal-dialog role-modal-dialog">
+      <!-- En-tête blanc épuré (identique à la modale « Mes sites ») -->
+      <div class="role-modal-header">
+        <h2 id="role-request-modal-title">
+          <i class="fi fi-rr-marker" aria-hidden="true"></i>
+          <span>Demander un rôle d'édition réglementaire</span>
+        </h2>
+        <button
+          type="button"
+          class="role-modal-close"
+          aria-label="Fermer"
+          (click)="close()"
+        >
+          <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      <div class="role-modal-body">
+        <!-- Encart d'information / rôles actuels (style carte blanche Mes sites) -->
+        <div class="role-modal-info-card">
+          <h4 class="role-modal-card-title">
+            <i class="fi fi-rr-shield-check" aria-hidden="true"></i>
+            <span>Droits propres au module Zonages réglementaires</span>
+          </h4>
+          <p class="role-modal-card-desc">
+            Ces rôles donnent un droit d'édition uniquement dans ce module, sans modifier vos droits dans « Mes sites ».
+            Vos demandes sont transmises pour validation dans CICADA.
+          </p>
+          @if (store.activeRoles().length > 0) {
+            <div class="role-modal-active-tags">
+              @for (role of store.activeRoles(); track role.type + '-' + (role.id_organisme ?? '') + '-' + (role.id_site ?? '')) {
+                <span
+                  class="tag"
+                  [class.tag--success]="role.type === 'referent_og_reg' || role.type === 'referent_site_reg'"
+                  [class.tag--primary]="role.type === 'referent_og' || role.type === 'referent_site_cicada'"
+                  [class.tag--warning]="role.type === 'owner'"
+                >
+                  <i
+                    class="fi"
+                    [class.fi-rr-building]="role.type === 'referent_og' || role.type === 'referent_og_reg'"
+                    [class.fi-rr-marker]="role.type === 'referent_site_cicada' || role.type === 'referent_site_reg'"
+                    [class.fi-rr-star]="role.type === 'owner'"
+                    aria-hidden="true"
+                  ></i>
+                  {{ role.label }} — {{ role.scope }}
+                </span>
+              }
+            </div>
+          }
+        </div>
+
+        <hr class="role-modal-divider" />
+
+        <!-- Section recherche (identique à la modale Mes sites) -->
+        <div class="role-modal-search-section">
+          <div class="role-modal-search-head">
+            <h4 class="role-modal-search-title">
+              <i class="fi fi-rr-search" aria-hidden="true"></i>
+              <span>Rechercher un site ou un organisme</span>
+            </h4>
+
+            <div class="role-modal-filter-chips" role="tablist" aria-label="Filtrer par type de rôle">
+              <button
+                type="button"
+                class="role-filter-chip"
+                [class.active]="activeFilter() === 'all'"
+                role="tab"
+                [attr.aria-selected]="activeFilter() === 'all'"
+                (click)="activeFilter.set('all')"
+              >
+                Tout
+                <span class="role-filter-chip-count">
+                  {{ store.requestableSites().length + store.requestableOrganismes().length }}
+                </span>
+              </button>
+              <button
+                type="button"
+                class="role-filter-chip"
+                [class.active]="activeFilter() === 'site'"
+                role="tab"
+                [attr.aria-selected]="activeFilter() === 'site'"
+                (click)="activeFilter.set('site')"
+              >
+                Sites
+                <span class="role-filter-chip-count">{{ store.requestableSites().length }}</span>
+              </button>
+              <button
+                type="button"
+                class="role-filter-chip"
+                [class.active]="activeFilter() === 'og'"
+                role="tab"
+                [attr.aria-selected]="activeFilter() === 'og'"
+                (click)="activeFilter.set('og')"
+              >
+                Organismes
+                <span class="role-filter-chip-count">{{ store.requestableOrganismes().length }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="role-modal-field">
+            <label for="role-modal-search-input">Nom du site ou de l'organisme</label>
+            <span class="role-modal-field-hint">
+              Saisissez un nom pour filtrer les sites ou organismes disponibles à la demande
+            </span>
+            <div class="role-modal-input-wrap">
+              <input
+                #searchInput
+                id="role-modal-search-input"
+                type="text"
+                placeholder="Ex. Camargue, Aiguilles Rouges, CEN…"
+                [ngModel]="searchTerm()"
+                (ngModelChange)="searchTerm.set($event)"
+              />
+              @if (searchTerm()) {
+                <button
+                  type="button"
+                  class="role-modal-input-clear"
+                  aria-label="Effacer la recherche"
+                  (click)="searchTerm.set('')"
+                >
+                  <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+                </button>
+              } @else {
+                <i class="fi fi-rr-search role-modal-input-icon" aria-hidden="true"></i>
+              }
+            </div>
+          </div>
+
+          @if (hasAnyResults()) {
+            <div class="role-modal-results">
+              <!-- Catégorie 1 : Référent site réglementaire (bordure bleu-vert, comme « Sites de mon organisme ») -->
+              @if (showSitesSection()) {
+                <div class="role-results-category role-results-category--site">
+                  <h5 class="role-category-title">
+                    <i class="fi fi-rr-marker" aria-hidden="true"></i>
+                    <span>Référent site réglementaire</span>
+                    <span class="role-cat-badge role-cat-badge--primary">{{ filteredSites().length }}</span>
+                  </h5>
+                  <p class="role-category-desc">
+                    Édition des textes, zones et dispositions rattachés à un site spécifique.
+                  </p>
+
+                  <div class="role-results-list">
+                    @for (s of filteredSites(); track s.id_site) {
+                      <div class="role-result-item role-result-item--site">
+                        <div class="role-result-info">
+                          <div class="role-result-name-row">
+                            <span class="role-result-name">{{ s.nom_site }}</span>
+                            @if (s.in_user_organisme) {
+                              <span class="tag tag--info tag--xs">Votre organisme</span>
+                            }
+                          </div>
+                          <div class="role-result-meta">
+                            @if (s.nom_organisme) {
+                              <span>
+                                <i class="fi fi-rr-building" aria-hidden="true"></i>
+                                {{ s.nom_organisme }}
+                              </span>
+                            }
+                            <span>{{ s.nb_textes }} texte{{ s.nb_textes > 1 ? 's' : '' }}</span>
+                          </div>
+                          @if (s.decision_comment) {
+                            <div class="role-result-comment">« {{ s.decision_comment }} »</div>
+                          }
+                        </div>
+
+                        <div class="role-result-actions">
+                          @if (s.access_status && s.access_status !== 'none') {
+                            @let stCfg = ui.accessStatusConfig(s.access_status);
+                            <app-tag-badge
+                              [variant]="stCfg.variant"
+                              [icon]="stCfg.icon"
+                              [label]="stCfg.label"
+                            />
+                          }
+                          <button
+                            type="button"
+                            class="btn btn-primary btn-sm"
+                            (click)="store.requestRoleAccess(s.resource_id, s.resource_label)"
+                          >
+                            <i class="fi fi-rr-key" aria-hidden="true"></i>
+                            <span>{{ s.access_status === 'rejected' ? 'Redemander' : 'Demander' }}</span>
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+
+              <!-- Catégorie 2 : Référent OG réglementaire (bordure saumon, comme « Sites d'autres organismes ») -->
+              @if (showOrganismesSection()) {
+                <div class="role-results-category role-results-category--og">
+                  <h5 class="role-category-title">
+                    <i class="fi fi-rr-building" aria-hidden="true"></i>
+                    <span>Référent OG réglementaire</span>
+                    <span class="role-cat-badge role-cat-badge--secondary">{{ filteredOrganismes().length }}</span>
+                  </h5>
+                  <p class="role-category-desc">
+                    Édition sur l'ensemble des sites gérés par cet organisme gestionnaire (module zonages uniquement).
+                  </p>
+
+                  <div class="role-results-list">
+                    @for (o of filteredOrganismes(); track o.id_organisme) {
+                      <div class="role-result-item role-result-item--og">
+                        <div class="role-result-info">
+                          <div class="role-result-name-row">
+                            <span class="role-result-name">{{ o.nom_organisme }}</span>
+                            @if (o.is_user_organisme) {
+                              <span class="tag tag--info tag--xs">Votre organisme</span>
+                            }
+                          </div>
+                          <div class="role-result-meta">
+                            <span>
+                              <i class="fi fi-rr-marker" aria-hidden="true"></i>
+                              {{ o.nb_sites }} site{{ o.nb_sites > 1 ? 's' : '' }} géré{{ o.nb_sites > 1 ? 's' : '' }}
+                            </span>
+                          </div>
+                          @if (o.decision_comment) {
+                            <div class="role-result-comment">« {{ o.decision_comment }} »</div>
+                          }
+                        </div>
+
+                        <div class="role-result-actions">
+                          @if (o.access_status && o.access_status !== 'none') {
+                            @let stCfg = ui.accessStatusConfig(o.access_status);
+                            <app-tag-badge
+                              [variant]="stCfg.variant"
+                              [icon]="stCfg.icon"
+                              [label]="stCfg.label"
+                            />
+                          }
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-sm"
+                            (click)="store.requestRoleAccess(o.resource_id, o.resource_label)"
+                          >
+                            <i class="fi fi-rr-link-alt" aria-hidden="true"></i>
+                            <span>{{ o.access_status === 'rejected' ? 'Redemander' : 'Demander' }}</span>
+                          </button>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+          } @else {
+            <div class="role-modal-empty">
+              <i class="fi fi-rr-search-alt" aria-hidden="true"></i>
+              <p>
+                @if (searchTerm()) {
+                  Aucun site ni organisme ne correspond à « {{ searchTerm() }} ».
+                } @else {
+                  Aucun rôle supplémentaire disponible à la demande.
+                }
+              </p>
+            </div>
+          }
+        </div>
+      </div>
+
+      <!-- Pied de modale (identique à Mes sites : bouton Fermer à droite) -->
+      <div class="role-modal-footer">
+        <button type="button" class="btn-modal-close-text" (click)="close()">
+          Fermer
+        </button>
+      </div>
+    </div>
+  </div>
+}

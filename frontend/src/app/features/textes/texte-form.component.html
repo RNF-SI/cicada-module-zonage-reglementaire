@@ -64,12 +64,22 @@
         <div class="field">
           <label [attr.for]="useCicadaSiteSelect ? 't-site-select' : 't-id-site'">
             Site / aire protégée CICADA
+            @if (siteRequired) {
+              <span class="req">*</span>
+            }
             <span class="field-code-tag">ID_SITE</span>
           </label>
           @if (useCicadaSiteSelect) {
-            <select id="t-site-select" name="id_site" [(ngModel)]="form.id_site">
-              <option value="">— Aucun site lié —</option>
-              @for (s of store.cicadaSites(); track s.id_site) {
+            <select
+              id="t-site-select"
+              name="id_site"
+              [required]="siteRequired"
+              [(ngModel)]="form.id_site"
+            >
+              <option value="">
+                {{ siteRequired ? '— Choisir un site de votre périmètre —' : '— Aucun site lié —' }}
+              </option>
+              @for (s of selectableSites; track s.id_site) {
                 <option [value]="'' + s.id_site">{{ formatSiteOption(s) }}</option>
               }
             </select>
@@ -79,7 +89,8 @@
               id="t-id-site"
               name="id_site"
               min="1"
-              placeholder="Identifiant numérique du site (optionnel)"
+              [required]="siteRequired"
+              [placeholder]="siteRequired ? 'Identifiant numérique du site (obligatoire)' : 'Identifiant numérique du site (optionnel)'"
               [(ngModel)]="form.id_site"
             />
           }

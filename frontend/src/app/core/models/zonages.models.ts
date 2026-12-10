@@ -3,6 +3,14 @@ export type TabName = 'textes' | 'zones' | 'dispositions' | 'referentiel';
 export type ReferentielSubtab = 'zpf' | 'attributs' | 'nomenclatures' | 'matrice';
 export type TypePortee = 'Activité' | 'Thème' | 'Texte';
 export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'none';
+export type EditSource =
+  | 'super_admin'
+  | 'referent_og'
+  | 'referent_og_reg'
+  | 'referent_site_cicada'
+  | 'referent_site_reg'
+  | 'owner'
+  | '';
 export type TagVariant = 'primary' | 'success' | 'info' | 'warning' | 'danger' | 'terra' | 'salmon' | 'neutral';
 
 export interface DbStatus {
@@ -22,12 +30,34 @@ export interface ModuleStats {
   nb_activites_zpf: number;
 }
 
+export interface ActiveRole {
+  type:
+    | 'super_admin'
+    | 'referent_og'
+    | 'referent_og_reg'
+    | 'referent_site_cicada'
+    | 'referent_site_reg'
+    | string;
+  label: string;
+  scope: string;
+  id_organisme: number | null;
+  id_site: number | null;
+}
+
 export interface ModuleAccess {
   requires_access: boolean;
   is_super_admin: boolean;
   has_global_access: boolean;
+  has_global_write: boolean;
+  can_write_any: boolean;
   is_org_admin?: boolean;
   accessible_site_ids?: number[];
+  editable_site_ids?: number[];
+  editable_og_ids?: number[];
+  referent_site_ids?: number[];
+  approved_og_ids?: number[];
+  approved_site_ids?: number[];
+  active_roles?: ActiveRole[];
 }
 
 export interface ModuleContext {
@@ -37,6 +67,7 @@ export interface ModuleContext {
   user_name: string;
   role_level: string;
   role_label: string;
+  id_organisme?: number | null;
   nom_organisme: string;
   hostname: string;
   bridge_active: boolean;
@@ -128,6 +159,7 @@ export interface TexteZoneRef {
 export interface Texte {
   id_texte: number;
   id_site: number | null;
+  nom_site?: string;
   type_reglementation: string;
   nom_reglementation: string;
   type_texte: string;
@@ -151,7 +183,10 @@ export interface Texte {
   zone_ids: number[];
   nb_zones: number;
   nb_dispositions: number;
-  access_source?: 'organisme' | 'granted' | 'owner' | string;
+  can_edit?: boolean;
+  is_referent?: boolean;
+  is_creator?: boolean;
+  edit_source?: EditSource | string;
   created_by_id?: number | null;
   created_at?: string;
   updated_at?: string;
@@ -179,30 +214,56 @@ export interface TextePayload {
   date_validation: string;
 }
 
-export interface AccessCatalogTexteItem {
-  id_texte: number;
-  resource_id?: string;
-  nom_reglementation: string;
-  titre_texte?: string;
-  type_reglementation: string;
-  type_texte: string;
-  autorite: string;
-  statut_texte: string;
+export interface PendingRoleRequestItem {
+  request_id?: number | null;
+  role_type: 'referent_og_reg' | 'referent_site_reg' | string;
+  role_label: string;
+  resource_id: string;
+  resource_label: string;
+  id_organisme: number | null;
+  nom_organisme: string;
   id_site: number | null;
-  nom_site?: string;
+  nom_site: string;
   in_user_organisme: boolean;
-  nb_zones: number;
-  nb_dispositions: number;
-  requested_at?: string;
+  access_status: AccessStatus;
   justification?: string;
+  requested_at?: string;
+}
+
+export interface RequestableOrganismeItem {
+  id_organisme: number;
+  nom_organisme: string;
+  resource_id: string;
+  resource_label: string;
+  is_user_organisme: boolean;
+  nb_sites: number;
   access_status?: AccessStatus;
+  decided_at?: string;
+  decision_comment?: string;
+}
+
+export interface RequestableSiteItem {
+  id_site: number;
+  nom_site: string;
+  id_organisme: number | null;
+  nom_organisme: string;
+  in_user_organisme: boolean;
+  nb_textes: number;
+  resource_id: string;
+  resource_label: string;
+  access_status?: AccessStatus;
+  decided_at?: string;
   decision_comment?: string;
 }
 
 export interface AccessCatalogResponse {
-  pending: AccessCatalogTexteItem[];
-  other: AccessCatalogTexteItem[];
-  locked_zones_count: number;
+  requires_access: boolean;
+  has_global_write: boolean;
+  can_write_any: boolean;
+  active_roles: ActiveRole[];
+  pending_requests: PendingRoleRequestItem[];
+  requestable_organismes: RequestableOrganismeItem[];
+  requestable_sites: RequestableSiteItem[];
 }
 
 export interface ZoneTexteRef {
@@ -220,6 +281,9 @@ export interface Zone {
   textes: ZoneTexteRef[];
   texte_ids: number[];
   nb_dispositions: number;
+  can_edit?: boolean;
+  can_delete?: boolean;
+  is_referent?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -230,6 +294,8 @@ export interface ZonePayload {
   geom: string;
   texte_ids: number[];
 }
+
+export type SitesDisplayMode = 'reference' | 'zone';
 
 export interface DispositionAttribut {
   attribut: string;
@@ -258,6 +324,7 @@ export interface Disposition {
   article: string;
   verbatim: string;
   id_disposition_parente: number | null;
+  can_edit?: boolean;
   created_at?: string;
   updated_at?: string;
 }

@@ -79,7 +79,9 @@ export class DispositionModalComponent implements OnInit {
 
   ngOnInit(): void {
     const { disposition, parent, multiParents } = this.context;
-    const textes = this.store.textes();
+    const editableTextes = this.store.editableTextes();
+    const defaultFilterTid = Number(this.defaultTexteId || 0);
+    const defaultFilterEditable = editableTextes.some((t) => t.id_texte === defaultFilterTid);
 
     const defaultTid = disposition
       ? disposition.id_texte
@@ -87,9 +89,9 @@ export class DispositionModalComponent implements OnInit {
         ? parent.id_texte
         : multiParents?.length
           ? multiParents[0].id_texte
-          : this.defaultTexteId
-            ? Number(this.defaultTexteId)
-            : (textes[0]?.id_texte ?? 0);
+          : defaultFilterEditable
+            ? defaultFilterTid
+            : (editableTextes[0]?.id_texte ?? 0);
 
     this.idTexte = defaultTid ? String(defaultTid) : '';
     this.idParent = disposition?.id_disposition_parente
@@ -146,6 +148,13 @@ export class DispositionModalComponent implements OnInit {
 
   get singleParent(): Disposition | null {
     return this.context.parent ?? null;
+  }
+
+  get selectableTextes() {
+    if (this.texteDisabled) {
+      return this.store.textes();
+    }
+    return this.store.editableTextes();
   }
 
   get texteDisabled(): boolean {

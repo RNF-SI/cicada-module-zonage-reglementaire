@@ -1,7 +1,5 @@
-import { Component, ElementRef, HostListener, ViewChild, computed, effect, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { Component, ElementRef, HostListener, ViewChild, computed, effect, inject } from '@angular/core';
 
-import { AccessCatalogTexteItem } from '../../core/models/zonages.models';
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
@@ -9,36 +7,23 @@ import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.c
 @Component({
   selector: 'app-texte-access-sections',
   standalone: true,
-  imports: [FormsModule, TagBadgeComponent],
+  imports: [TagBadgeComponent],
   templateUrl: './texte-access-sections.component.html',
 })
 export class TexteAccessSectionsComponent {
   readonly store = inject(ZonagesStoreService);
   readonly ui = inject(UiService);
 
-  @ViewChild('otherTextesCard') otherTextesCard?: ElementRef<HTMLElement>;
+  @ViewChild('roleRequestSection') roleRequestSection?: ElementRef<HTMLElement>;
 
-  readonly filterOtherQuery = signal<string>('');
-
-  readonly showAccessSections = computed(() => !this.store.access().has_global_access);
-
-  readonly filteredOtherTextes = computed<AccessCatalogTexteItem[]>(() => {
-    const q = this.filterOtherQuery().trim().toLowerCase();
-    const list = this.store.otherTextes();
-    if (!q) return list;
-    return list.filter((t) => {
-      const hay =
-        `${t.nom_reglementation} ${t.nom_site || ''} ${t.type_texte} ${t.autorite} ${t.type_reglementation}`.toLowerCase();
-      return hay.includes(q);
-    });
-  });
+  readonly showRoleSections = computed(() => !this.store.hasGlobalWrite());
 
   constructor() {
     effect(() => {
       const seq = this.store.scrollToAccessRequestSeq();
       if (seq > 0) {
         setTimeout(() => {
-          this.otherTextesCard?.nativeElement.scrollIntoView({
+          this.roleRequestSection?.nativeElement.scrollIntoView({
             behavior: 'smooth',
             block: 'start',
           });
