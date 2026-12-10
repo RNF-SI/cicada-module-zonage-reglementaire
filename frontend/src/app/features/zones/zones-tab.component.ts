@@ -233,7 +233,8 @@ export class ZonesTabComponent implements OnDestroy {
     });
 
     effect(() => {
-      const isZonesTab = this.store.activeTab() === 'zones';
+      const isZonesTab =
+        this.store.viewMode() === 'saisie' && this.store.activeTab() === 'zones';
       const _zones = this.filteredZones();
       const _sites = this.store.cicadaSites();
       const _showSites = this.showCicadaSitesLayer();

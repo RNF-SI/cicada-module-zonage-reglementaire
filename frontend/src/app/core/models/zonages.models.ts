@@ -1,4 +1,5 @@
 export type ThemeColor = 'primary' | 'terra-cotta' | 'salmon' | 'yellow';
+export type ModuleViewMode = 'home' | 'explorer' | 'saisie';
 export type TabName = 'textes' | 'zones' | 'dispositions' | 'referentiel';
 export type ReferentielSubtab = 'zpf' | 'attributs' | 'nomenclatures' | 'matrice';
 export type TypePortee = 'Activité' | 'Thème' | 'Texte';

@@ -1,0 +1,157 @@
+<section class="content-section module-home">
+  <div class="module-home__header">
+    <div>
+      <h2 class="module-home__title">Que souhaitez-vous faire ?</h2>
+      <p class="module-home__subtitle">
+        Choisissez d'explorer l'ensemble des zonages réglementaires sur une carte filtrable ou d'accéder à l'interface de saisie et de gestion des données.
+      </p>
+    </div>
+
+    <div class="module-home__kpi-strip" aria-label="Synthèse des données du module">
+      <div class="module-home__kpi">
+        <strong>{{ nbTextes() }}</strong>
+        <span>texte{{ nbTextes() > 1 ? 's' : '' }}</span>
+      </div>
+      <div class="module-home__kpi-sep" aria-hidden="true"></div>
+      <div class="module-home__kpi">
+        <strong>{{ nbZones() }}</strong>
+        <span>zone{{ nbZones() > 1 ? 's' : '' }}</span>
+      </div>
+      <div class="module-home__kpi-sep" aria-hidden="true"></div>
+      <div class="module-home__kpi">
+        <strong>{{ nbDispositions() }}</strong>
+        <span>disposition{{ nbDispositions() > 1 ? 's' : '' }}</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="module-home__grid">
+    <!-- Carte 1 : Explorer les données sur la carte -->
+    <article
+      class="entry-card entry-card--explorer"
+      role="button"
+      tabindex="0"
+      aria-label="Explorer les données sur la carte"
+      (click)="store.enterExplorer()"
+      (keydown)="onCardKeydown($event, 'explorer')"
+    >
+      <div class="entry-card__top">
+        <div class="entry-card__icon entry-card__icon--primary" aria-hidden="true">
+          <i class="fi fi-rr-map"></i>
+        </div>
+        <span class="tag tag--info">Consultation cartographique</span>
+      </div>
+
+      <h3 class="entry-card__title">Explorer les données sur la carte</h3>
+      <p class="entry-card__desc">
+        Visualisez par défaut toutes les zones réglementaires sur une carte interactive, puis filtrez par activité (ex. bivouac, chasse, navigation…), thème ou régime (autorisé, réglementé, interdit) pour n'afficher que les zones correspondantes.
+      </p>
+
+      <ul class="entry-card__features">
+        <li>
+          <i class="fi fi-rr-check" aria-hidden="true"></i>
+          <span>Affichage complet de toutes les zones par défaut</span>
+        </li>
+        <li>
+          <i class="fi fi-rr-check" aria-hidden="true"></i>
+          <span>Filtres combinables par activité ZPF, thème, régime et attributs</span>
+        </li>
+        <li>
+          <i class="fi fi-rr-check" aria-hidden="true"></i>
+          <span>Consultation détaillée des règles, exceptions et textes par zone</span>
+        </li>
+      </ul>
+
+      <div class="entry-card__footer">
+        <div class="entry-card__meta">
+          <span class="entry-card__stat">
+            <i class="fi fi-rr-marker" aria-hidden="true"></i>
+            {{ mappedZonesCount() }} zone{{ mappedZonesCount() > 1 ? 's' : '' }} cartographiée{{ mappedZonesCount() > 1 ? 's' : '' }}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-primary entry-card__cta"
+          (click)="store.enterExplorer(); $event.stopPropagation()"
+        >
+          <span>Explorer la carte</span>
+          <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+        </button>
+      </div>
+    </article>
+
+    <!-- Carte 2 : Saisir et gérer les données -->
+    <article
+      class="entry-card entry-card--saisie"
+      role="button"
+      tabindex="0"
+      aria-label="Saisir et gérer les données réglementaires"
+      (click)="store.enterSaisie('textes')"
+      (keydown)="onCardKeydown($event, 'saisie')"
+    >
+      <div class="entry-card__top">
+        <div class="entry-card__icon entry-card__icon--terra" aria-hidden="true">
+          <i class="fi fi-rr-edit"></i>
+        </div>
+        <div class="entry-card__badges">
+          <span class="tag tag--salmon">Bancarisation ZPF</span>
+          @if (store.canWriteAny()) {
+            <span class="tag tag--success">Édition active</span>
+          } @else {
+            <span class="tag tag--neutral">Lecture seule</span>
+          }
+        </div>
+      </div>
+
+      <h3 class="entry-card__title">Saisir et gérer les données</h3>
+      <p class="entry-card__desc">
+        Accédez à l'espace complet de gestion pour enregistrer des textes réglementaires, dessiner ou importer des zones géographiques et renseigner les dispositions, exceptions et attributs du référentiel ZPF.
+      </p>
+
+      <ul class="entry-card__features">
+        <li>
+          <i class="fi fi-rr-document" aria-hidden="true"></i>
+          <span>Textes réglementaires ({{ nbTextes() }}) et pièces jointes</span>
+        </li>
+        <li>
+          <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+          <span>Zones géographiques ({{ nbZones() }}) avec édition cartographique</span>
+        </li>
+        <li>
+          <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+          <span>Dispositions ({{ nbDispositions() }}) et exceptions ({{ nbExceptions() }})</span>
+        </li>
+      </ul>
+
+      <div class="entry-card__footer">
+        <div class="entry-card__meta">
+          @if (!store.canWriteAny() && !store.hasGlobalWrite()) {
+            <button
+              type="button"
+              class="btn-link-inline"
+              (click)="store.goToAccessRequests(); $event.stopPropagation()"
+            >
+              <i class="fi fi-rr-shield-check" aria-hidden="true"></i>
+              <span>Demander un rôle d'édition</span>
+            </button>
+          } @else {
+            <span class="entry-card__stat">
+              <i class="fi fi-rr-book-alt" aria-hidden="true"></i>
+              {{ store.context()?.stats?.nb_activites_zpf ?? 0 }} activités ZPF
+            </span>
+          }
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-terra entry-card__cta"
+          (click)="store.enterSaisie('textes'); $event.stopPropagation()"
+        >
+          <span>Accéder à la saisie</span>
+          <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+        </button>
+      </div>
+    </article>
+  </div>
+</section>

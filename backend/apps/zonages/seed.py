@@ -239,6 +239,21 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
         None, [z_ids[0], z_ids[1], z_ids[2]],
     )
     _add_disp(
+        t1_id, 'Activité', 'L.1.11.4', 'Interdit strict', [], '', '', '',
+        'Article 15',
+        "Le bivouac est strictement interdit en zone cœur de l'étang du Vaccarès ainsi que sur le secteur littoral.",
+        None, [z_ids[0], z_ids[1]],
+    )
+    _add_disp(
+        t1_id, 'Activité', 'L.1.11.4', 'Autorisé sous conditions',
+        [{'attribut': 'Feu', 'code': 'ATFEU.2', 'valeur': 'Sans', 'type': 'transversal'}],
+        'De 19h à 9h uniquement', '1 nuit maximum',
+        'Tente légère sans feu, à plus de 500 m des berges et zones de nidification',
+        'Article 15',
+        "Le bivouac léger sans feu est autorisé sur le secteur périphérique nord entre 19h et 9h pour une seule nuit.",
+        None, [z_ids[2]],
+    )
+    _add_disp(
         t1_id, 'Activité', 'J.3.5', 'Soumis à autorisation',
         [{'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'type': 'transversal'}],
         '', '', 'Autorisation délivrée par le préfet après avis du conseil scientifique',

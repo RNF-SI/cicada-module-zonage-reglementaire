@@ -8,6 +8,7 @@ import {
   Disposition,
   ModuleAccess,
   ModuleContext,
+  ModuleViewMode,
   PendingRoleRequestItem,
   ReferentielPayload,
   RequestableOrganismeItem,
@@ -53,6 +54,7 @@ export class ZonagesStoreService {
   readonly cicadaSites = signal<CicadaSite[]>([]);
   readonly cicadaPlans = signal<CicadaPlan[]>([]);
 
+  readonly viewMode = signal<ModuleViewMode>('home');
   readonly activeTab = signal<TabName>('textes');
   readonly heroFormTitle = signal<string | null>(null);
 
@@ -228,7 +230,30 @@ export class ZonagesStoreService {
     this.requestableSites.set(catalogRes?.requestable_sites || []);
   }
 
+  goToModuleHome(): void {
+    this.viewMode.set('home');
+    this.heroFormTitle.set(null);
+    this.textesListResetSeq.update((v) => v + 1);
+  }
+
+  enterExplorer(): void {
+    this.viewMode.set('explorer');
+    this.heroFormTitle.set(null);
+  }
+
+  enterSaisie(tab?: TabName): void {
+    this.viewMode.set('saisie');
+    this.heroFormTitle.set(null);
+    if (tab) {
+      this.activeTab.set(tab);
+      if (tab === 'textes') {
+        this.textesListResetSeq.update((v) => v + 1);
+      }
+    }
+  }
+
   switchTab(tabName: TabName): void {
+    this.viewMode.set('saisie');
     this.activeTab.set(tabName);
     this.heroFormTitle.set(null);
     if (tabName === 'textes') {
@@ -294,7 +319,7 @@ export class ZonagesStoreService {
     if (this.isEmbeddedInCicada()) {
       window.parent.postMessage({ type: 'cicada:module:navigate-home' }, window.location.origin);
     } else {
-      this.switchTab('textes');
+      this.goToModuleHome();
     }
   }
 

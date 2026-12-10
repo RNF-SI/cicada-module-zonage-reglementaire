@@ -6,6 +6,8 @@ import { UiService } from './core/services/ui.service';
 import { ZonagesStoreService } from './core/services/zonages-store.service';
 import { RoleRequestModalComponent } from './features/access/role-request-modal.component';
 import { DispositionsTabComponent } from './features/dispositions/dispositions-tab.component';
+import { ExplorerMapComponent } from './features/explorer/explorer-map.component';
+import { ModuleHomeComponent } from './features/home/module-home.component';
 import { ReferentielTabComponent } from './features/referentiel/referentiel-tab.component';
 import { TextesTabComponent } from './features/textes/textes-tab.component';
 import { ZonesTabComponent } from './features/zones/zones-tab.component';
@@ -18,6 +20,8 @@ const VALID_THEMES = new Set<ThemeColor>(['primary', 'terra-cotta', 'salmon', 'y
   selector: 'app-root',
   standalone: true,
   imports: [
+    ModuleHomeComponent,
+    ExplorerMapComponent,
     TextesTabComponent,
     ZonesTabComponent,
     DispositionsTabComponent,
@@ -85,13 +89,36 @@ export class AppComponent implements OnInit {
     this.exportMenuOpen.update((v) => !v);
   }
 
+  heroTitle(): string {
+    if (this.store.viewMode() === 'explorer') {
+      return 'Explorer sur la carte';
+    }
+    if (this.store.viewMode() === 'saisie') {
+      return this.store.heroFormTitle() || this.moduleTitle();
+    }
+    return this.moduleTitle();
+  }
+
   onBreadcrumbRootClick(): void {
+    if (this.store.viewMode() !== 'home') {
+      this.store.goToModuleHome();
+    }
+  }
+
+  onBreadcrumbRootKeydown(event: KeyboardEvent): void {
+    if (this.store.viewMode() !== 'home' && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      this.store.goToModuleHome();
+    }
+  }
+
+  onBreadcrumbSaisieClick(): void {
     if (this.store.heroFormTitle()) {
       this.store.backToTextesList();
     }
   }
 
-  onBreadcrumbRootKeydown(event: KeyboardEvent): void {
+  onBreadcrumbSaisieKeydown(event: KeyboardEvent): void {
     if (this.store.heroFormTitle() && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       this.store.backToTextesList();
