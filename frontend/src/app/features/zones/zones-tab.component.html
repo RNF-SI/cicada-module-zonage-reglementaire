@@ -1,143 +1,417 @@
 <div class="geonature-layout">
-  <!-- Colonne carte (gauche) -->
+  <!-- Colonne carte (gauche — identique à « Mes sites ») -->
   <div class="map-column">
-    <div class="map-card">
-      <div class="map-toolbar">
-        <label class="map-toggle-label">
-          <input
-            type="checkbox"
-            [ngModel]="showCicadaSitesLayer()"
-            (ngModelChange)="showCicadaSitesLayer.set($event)"
-          />
-          <span>Afficher les sites CICADA en fond de référence (lecture seule)</span>
-        </label>
-        <span class="muted">{{ cicadaSitesLayerLabel() }}</span>
-      </div>
+    <div class="map-stage" [class.map-stage--fullscreen]="mapExpanded()">
       <div #zonesMapContainer id="zones-map"></div>
-      <div class="map-help">
-        Cliquez sur une zone dans la liste ou sur la carte pour l'inspecter. En mode création/édition, utilisez les outils de dessin, importez un GeoJSON ou copiez le périmètre d'un site CICADA.
-      </div>
+
+      <!-- Message si aucune donnée géographique -->
+      @if (!hasMapFeatures()) {
+        <div class="map-no-data-overlay">
+          <i class="fi fi-rr-map-marker-cross" aria-hidden="true"></i>
+          <span>Aucune donnée géographique</span>
+        </div>
+      }
+
+      <!-- Pilule flottante haut-centre : affichée après déplacement (identique à Mes sites) -->
+      @if (userHasMoved()) {
+        <button
+          type="button"
+          class="map-float-recenter"
+          title="Recentrer sur l'ensemble des sites et zones"
+          (click)="fitGlobalView()"
+        >
+          <i class="fi fi-rr-marker" aria-hidden="true"></i>
+          <span>Recentrer la carte</span>
+        </button>
+      }
+
+      <!-- Bouton carré flottant haut-droite : Plein écran (identique à Mes sites) -->
+      <button
+        type="button"
+        class="map-float-fullscreen"
+        [title]="mapExpanded() ? 'Quitter le plein écran (Échap)' : 'Plein écran'"
+        [attr.aria-label]="mapExpanded() ? 'Quitter le plein écran' : 'Plein écran'"
+        (click)="toggleMapExpanded()"
+      >
+        <i
+          class="fi"
+          [class.fi-rr-expand-arrows-alt]="!mapExpanded()"
+          [class.fi-rr-compress-alt]="mapExpanded()"
+          aria-hidden="true"
+        ></i>
+      </button>
+
+      <!-- Contrôle discret des sites CICADA en bas à gauche (à côté du sélecteur de fond) -->
+      @if (store.cicadaSitesWithGeom().length > 0) {
+        <div class="map-float-sites-control" (click)="$event.stopPropagation()">
+          <label class="map-float-sites-check" title="Afficher ou masquer les périmètres des sites CICADA">
+            <input
+              type="checkbox"
+              [ngModel]="showCicadaSitesLayer()"
+              (ngModelChange)="showCicadaSitesLayer.set($event)"
+            />
+            <span>Sites ({{ store.cicadaSitesWithGeom().length }})</span>
+          </label>
+
+          @if (showCicadaSitesLayer()) {
+            <div class="map-mode-switch" role="group" aria-label="Style des sites CICADA">
+              <button
+                type="button"
+                class="map-mode-btn"
+                [class.active]="sitesDisplayMode() === 'reference'"
+                title="Afficher les sites en pointillés"
+                (click)="setSitesDisplayMode('reference')"
+              >
+                Pointillés
+              </button>
+              <button
+                type="button"
+                class="map-mode-btn"
+                [class.active]="sitesDisplayMode() === 'zone'"
+                title="Afficher les sites comme des zones"
+                (click)="setSitesDisplayMode('zone')"
+              >
+                Zone
+              </button>
+            </div>
+          }
+        </div>
+      }
+
+      <!-- Carte flottante discrète en bas quand un périmètre de site est cliqué -->
+      @if (selectedSite(); as site) {
+        <div class="map-float-selection" (click)="$event.stopPropagation()">
+          <div class="map-float-selection-main">
+            <div class="map-float-selection-title">
+              <i class="fi fi-rr-marker" aria-hidden="true"></i>
+              <strong>{{ site.nom_site }}</strong>
+              @if (site.type_site) {
+                <span class="tag tag--info">{{ site.type_site }}</span>
+              }
+              @if (site.id_inpn) {
+                <span class="muted" style="font-size:12px;">{{ site.id_inpn }}</span>
+              }
+              <span class="tag tag--success">
+                {{ zonesInSelectedSite().length }} zone{{ zonesInSelectedSite().length > 1 ? 's' : '' }} à l'intérieur
+              </span>
+              @if (highlightedDispositionsCount() > 0) {
+                <span class="tag tag--neutral">
+                  {{ highlightedDispositionsCount() }} disp.
+                </span>
+              }
+            </div>
+
+            @if (mapExpanded() && zonesInSelectedSite().length > 0) {
+              <div class="site-selection-zones-pills">
+                @for (z of zonesInSelectedSite(); track z.id_zone) {
+                  <button
+                    type="button"
+                    class="site-zone-pill"
+                    [class.active]="selectedZoneId() === z.id_zone"
+                    (click)="selectZone(z)"
+                  >
+                    <span
+                      class="site-zone-pill-dot"
+                      [style.background]="zoneColorFor(z.id_zone)"
+                    ></span>
+                    <span>{{ z.nom_zone }}</span>
+                  </button>
+                }
+              </div>
+            }
+          </div>
+
+          <div class="map-float-selection-actions">
+            @if (!mapExpanded()) {
+              <button
+                type="button"
+                class="btn btn-sm"
+                [class.btn-primary]="filterListBySelectedSite()"
+                [class.btn-ghost]="!filterListBySelectedSite()"
+                (click)="toggleFilterListBySelectedSite()"
+              >
+                <i class="fi fi-rr-filter" aria-hidden="true"></i>
+                <span>{{ filterListBySelectedSite() ? 'Filtré' : 'Filtrer' }}</span>
+              </button>
+            }
+            <button
+              type="button"
+              class="btn-icon-only"
+              title="Effacer la sélection"
+              aria-label="Effacer la sélection"
+              (click)="clearSiteSelection()"
+            >
+              <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+      }
     </div>
   </div>
 
-  <!-- Colonne liste (droite) -->
+  <!-- Colonne contenu (droite — tableau & pagination identiques à « Mes sites ») -->
   <div class="content-column">
     <div class="content-panel">
-      <div class="panel-header">
-        <div class="panel-header-top">
+      <!-- En-tête de section (identique à Mes sites) -->
+      <div class="section-header">
+        <div class="section-header-top">
           <h2 class="section-title">
-            <i class="fi fi-rr-map-marker section-icon" aria-hidden="true"></i>
+            <i class="fi fi-rr-check-circle section-icon" aria-hidden="true"></i>
             <span>Zones géographiques</span>
+            <span class="badge">{{ displayedZones().length }}</span>
+            @if (searchTerm() && scopedZones().length !== displayedZones().length) {
+              <span class="search-count">/ {{ scopedZones().length }}</span>
+            }
           </h2>
+
           <select
             class="filter-select"
             aria-label="Filtrer les zones par texte"
             [ngModel]="store.zoneFilterTexteId()"
-            (ngModelChange)="store.zoneFilterTexteId.set($event)"
+            (ngModelChange)="onTexteFilterChange($event)"
           >
-            <option value="">Toutes les zones</option>
+            <option value="">Tous les textes</option>
             @for (t of store.textes(); track t.id_texte) {
               <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
             }
           </select>
         </div>
-        <p class="section-description" style="margin-bottom:0;">
-          Une zone conserve un identifiant stable (<span class="mono">ID_ZONE</span>) et peut être rattachée à plusieurs textes successifs (WGS84 / EPSG:4326).
-        </p>
-      </div>
 
-      @if (showLockedNotice()) {
-        <div class="access-info-banner">
-          <div>
-            <strong>{{ store.lockedZonesCount() }} autre(s) zone(s) réglementaire(s)</strong> appartiennent à des textes auxquels vous n'avez pas encore accès.
+        <!-- Barre de recherche (identique à Mes sites) -->
+        @if (scopedZones().length > 0) {
+          <div class="zones-search-bar">
+            <i class="fi fi-rr-search zones-search-icon" aria-hidden="true"></i>
+            <input
+              type="text"
+              class="zones-search-input"
+              placeholder="Rechercher une zone, un texte…"
+              aria-label="Rechercher une zone géographique"
+              [ngModel]="searchTerm()"
+              (ngModelChange)="onSearchChange($event)"
+            />
+            @if (searchTerm()) {
+              <button
+                type="button"
+                class="zones-search-clear"
+                title="Effacer la recherche"
+                aria-label="Effacer la recherche"
+                (click)="clearSearch()"
+              >
+                <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+              </button>
+            }
           </div>
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            (click)="store.goToAccessRequests()"
-          >
-            Demander l'accès aux textes →
-          </button>
-        </div>
-      }
-
-      <div class="zone-list">
-        @if (filteredZones().length === 0) {
-          <div class="empty-box">
-            Aucune zone géographique pour ce filtre. Cliquez sur « + Nouvelle zone » pour en créer une.
-          </div>
-        } @else {
-          @for (z of filteredZones(); track z.id_zone; let idx = $index) {
-            <div
-              class="zone-item"
-              [class.selected]="selectedZoneId() === z.id_zone"
-              (click)="selectZone(z)"
-            >
-              <div class="zone-item-head">
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <span
-                    style="width:12px; height:12px; border-radius:3px; display:inline-block; flex-shrink:0;"
-                    [style.background]="zoneColor(idx)"
-                  ></span>
-                  <span class="zone-item-title">#{{ z.id_zone }} — {{ z.nom_zone }}</span>
-                </div>
-                <span class="tag" [class.tag--success]="z.geom_json" [class.tag--warning]="!z.geom_json">
-                  {{ z.geom_json ? z.geom_json.type : 'Sans géom.' }}
-                </span>
-              </div>
-
-              @if (z.description) {
-                <p class="muted" style="margin:6px 0;">{{ z.description }}</p>
-              }
-
-              <div style="display:flex; flex-wrap:wrap; gap:4px; margin:6px 0;">
-                @if (z.textes.length > 0) {
-                  @for (t of z.textes; track t.id_texte) {
-                    <span class="tag tag--info">#{{ t.id_texte }} {{ t.nom_reglementation }}</span>
-                  }
-                } @else {
-                  <span class="muted">Non rattachée à un texte</span>
-                }
-              </div>
-
-              <div class="zone-item-footer">
-                <span class="muted">
-                  {{ z.nb_dispositions }} disposition(s){{ z.surface_ha ? ' · ' + z.surface_ha + ' ha' : '' }}
-                </span>
-                <div class="actions-content">
-                  <button
-                    type="button"
-                    class="btn-action"
-                    title="Voir les dispositions de cette zone"
-                    (click)="$event.stopPropagation(); store.openDispositionsForZone(z.id_zone)"
-                  >
-                    <span>Dispositions</span>
-                    <i class="fi fi-rr-eye" aria-hidden="true"></i>
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-icon-only"
-                    title="Modifier la zone"
-                    aria-label="Modifier la zone"
-                    (click)="$event.stopPropagation(); openZoneModal(z)"
-                  >
-                    <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-icon-only btn-icon-only--danger"
-                    title="Supprimer la zone"
-                    aria-label="Supprimer la zone"
-                    (click)="deleteZone(z, $event)"
-                  >
-                    <i class="fi fi-rr-trash" aria-hidden="true"></i>
-                  </button>
-                </div>
-              </div>
-            </div>
-          }
         }
       </div>
+
+      @if (scopedZones().length === 0) {
+        <!-- Aucune zone dans le filtre sélectionné -->
+        <div class="empty-state">
+          <i class="fi fi-rr-marker empty-icon" aria-hidden="true"></i>
+          <p>
+            @if (selectedSite() && filterListBySelectedSite()) {
+              Aucune zone géographique ne se trouve dans le site « {{ selectedSite()?.nom_site }} ».
+            } @else if (store.canWriteAny()) {
+              Aucune zone géographique pour ce filtre. Cliquez sur « + Nouvelle zone » pour en créer une.
+            } @else {
+              Aucune zone géographique pour ce filtre.
+            }
+          </p>
+        </div>
+      } @else if (displayedZones().length === 0 && searchTerm()) {
+        <!-- Aucun résultat de recherche -->
+        <div class="empty-state empty-search">
+          <i class="fi fi-rr-search-alt empty-icon" aria-hidden="true"></i>
+          <p>Aucune zone géographique ne correspond à votre recherche.</p>
+          <button type="button" class="btn-clear-search" (click)="clearSearch()">
+            Effacer la recherche
+          </button>
+        </div>
+      } @else {
+        <div class="table-container">
+          <table class="cicada-table zones-table">
+            <thead>
+              <tr>
+                <th class="col-zone-name">Nom</th>
+                <th class="col-zone-type">Type</th>
+                <th class="col-zone-surface">Surface</th>
+                <th class="col-zone-textes">Texte(s)</th>
+                <th class="col-zone-status">Statut</th>
+                <th class="col-zone-actions"></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (z of paginatedZones(); track z.id_zone; let i = $index) {
+                <!-- Clic ligne → focus carte + bouton Accéder (identique à Mes sites) -->
+                <tr
+                  [class.odd]="i % 2 === 1"
+                  [class.row-focused]="selectedZoneId() === z.id_zone"
+                  [class.row-in-selected-site]="isZoneInSelectedSite(z.id_zone)"
+                  [class.row-dimmed]="selectedSiteId() !== null && !isZoneInSelectedSite(z.id_zone)"
+                  (click)="selectZone(z)"
+                >
+                  <td class="col-zone-name">
+                    <div class="zone-name-cell">
+                      <span
+                        class="zone-color-dot"
+                        [style.background]="zoneColorFor(z.id_zone)"
+                        aria-hidden="true"
+                      ></span>
+                      <div class="zone-name-text">
+                        <div class="zone-name-row">
+                          <span class="zone-name">{{ z.nom_zone }}</span>
+                          @if (isZoneInSelectedSite(z.id_zone)) {
+                            <span class="tag tag--success tag--xs">Dans ce site</span>
+                          }
+                        </div>
+                        <span class="zone-desc-snippet" [title]="z.description || (z.nb_dispositions + ' disposition(s)')">
+                          {{ z.nb_dispositions }} disposition{{ z.nb_dispositions > 1 ? 's' : '' }}{{ z.description ? ' · ' + z.description : '' }}
+                        </span>
+                      </div>
+                    </div>
+                  </td>
+
+                  <td class="col-zone-type">
+                    <span class="zone-type-label">{{ formatGeometryType(z) }}</span>
+                  </td>
+
+                  <td class="col-zone-surface">{{ formatSurface(z.surface_ha) }}</td>
+
+                  <td class="col-zone-textes">
+                    @if (z.textes && z.textes.length > 0) {
+                      <span class="zone-texte-main" [title]="'#' + z.textes[0].id_texte + ' ' + z.textes[0].nom_reglementation">
+                        {{ z.textes[0].nom_reglementation }}
+                      </span>
+                      @if (z.textes.length > 1) {
+                        <span class="others" [title]="getOtherTextesNames(z)">
+                          +{{ z.textes.length - 1 }}
+                        </span>
+                      }
+                    } @else {
+                      -
+                    }
+                  </td>
+
+                  <td class="col-zone-status">
+                    @let zoneRoleCfg = ui.referentStatusConfig(!!(z.is_referent ?? z.can_edit));
+                    <app-tag-badge
+                      [variant]="zoneRoleCfg.variant"
+                      [icon]="zoneRoleCfg.icon"
+                      [label]="zoneRoleCfg.label"
+                      [title]="zoneRoleCfg.title"
+                    />
+                  </td>
+
+                  <td class="col-zone-actions">
+                    <div class="actions-content">
+                      <!-- Bouton secondaire par défaut, devient « Accéder » primaire si ligne sélectionnée -->
+                      <button
+                        type="button"
+                        class="btn-action"
+                        [class.btn-access]="selectedZoneId() === z.id_zone"
+                        title="Voir les dispositions de cette zone"
+                        (click)="store.openDispositionsForZone(z.id_zone); $event.stopPropagation()"
+                      >
+                        @if (selectedZoneId() === z.id_zone) {
+                          <span>Accéder</span>
+                          <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+                        } @else {
+                          <span>Voir</span>
+                          <i class="fi fi-rr-eye" aria-hidden="true"></i>
+                        }
+                      </button>
+                      @if (z.can_edit) {
+                        <button
+                          type="button"
+                          class="btn-icon-only"
+                          title="Modifier la zone"
+                          aria-label="Modifier la zone"
+                          (click)="$event.stopPropagation(); openZoneModal(z)"
+                        >
+                          <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                        </button>
+                      }
+                      @if (z.can_delete) {
+                        <button
+                          type="button"
+                          class="btn-icon-only btn-icon-only--danger"
+                          title="Supprimer la zone"
+                          aria-label="Supprimer la zone"
+                          (click)="deleteZone(z, $event)"
+                        >
+                          <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                        </button>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Pagination (identique à Mes sites) -->
+        @if (totalPages() > 1) {
+          <div class="pagination" role="navigation" aria-label="Pagination des zones">
+            <button
+              type="button"
+              class="pagination-btn"
+              [disabled]="currentPage() === 1"
+              aria-label="Page précédente"
+              (click)="previousPage()"
+            >
+              <i class="fi fi-rr-angle-left" aria-hidden="true"></i>
+            </button>
+
+            @for (page of paginationPages(); track $index) {
+              @if (isPageNumber(page)) {
+                <button
+                  type="button"
+                  class="pagination-btn"
+                  [class.active]="currentPage() === page"
+                  (click)="goToPage(page)"
+                >
+                  {{ page }}
+                </button>
+              } @else {
+                <span class="pagination-ellipsis">...</span>
+              }
+            }
+
+            <button
+              type="button"
+              class="pagination-btn"
+              [disabled]="currentPage() === totalPages()"
+              aria-label="Page suivante"
+              (click)="nextPage()"
+            >
+              <i class="fi fi-rr-angle-right" aria-hidden="true"></i>
+            </button>
+          </div>
+        }
+      }
+
+      <!-- Section demande de rôle réglementaire (identique au pied de panneau « Mes sites ») -->
+      @if (!store.hasGlobalWrite() && store.hasRequestableRoles()) {
+        <div class="request-access-cta">
+          <h3 class="subsection-title">
+            <i class="fi fi-rr-search" aria-hidden="true"></i>
+            <span>Demander un rôle d'édition réglementaire</span>
+          </h3>
+          <p class="section-description">
+            Demandez un rôle Référent site réglementaire ou Référent OG réglementaire pour gérer les zones d'un site.
+          </p>
+          <div class="action-buttons">
+            <button
+              type="button"
+              class="btn-request"
+              (click)="store.openRoleRequestModal()"
+            >
+              Rechercher un site ou un organisme réglementaire
+            </button>
+          </div>
+        </div>
+      }
     </div>
   </div>
 </div>
@@ -145,6 +419,7 @@
 @if (modalOpen()) {
   <app-zone-modal
     [zone]="editingZone()"
+    [prefillSite]="prefillSite()"
     [defaultTexteId]="store.zoneFilterTexteId()"
     (closed)="closeZoneModal()"
     (saved)="onZoneSaved()"

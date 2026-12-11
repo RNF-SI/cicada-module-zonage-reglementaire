@@ -1,191 +1,143 @@
-@if (showAccessSections()) {
-  <!-- Section 2 : Textes en attente de validation -->
-  @if (store.pendingTexteRequests().length > 0) {
-    <section class="pending-section" id="pending-textes-card">
-      <h2 class="section-title">
-        <i class="fi fi-rr-hourglass-end section-icon" aria-hidden="true"></i>
-        <span>Textes en attente de validation</span>
-        <span class="badge badge-warning">{{ store.pendingTexteRequests().length }}</span>
-      </h2>
-      <p class="section-description">
-        Vos demandes d'accès en cours d'examen dans CICADA (suivi et annulation dans « Mes demandes »).
-      </p>
-      <div class="table-container table-pending">
-        <table class="cicada-table cicada-table-pending">
-          <thead>
-            <tr>
-              <th>Réglementation &amp; Site</th>
-              <th>Forme &amp; Autorité</th>
-              <th>Date &amp; Motif</th>
-              <th>Statut</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (t of store.pendingTexteRequests(); track t.id_texte) {
-              <tr>
-                <td>
-                  <div>
-                    <span class="texte-id-meta">#{{ t.id_texte }}</span>
-                    <span class="texte-name">{{ t.nom_reglementation }}</span>
-                    @if (t.in_user_organisme) {
-                      <span class="tag tag--info">Votre organisme</span>
-                    }
-                  </div>
-                  <div class="texte-meta">
-                    {{ t.type_reglementation }}
-                    @if (t.id_site) {
-                      {{ t.type_reglementation ? ' · ' : '' }}Site {{ t.nom_site || ('#' + t.id_site) }}
-                    }
-                    · {{ t.nb_zones }} zone(s) · {{ t.nb_dispositions }} disposition(s)
-                  </div>
-                </td>
-                <td>
-                  <div><strong>{{ t.type_texte || '—' }}</strong></div>
-                  <div class="muted">{{ t.autorite || '—' }}</div>
-                </td>
-                <td>
-                  <div>{{ ui.formatDateTime(t.requested_at) }}</div>
-                  @if (t.justification) {
-                    <div class="muted" style="margin-top:2px;">« {{ t.justification }} »</div>
-                  }
-                </td>
-                <td>
-                  <div class="actions-content" style="justify-content:flex-start;">
-                    @let pendingCfg = ui.accessStatusConfig('pending');
-                    <app-tag-badge
-                      [variant]="pendingCfg.variant"
-                      [icon]="pendingCfg.icon"
-                      [label]="pendingCfg.label"
-                    />
-                    @if (store.isEmbeddedInCicada()) {
-                      <button
-                        type="button"
-                        class="btn-action"
-                        (click)="store.navigateMyRequests()"
-                      >
-                        <span>Mes demandes</span>
-                        <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
-                      </button>
-                    }
-                  </div>
-                </td>
-              </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-    </section>
-  }
+@if (showRoleSections()) {
+  <section class="request-section" id="roles-reglementaires-card" #roleRequestSection>
+    <!-- Bandeau de synthèse des droits courants -->
+    <h2 class="section-title">
+      <i class="fi fi-rr-shield-check section-icon" aria-hidden="true"></i>
+      <span>Vos droits d'édition réglementaire</span>
+    </h2>
+    <p class="section-description">
+      La consultation des textes, zones et dispositions réglementaires est <strong>publique</strong> pour tous les utilisateurs.
+      La création et la modification suivent vos rôles CICADA (<strong>Référent OG</strong>, <strong>Référent site</strong>)
+      et vos rôles propres à ce module (<strong>Référent OG réglementaire</strong>, <strong>Référent site réglementaire</strong>).
+    </p>
 
-  <!-- Section 3 : Demander l'accès à un texte réglementaire -->
-  @if (store.otherTextes().length > 0) {
-    <section class="request-section" id="other-textes-card" #otherTextesCard>
-      <h2 class="section-title">
-        <i class="fi fi-rr-lock section-icon" aria-hidden="true"></i>
-        <span>Demander l'accès à un texte réglementaire</span>
-        <span class="badge">{{ filteredOtherTextes().length }}</span>
-      </h2>
-      <p class="section-description">
-        Cette liste affiche les textes et zonages réglementaires existants auxquels vous n'avez pas encore accès (en priorité ceux rattachés à votre organisme).
-      </p>
-      <div class="toolbar">
-        <div class="search-bar">
-          <i class="fi fi-rr-search search-bar__icon" aria-hidden="true"></i>
-          <input
-            type="search"
-            class="search-bar__input"
-            placeholder="Rechercher par nom, site, autorité…"
-            aria-label="Rechercher un texte à demander"
-            [ngModel]="filterOtherQuery()"
-            (ngModelChange)="filterOtherQuery.set($event)"
-          />
-        </div>
-      </div>
-      <div class="table-container table-other">
-        <table class="cicada-table">
-          <thead>
-            <tr>
-              <th>Réglementation &amp; Site</th>
-              <th>Forme &amp; Autorité</th>
-              <th>Zones / Dispositions</th>
-              <th>Statut</th>
-              <th class="col-actions"></th>
-            </tr>
-          </thead>
-          <tbody>
-            @if (filteredOtherTextes().length === 0) {
+    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:18px; align-items:center;">
+      <span class="tag tag--info">
+        <i class="fi fi-rr-eye" aria-hidden="true"></i> Lecture publique (tous les textes)
+      </span>
+      @if (store.activeRoles().length === 0) {
+        <span class="tag tag--neutral">
+          <i class="fi fi-rr-lock" aria-hidden="true"></i> Lecture seule (aucun droit d'édition actif)
+        </span>
+      } @else {
+        @for (role of store.activeRoles(); track role.type + '-' + (role.id_organisme ?? '') + '-' + (role.id_site ?? '')) {
+          <span
+            class="tag"
+            [class.tag--success]="role.type === 'referent_og_reg' || role.type === 'referent_site_reg'"
+            [class.tag--primary]="role.type === 'referent_og' || role.type === 'referent_site_cicada'"
+            [class.tag--warning]="role.type === 'owner'"
+          >
+            <i
+              class="fi"
+              [class.fi-rr-building]="role.type === 'referent_og' || role.type === 'referent_og_reg'"
+              [class.fi-rr-marker]="role.type === 'referent_site_cicada' || role.type === 'referent_site_reg'"
+              [class.fi-rr-star]="role.type === 'owner'"
+              aria-hidden="true"
+            ></i>
+            {{ role.label }} — {{ role.scope }}
+          </span>
+        }
+      }
+    </div>
+
+    <!-- Demandes de rôles en attente dans CICADA -->
+    @if (store.pendingRoleRequests().length > 0) {
+      <div class="pending-section" id="pending-roles-card" style="margin-top:16px; margin-bottom:24px;">
+        <h3 class="section-title" style="font-size:16px;">
+          <i class="fi fi-rr-hourglass-end section-icon" aria-hidden="true"></i>
+          <span>Demandes de rôle en attente de validation</span>
+          <span class="badge badge-warning">{{ store.pendingRoleRequests().length }}</span>
+        </h3>
+        <p class="section-description">
+          Vos demandes en cours d'examen dans CICADA (suivi et annulation dans « Mes demandes »).
+        </p>
+        <div class="table-container table-pending">
+          <table class="cicada-table cicada-table-pending">
+            <thead>
               <tr>
-                <td colspan="5" class="muted" style="text-align:center; padding:24px;">
-                  Aucun autre texte réglementaire ne correspond à votre recherche.
-                </td>
+                <th>Rôle demandé</th>
+                <th>Périmètre</th>
+                <th>Date &amp; Motif</th>
+                <th>Statut</th>
               </tr>
-            } @else {
-              @for (t of filteredOtherTextes(); track t.id_texte) {
+            </thead>
+            <tbody>
+              @for (req of store.pendingRoleRequests(); track req.resource_id) {
                 <tr>
                   <td>
-                    <div>
-                      <span class="texte-id-meta">#{{ t.id_texte }}</span>
-                      <span class="texte-name">{{ t.nom_reglementation }}</span>
-                      @if (t.in_user_organisme) {
-                        <span class="tag tag--info">Votre organisme</span>
+                    <strong>{{ req.role_label }}</strong>
+                    @if (req.in_user_organisme) {
+                      <span class="tag tag--info" style="margin-left:6px;">Votre organisme</span>
+                    }
+                  </td>
+                  <td>
+                    @if (req.role_type === 'referent_site_reg') {
+                      <div><strong>{{ req.nom_site }}</strong></div>
+                      @if (req.nom_organisme) {
+                        <div class="muted">{{ req.nom_organisme }}</div>
+                      }
+                    } @else {
+                      <div><strong>{{ req.nom_organisme }}</strong></div>
+                      <div class="muted">Tous les sites de cet organisme (module zonages uniquement)</div>
+                    }
+                  </td>
+                  <td>
+                    <div>{{ ui.formatDateTime(req.requested_at) }}</div>
+                    @if (req.justification) {
+                      <div class="muted" style="margin-top:2px;">« {{ req.justification }} »</div>
+                    }
+                  </td>
+                  <td>
+                    <div class="actions-content" style="justify-content:flex-start;">
+                      @let pendingCfg = ui.accessStatusConfig('pending');
+                      <app-tag-badge
+                        [variant]="pendingCfg.variant"
+                        [icon]="pendingCfg.icon"
+                        [label]="pendingCfg.label"
+                      />
+                      @if (store.isEmbeddedInCicada()) {
+                        <button
+                          type="button"
+                          class="btn-action"
+                          (click)="store.navigateMyRequests()"
+                        >
+                          <span>Mes demandes</span>
+                          <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+                        </button>
                       }
                     </div>
-                    <div class="texte-meta">
-                      {{ t.type_reglementation }}
-                      @if (t.id_site) {
-                        {{ t.type_reglementation ? ' · ' : '' }}Site {{ t.nom_site || ('#' + t.id_site) }}
-                      }
-                    </div>
-                  </td>
-                  <td>
-                    <div><strong>{{ t.type_texte || '—' }}</strong></div>
-                    <div class="muted">{{ t.autorite || '—' }}</div>
-                  </td>
-                  <td>
-                    <div><strong>{{ t.nb_zones }}</strong> zone(s)</div>
-                    <div class="muted">{{ t.nb_dispositions }} disposition(s)</div>
-                  </td>
-                  <td>
-                    @let stCfg = ui.statutConfig(t.statut_texte);
-                    <app-tag-badge
-                      [variant]="stCfg.variant"
-                      [icon]="stCfg.icon"
-                      [label]="stCfg.label"
-                    />
-                  </td>
-                  <td class="col-actions">
-                    @if (t.access_status && t.access_status !== 'none') {
-                      @let accCfg = ui.accessStatusConfig(t.access_status);
-                      <div style="margin-bottom:4px;">
-                        <app-tag-badge
-                          [variant]="accCfg.variant"
-                          [icon]="accCfg.icon"
-                          [label]="accCfg.label"
-                        />
-                      </div>
-                    }
-                    @if (t.decision_comment) {
-                      <div class="muted" style="font-size:12px; margin-bottom:6px;">
-                        « {{ t.decision_comment }} »
-                      </div>
-                    }
-                    <button
-                      type="button"
-                      class="btn btn-secondary btn-sm"
-                      (click)="store.requestTexteAccess(t)"
-                    >
-                      <i class="fi fi-rr-lock" aria-hidden="true"></i>
-                      <span>
-                        {{ t.access_status === 'rejected' ? "Redemander l'accès" : "Demander l'accès" }}
-                      </span>
-                    </button>
                   </td>
                 </tr>
               }
-            }
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </div>
       </div>
-    </section>
-  }
+    }
+
+    <!-- Bouton d'ouverture de la modale de demande (identique à « Mes sites ») -->
+    @if (store.hasRequestableRoles()) {
+      <div class="request-access-cta" id="request-role-catalog">
+        <h3 class="subsection-title">
+          <i class="fi fi-rr-search" aria-hidden="true"></i>
+          <span>Demander un rôle d'édition réglementaire</span>
+        </h3>
+        <p class="section-description">
+          Ces rôles donnent un droit d'édition <strong>uniquement dans le module Zonages réglementaires</strong>,
+          sans modifier vos droits dans « Mes sites » ni dans le reste de CICADA. Les demandes remontent dans
+          « Mes demandes » et « Administration › Validations ».
+        </p>
+
+        <div class="action-buttons">
+          <button
+            type="button"
+            class="btn-request"
+            (click)="store.openRoleRequestModal()"
+          >
+            Rechercher un site ou un organisme réglementaire
+          </button>
+        </div>
+      </div>
+    }
+  </section>
 }

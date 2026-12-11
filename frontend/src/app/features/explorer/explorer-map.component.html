@@ -1,0 +1,820 @@
+<section class="explorer-page">
+  <!-- Barre de filtres cartographiques -->
+  <div class="explorer-filters-card">
+    <div class="explorer-filters-row">
+      <!-- 1. Activité ZPF ou Thème (recherche instantanée) -->
+      <div #porteeCombobox class="explorer-portee-field">
+        <label class="explorer-field-label" for="explorer-portee-input">
+          <i class="fi fi-rr-search" aria-hidden="true"></i>
+          <span>Activité ou thème</span>
+        </label>
+        <div class="explorer-combobox">
+          <input
+            id="explorer-portee-input"
+            type="text"
+            class="explorer-combobox__input"
+            placeholder="Ex. Bivouac, Chasse, Navigation, Chiens…"
+            autocomplete="off"
+            [ngModel]="porteeInput()"
+            (focus)="onPorteeInputFocus()"
+            (ngModelChange)="onPorteeInputChange($event)"
+            (keydown.enter)="onPorteeEnter($event)"
+          />
+          @if (selectedPortee() || porteeInput()) {
+            <button
+              type="button"
+              class="explorer-combobox__clear"
+              title="Effacer l'activité ou le thème"
+              aria-label="Effacer l'activité ou le thème"
+              (click)="clearPortee()"
+            >
+              <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+            </button>
+          }
+
+          @if (porteeDropdownOpen()) {
+            <div class="explorer-combobox__menu" role="listbox" aria-label="Activités ZPF et thèmes">
+              @let suggestions = filteredPorteeSuggestions();
+              @if (suggestions.inData.length === 0 && suggestions.referentiel.length === 0) {
+                <div class="explorer-combobox__empty">
+                  Aucune activité ZPF ou thème ne correspond à « {{ porteeInput() }} ».
+                </div>
+              } @else {
+                @if (suggestions.inData.length > 0) {
+                  <div class="explorer-combobox__group-title">
+                    Présents dans les données ({{ suggestions.inData.length }})
+                  </div>
+                  @for (opt of suggestions.inData; track opt.type + ':' + opt.code) {
+                    <button
+                      type="button"
+                      class="explorer-combobox__item"
+                      [class.active]="selectedPortee()?.type === opt.type && selectedPortee()?.code === opt.code"
+                      role="option"
+                      (click)="selectPorteeOption(opt)"
+                    >
+                      <div class="explorer-combobox__item-main">
+                        <span
+                          class="tag tag--xs"
+                          [class.tag--primary]="opt.type === 'Activité'"
+                          [class.tag--info]="opt.type === 'Thème'"
+                        >
+                          {{ opt.type === 'Activité' ? opt.code : 'Thème' }}
+                        </span>
+                        <span class="explorer-combobox__item-label">{{ opt.label }}</span>
+                      </div>
+                      <span class="explorer-combobox__item-count">
+                        {{ opt.zoneCount }} zone{{ opt.zoneCount > 1 ? 's' : '' }}
+                      </span>
+                    </button>
+                  }
+                }
+
+                @if (suggestions.referentiel.length > 0) {
+                  <div class="explorer-combobox__group-title">
+                    Référentiel ZPF &amp; Thèmes
+                  </div>
+                  @for (opt of suggestions.referentiel; track opt.type + ':' + opt.code) {
+                    <button
+                      type="button"
+                      class="explorer-combobox__item explorer-combobox__item--muted"
+                      [class.active]="selectedPortee()?.type === opt.type && selectedPortee()?.code === opt.code"
+                      role="option"
+                      (click)="selectPorteeOption(opt)"
+                    >
+                      <div class="explorer-combobox__item-main">
+                        <span
+                          class="tag tag--xs"
+                          [class.tag--neutral]="opt.type === 'Activité'"
+                          [class.tag--info]="opt.type === 'Thème'"
+                        >
+                          {{ opt.type === 'Activité' ? opt.code : 'Thème' }}
+                        </span>
+                        <span class="explorer-combobox__item-label">{{ opt.label }}</span>
+                      </div>
+                      <span class="explorer-combobox__item-count">0 zone</span>
+                    </button>
+                  }
+                }
+              }
+            </div>
+          }
+        </div>
+      </div>
+
+      <!-- 2. Régime rapide (pilules) -->
+      <div class="explorer-regime-field">
+        <span class="explorer-field-label">
+          <i class="fi fi-rr-shield-check" aria-hidden="true"></i>
+          <span>Régime</span>
+        </span>
+        <div class="explorer-regime-pills" role="group" aria-label="Filtrer par régime">
+          <button
+            type="button"
+            class="regime-pill"
+            [class.active]="!regimeGroup() && !exactRegime()"
+            (click)="setRegimeGroup('')"
+          >
+            Tous
+          </button>
+          <button
+            type="button"
+            class="regime-pill regime-pill--autorise"
+            [class.active]="regimeGroup() === 'autorise'"
+            (click)="setRegimeGroup('autorise')"
+          >
+            <span class="regime-dot" style="background:#04854B;"></span>
+            <span>Autorisé</span>
+          </button>
+          <button
+            type="button"
+            class="regime-pill regime-pill--reglemente"
+            [class.active]="regimeGroup() === 'reglemente'"
+            (click)="setRegimeGroup('reglemente')"
+          >
+            <span class="regime-dot" style="background:#D97706;"></span>
+            <span>Réglementé / Autorisation</span>
+          </button>
+          <button
+            type="button"
+            class="regime-pill regime-pill--interdit"
+            [class.active]="regimeGroup() === 'interdit'"
+            (click)="setRegimeGroup('interdit')"
+          >
+            <span class="regime-dot" style="background:#E12329;"></span>
+            <span>Interdit</span>
+          </button>
+
+          @if (hasDispositionFilter()) {
+            <label
+              class="explorer-exc-toggle"
+              [class.active]="includeExceptions()"
+              title="Inclure aussi les zones concernées uniquement via une exception ou dérogation"
+            >
+              <input
+                type="checkbox"
+                [ngModel]="includeExceptions()"
+                (ngModelChange)="includeExceptions.set($event)"
+              />
+              <span>Inclure les exceptions</span>
+            </label>
+          }
+        </div>
+      </div>
+
+      <!-- 3. Régime précis & actions -->
+      <div class="explorer-actions-field">
+        <select
+          class="filter-select explorer-exact-regime"
+          aria-label="Régime réglementaire précis"
+          [ngModel]="exactRegime()"
+          (ngModelChange)="onExactRegimeChange($event)"
+        >
+          <option value="">Régime précis…</option>
+          @for (r of store.referentiel()?.nomenclatures?.REGIME ?? []; track r.code) {
+            <option [value]="r.code">{{ r.label }}</option>
+          }
+        </select>
+
+        <button
+          type="button"
+          class="btn-pill-outline"
+          [class.active]="advancedFiltersOpen() || advancedFilterCount() > 0"
+          (click)="advancedFiltersOpen.set(!advancedFiltersOpen())"
+        >
+          <i class="fi fi-rr-settings-sliders" aria-hidden="true"></i>
+          <span>Plus de filtres</span>
+          @if (advancedFilterCount() > 0) {
+            <span class="tab-pill-count">{{ advancedFilterCount() }}</span>
+          }
+        </button>
+
+        @if (hasAnyFilter()) {
+          <button
+            type="button"
+            class="btn-pill-ghost explorer-reset-btn"
+            (click)="resetAllFilters()"
+          >
+            <i class="fi fi-rr-refresh" aria-hidden="true"></i>
+            <span>Tout afficher</span>
+          </button>
+        }
+      </div>
+    </div>
+
+    <!-- Filtres avancés (repliables) -->
+    @if (advancedFiltersOpen()) {
+      <div class="explorer-advanced-row">
+        <div class="explorer-advanced-field">
+          <label for="exp-search">Mot-clé libre</label>
+          <input
+            id="exp-search"
+            type="search"
+            class="explorer-input"
+            placeholder="Zone, verbatim, article, condition…"
+            [ngModel]="searchQuery()"
+            (ngModelChange)="searchQuery.set($event)"
+          />
+        </div>
+
+        @if (store.cicadaSites().length > 0) {
+          <div class="explorer-advanced-field">
+            <label for="exp-site">Site CICADA</label>
+            <select
+              id="exp-site"
+              class="filter-select"
+              [ngModel]="filterSiteId()"
+              (ngModelChange)="filterSiteId.set($event)"
+            >
+              <option value="">Tous les sites</option>
+              @for (s of store.cicadaSites(); track s.id_site) {
+                <option [value]="'' + s.id_site">{{ s.nom_site }}</option>
+              }
+            </select>
+          </div>
+        }
+
+        <div class="explorer-advanced-field">
+          <label for="exp-texte">Texte réglementaire</label>
+          <select
+            id="exp-texte"
+            class="filter-select"
+            [ngModel]="filterTexteId()"
+            (ngModelChange)="filterTexteId.set($event)"
+          >
+            <option value="">Tous les textes</option>
+            @for (t of store.textes(); track t.id_texte) {
+              <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="explorer-advanced-field">
+          <label for="exp-statut">Statut du texte</label>
+          <select
+            id="exp-statut"
+            class="filter-select"
+            [ngModel]="filterStatut()"
+            (ngModelChange)="filterStatut.set($event)"
+          >
+            <option value="">Tous les statuts</option>
+            @for (st of store.referentiel()?.nomenclatures?.STATUT_TEXTE ?? []; track st.code) {
+              <option [value]="st.code">{{ st.label }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="explorer-advanced-field">
+          <label for="exp-attr">Attribut / Pratique</label>
+          <select
+            id="exp-attr"
+            class="filter-select"
+            [ngModel]="filterAttributCode()"
+            (ngModelChange)="filterAttributCode.set($event)"
+          >
+            <option value="">Tous les attributs</option>
+            @for (a of availableAttributes(); track a.code) {
+              <option [value]="a.code">
+                {{ a.label }}{{ a.usedCount > 0 ? ' (' + a.usedCount + ')' : '' }}
+              </option>
+            }
+          </select>
+        </div>
+
+        @if (selectedPortee()) {
+          <label class="explorer-checkbox-field" title="Inclure aussi les règles portant sur les branches parentes ZPF ou thèmes liés dans la matrice">
+            <input
+              type="checkbox"
+              [ngModel]="includeParentRules()"
+              (ngModelChange)="includeParentRules.set($event)"
+            />
+            <span>Inclure les règles parentes / thèmes liés</span>
+          </label>
+        }
+      </div>
+    }
+
+    <!-- Résumé de la requête active -->
+    <div class="explorer-summary-bar">
+      <div class="explorer-summary-text">
+        <i
+          class="fi"
+          [class.fi-rr-filter]="hasAnyFilter()"
+          [class.fi-rr-map]="!hasAnyFilter()"
+          aria-hidden="true"
+        ></i>
+        <span>{{ activeFilterSummary() }}</span>
+      </div>
+
+      <div class="explorer-summary-right">
+        <span class="explorer-count-badge">
+          <strong>{{ filteredResults().length }}</strong>
+          <span>/ {{ store.zones().length }} zone{{ store.zones().length > 1 ? 's' : '' }}</span>
+        </span>
+
+        @if (mappedFilteredCount() > 0) {
+          <button
+            type="button"
+            class="btn-link-inline"
+            title="Télécharger les zones affichées au format GeoJSON (WGS84)"
+            (click)="exportFilteredGeoJson()"
+          >
+            <i class="fi fi-rr-download" aria-hidden="true"></i>
+            <span>GeoJSON</span>
+          </button>
+        }
+      </div>
+    </div>
+  </div>
+
+  <!-- Layout Carte (principale) + Panneau Résultats / Inspection -->
+  <div class="explorer-layout">
+    <!-- Colonne Carte -->
+    <div class="explorer-map-col">
+      <div class="map-stage explorer-map-stage" [class.map-stage--fullscreen]="mapExpanded()">
+        <div #explorerMapContainer id="explorer-map"></div>
+
+        <!-- Overlay si aucune zone affichable -->
+        @if (!hasMapFeatures()) {
+          <div class="map-no-data-overlay">
+            <i class="fi fi-rr-map-marker-cross" aria-hidden="true"></i>
+            @if (hasAnyFilter()) {
+              <span>Aucune zone réglementaire ne correspond à vos filtres</span>
+              <button type="button" class="btn btn-primary btn-sm" (click)="resetAllFilters()">
+                Afficher toutes les zones
+              </button>
+            } @else {
+              <span>Aucune zone cartographiée pour le moment</span>
+            }
+          </div>
+        }
+
+        <!-- Recentrer la carte -->
+        @if (userHasMoved() && hasMapFeatures()) {
+          <button
+            type="button"
+            class="map-float-recenter"
+            title="Recentrer sur les zones affichées"
+            (click)="fitVisibleView()"
+          >
+            <i class="fi fi-rr-marker" aria-hidden="true"></i>
+            <span>Recentrer la carte</span>
+          </button>
+        }
+
+        <!-- Plein écran -->
+        <button
+          type="button"
+          class="map-float-fullscreen"
+          [title]="mapExpanded() ? 'Quitter le plein écran (Échap)' : 'Plein écran'"
+          [attr.aria-label]="mapExpanded() ? 'Quitter le plein écran' : 'Plein écran'"
+          (click)="toggleMapExpanded()"
+        >
+          <i
+            class="fi"
+            [class.fi-rr-expand-arrows-alt]="!mapExpanded()"
+            [class.fi-rr-compress-alt]="mapExpanded()"
+            aria-hidden="true"
+          ></i>
+        </button>
+
+        <!-- Toggle périmètres sites CICADA -->
+        @if (store.cicadaSitesWithGeom().length > 0) {
+          <div class="map-float-sites-control" (click)="$event.stopPropagation()">
+            <label class="map-float-sites-check" title="Afficher ou masquer les périmètres des sites CICADA">
+              <input
+                type="checkbox"
+                [ngModel]="showCicadaSitesLayer()"
+                (ngModelChange)="showCicadaSitesLayer.set($event)"
+              />
+              <span>Sites CICADA ({{ store.cicadaSitesWithGeom().length }})</span>
+            </label>
+          </div>
+        }
+
+        <!-- Légende des statuts (affichée lors d'un filtrage par activité/thème/régime) -->
+        @if (regimeLegend().length > 0) {
+          <div class="explorer-map-legend" (click)="$event.stopPropagation()">
+            <div class="explorer-map-legend__title">Légende</div>
+            <div class="explorer-map-legend__items">
+              @for (item of regimeLegend(); track item.key) {
+                <div class="explorer-map-legend__item">
+                  <span
+                    class="explorer-map-legend__swatch"
+                    [class.explorer-map-legend__swatch--dashed]="item.dashed"
+                    [style.background]="item.fillColor"
+                    [style.border-color]="item.strokeColor"
+                  ></span>
+                  <span>{{ item.label }}</span>
+                  <span class="explorer-map-legend__count">({{ item.count }})</span>
+                </div>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+
+    <!-- Colonne Panneau Latéral (Liste des zones OU Détail d'une zone) -->
+    <aside class="explorer-panel-col">
+      <div class="content-panel explorer-panel">
+        @if (selectedResult(); as sel) {
+          <!-- VUE DÉTAIL D'UNE ZONE -->
+          <div class="explorer-detail">
+            <div class="explorer-detail__nav">
+              <button
+                type="button"
+                class="btn-action"
+                (click)="clearSelectedZone()"
+              >
+                <i class="fi fi-rr-arrow-left" aria-hidden="true"></i>
+                <span>Toutes les zones ({{ filteredResults().length }})</span>
+              </button>
+
+              @if (sel.zone.geom_json) {
+                <button
+                  type="button"
+                  class="btn-icon-only"
+                  title="Zoomer sur cette zone"
+                  aria-label="Zoomer sur cette zone"
+                  (click)="zoomToSelectedZone()"
+                >
+                  <i class="fi fi-rr-marker" aria-hidden="true"></i>
+                </button>
+              }
+            </div>
+
+            <div class="explorer-detail__header">
+              <div class="explorer-detail__title-row">
+                <span
+                  class="explorer-status-swatch explorer-status-swatch--lg"
+                  [class.explorer-status-swatch--dashed]="sel.visualStatus?.dashed"
+                  [style.background]="sel.visualStatus?.fillColor ?? sel.color"
+                  [style.border-color]="sel.visualStatus?.strokeColor ?? sel.color"
+                  aria-hidden="true"
+                ></span>
+                <h3>{{ sel.zone.nom_zone }}</h3>
+              </div>
+
+              @if (sel.visualStatus; as vs) {
+                <div
+                  class="explorer-status-banner"
+                  [class.explorer-status-banner--dashed]="vs.dashed"
+                  [style.border-color]="vs.strokeColor"
+                >
+                  <div class="explorer-status-banner__title">{{ vs.label }}</div>
+                  @if (vs.sublabel) {
+                    <div class="explorer-status-banner__sub">{{ vs.sublabel }}</div>
+                  }
+                </div>
+              }
+
+              <div class="explorer-detail__meta">
+                <span>{{ formatGeometryType(sel.zone) }}</span>
+                <span>·</span>
+                <span>{{ formatSurface(sel.zone.surface_ha) }}</span>
+                <span>·</span>
+                <span>{{ sel.allDispositions.length }} disposition{{ sel.allDispositions.length > 1 ? 's' : '' }}</span>
+              </div>
+
+              @if (sel.zone.description) {
+                <p class="explorer-detail__desc">{{ sel.zone.description }}</p>
+              }
+            </div>
+
+            <!-- Textes réglementaires rattachés -->
+            @if (selectedZoneTextes().length > 0) {
+              <div class="explorer-detail__section">
+                <h4 class="explorer-detail__section-title">
+                  <i class="fi fi-rr-document" aria-hidden="true"></i>
+                  <span>Texte{{ selectedZoneTextes().length > 1 ? 's' : '' }} réglementaire{{ selectedZoneTextes().length > 1 ? 's' : '' }}</span>
+                </h4>
+                <div class="explorer-texte-list">
+                  @for (t of selectedZoneTextes(); track t.id_texte) {
+                    <div class="explorer-texte-item">
+                      <div class="explorer-texte-item__head">
+                        <strong>{{ t.nom_reglementation }}</strong>
+                        @let stCfg = ui.statutConfig(t.statut_texte);
+                        <app-tag-badge [variant]="stCfg.variant" [icon]="stCfg.icon" [label]="stCfg.label" />
+                      </div>
+                      <div class="explorer-texte-item__meta">
+                        {{ t.type_texte || t.type_reglementation }}
+                        @if (t.periode) {
+                          · {{ t.periode }}
+                        }
+                      </div>
+                      @if (t.document || t.url) {
+                        <div class="texte-links">
+                          @if (t.document) {
+                            <a [href]="documentUrl(t.document)" download>
+                              <i class="fi fi-rr-clip" aria-hidden="true"></i> Pièce jointe
+                            </a>
+                          }
+                          @if (t.url) {
+                            <a [href]="t.url" target="_blank" rel="noopener">
+                              <i class="fi fi-rr-link-alt" aria-hidden="true"></i> Lien officiel
+                            </a>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+              </div>
+            }
+
+            <!-- Dispositions correspondant au filtre actif -->
+            @if (hasAnyFilter() && sel.matchingDispositions.length > 0) {
+              <div class="explorer-detail__section">
+                <h4 class="explorer-detail__section-title explorer-detail__section-title--highlight">
+                  <i class="fi fi-rr-filter" aria-hidden="true"></i>
+                  <span>Règles correspondant au filtre ({{ sel.matchingDispositions.length }})</span>
+                </h4>
+
+                <div class="explorer-disp-list">
+                  @for (d of sel.matchingDispositions; track d.id_disposition) {
+                    <div class="explorer-disp-card" [class.explorer-disp-card--exception]="d.id_disposition_parente">
+                      <div class="explorer-disp-card__top">
+                        @if (d.id_disposition_parente) {
+                          <span class="tag tag--salmon tag--xs">Exception</span>
+                        }
+                        @if (d.article) {
+                          <span class="tag tag--primary tag--xs">{{ d.article }}</span>
+                        }
+                        <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
+                      </div>
+
+                      <div class="explorer-disp-card__portee">
+                        {{ store.porteeLabel(d.type_portee, d.code_portee) }}
+                      </div>
+
+                      @if (parentDisposition(d); as parent) {
+                        <div class="explorer-disp-card__parent-note">
+                          Dérogation à : {{ store.porteeLabel(parent.type_portee, parent.code_portee) }} ({{ parent.regime }})
+                        </div>
+                      }
+
+                      @if (d.attributs.length > 0) {
+                        <div class="explorer-disp-card__tags">
+                          @for (a of d.attributs; track a.code) {
+                            <span class="tag tag--salmon tag--xs">{{ a.attribut }} : {{ a.valeur }}</span>
+                          }
+                        </div>
+                      }
+
+                      @if (d.condition_temporelle || d.condition_quantitative || d.condition_autre) {
+                        <div class="explorer-disp-card__conditions">
+                          @if (d.condition_temporelle) {
+                            <div><strong>Période :</strong> {{ d.condition_temporelle }}</div>
+                          }
+                          @if (d.condition_quantitative) {
+                            <div><strong>Quantité :</strong> {{ d.condition_quantitative }}</div>
+                          }
+                          @if (d.condition_autre) {
+                            <div><strong>Conditions :</strong> {{ d.condition_autre }}</div>
+                          }
+                        </div>
+                      }
+
+                      @if (d.verbatim) {
+                        <div class="explorer-disp-card__verbatim">« {{ d.verbatim }} »</div>
+                      }
+                    </div>
+                  }
+                </div>
+              </div>
+            }
+
+            <!-- Toutes les dispositions de la zone -->
+            <div class="explorer-detail__section">
+              <div class="explorer-detail__section-head">
+                <h4 class="explorer-detail__section-title">
+                  <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+                  <span>Toutes les dispositions ({{ sel.allDispositions.length }})</span>
+                </h4>
+                @if (hasAnyFilter() && sel.allDispositions.length > 0) {
+                  <button
+                    type="button"
+                    class="btn-link-inline"
+                    (click)="showAllZoneDispositions.set(!showAllZoneDispositions())"
+                  >
+                    {{ showAllZoneDispositions() ? 'Masquer' : 'Afficher tout' }}
+                  </button>
+                }
+              </div>
+
+              @if (!hasAnyFilter() || showAllZoneDispositions()) {
+                @if (selectedZoneAllGroups().length === 0) {
+                  <p class="muted" style="margin:6px 0 0;">Aucune disposition renseignée sur cette zone.</p>
+                } @else {
+                  <div class="explorer-disp-list">
+                    @for (grp of selectedZoneAllGroups(); track grp.root.id_disposition) {
+                      @let d = grp.root;
+                      <div class="explorer-disp-card">
+                        <div class="explorer-disp-card__top">
+                          @if (d.article) {
+                            <span class="tag tag--primary tag--xs">{{ d.article }}</span>
+                          }
+                          <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
+                        </div>
+                        <div class="explorer-disp-card__portee">
+                          {{ store.porteeLabel(d.type_portee, d.code_portee) }}
+                        </div>
+                        @if (d.attributs.length > 0) {
+                          <div class="explorer-disp-card__tags">
+                            @for (a of d.attributs; track a.code) {
+                              <span class="tag tag--salmon tag--xs">{{ a.attribut }} : {{ a.valeur }}</span>
+                            }
+                          </div>
+                        }
+                        @if (d.condition_temporelle || d.condition_quantitative || d.condition_autre) {
+                          <div class="explorer-disp-card__conditions">
+                            @if (d.condition_temporelle) {
+                              <div><strong>Période :</strong> {{ d.condition_temporelle }}</div>
+                            }
+                            @if (d.condition_quantitative) {
+                              <div><strong>Quantité :</strong> {{ d.condition_quantitative }}</div>
+                            }
+                            @if (d.condition_autre) {
+                              <div><strong>Conditions :</strong> {{ d.condition_autre }}</div>
+                            }
+                          </div>
+                        }
+                        @if (d.verbatim) {
+                          <div class="explorer-disp-card__verbatim">« {{ d.verbatim }} »</div>
+                        }
+
+                        @if (grp.kids.length > 0) {
+                          <div class="explorer-disp-kids">
+                            @for (kid of grp.kids; track kid.id_disposition) {
+                              <div class="explorer-disp-kid">
+                                <div class="explorer-disp-card__top">
+                                  <span class="tag tag--salmon tag--xs">Exception</span>
+                                  <app-tag-badge [variant]="store.regimeVariant(kid.regime)" [label]="kid.regime" />
+                                </div>
+                                <div class="explorer-disp-card__portee">
+                                  {{ store.porteeLabel(kid.type_portee, kid.code_portee) }}
+                                </div>
+                                @if (kid.attributs.length > 0) {
+                                  <div class="explorer-disp-card__tags">
+                                    @for (a of kid.attributs; track a.code) {
+                                      <span class="tag tag--salmon tag--xs">{{ a.attribut }} : {{ a.valeur }}</span>
+                                    }
+                                  </div>
+                                }
+                                @if (kid.condition_temporelle || kid.condition_autre) {
+                                  <div class="explorer-disp-card__conditions">
+                                    @if (kid.condition_temporelle) {
+                                      <div><strong>Période :</strong> {{ kid.condition_temporelle }}</div>
+                                    }
+                                    @if (kid.condition_autre) {
+                                      <div><strong>Conditions :</strong> {{ kid.condition_autre }}</div>
+                                    }
+                                  </div>
+                                }
+                              </div>
+                            }
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                }
+              }
+            </div>
+
+            <div class="explorer-detail__footer">
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                (click)="store.openDispositionsForZone(sel.zone.id_zone)"
+              >
+                <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+                <span>Ouvrir dans la gestion des dispositions</span>
+              </button>
+            </div>
+          </div>
+        } @else {
+          <!-- LISTE DES ZONES FILTRÉES -->
+          <div class="explorer-list-header">
+            <h2 class="section-title">
+              <i class="fi fi-rr-layers section-icon" aria-hidden="true"></i>
+              <span>Zones affichées</span>
+              <span class="badge">{{ filteredResults().length }}</span>
+            </h2>
+            <p class="explorer-list-hint">
+              Cliquez sur une zone de la carte ou de la liste pour consulter ses règles détaillées.
+            </p>
+          </div>
+
+          @if (filteredResults().length === 0) {
+            <div class="empty-state">
+              <i class="fi fi-rr-search-alt empty-icon" aria-hidden="true"></i>
+              <p>
+                @if (hasAnyFilter()) {
+                  Aucune zone réglementaire ne correspond à ces critères.
+                } @else {
+                  Aucune zone réglementaire enregistrée.
+                }
+              </p>
+              @if (hasAnyFilter()) {
+                <button type="button" class="btn-clear-search" (click)="resetAllFilters()">
+                  Réinitialiser les filtres
+                </button>
+              }
+            </div>
+          } @else {
+            <div class="explorer-zone-cards">
+              @for (item of filteredResults(); track item.zone.id_zone) {
+                <button
+                  type="button"
+                  class="explorer-zone-card"
+                  (click)="selectZone(item.zone.id_zone)"
+                >
+                  <div class="explorer-zone-card__head">
+                    <div class="explorer-zone-card__title">
+                      <span
+                        class="explorer-status-swatch"
+                        [class.explorer-status-swatch--dashed]="item.visualStatus?.dashed"
+                        [style.background]="item.visualStatus?.fillColor ?? item.color"
+                        [style.border-color]="item.visualStatus?.strokeColor ?? item.color"
+                        aria-hidden="true"
+                      ></span>
+                      <span>{{ item.zone.nom_zone }}</span>
+                    </div>
+                    <i class="fi fi-rr-angle-small-right explorer-zone-card__chevron" aria-hidden="true"></i>
+                  </div>
+
+                  @if (item.visualStatus; as vs) {
+                    <div class="explorer-zone-card__status-row">
+                      <span
+                        class="explorer-status-pill"
+                        [class.explorer-status-pill--dashed]="vs.dashed"
+                        [style.border-color]="vs.strokeColor"
+                      >
+                        <span
+                          class="explorer-status-swatch explorer-status-swatch--sm"
+                          [class.explorer-status-swatch--dashed]="vs.dashed"
+                          [style.background]="vs.fillColor"
+                          [style.border-color]="vs.strokeColor"
+                        ></span>
+                        <span>{{ vs.label }}</span>
+                      </span>
+                      @if (vs.sublabel && vs.dashed) {
+                        <span class="explorer-zone-card__sublabel">{{ vs.sublabel }}</span>
+                      }
+                    </div>
+                  }
+
+                  <div class="explorer-zone-card__meta">
+                    <span>{{ formatSurface(item.zone.surface_ha) }}</span>
+                    @if (!item.zone.geom_json) {
+                      <span class="tag tag--warning tag--xs">Sans géométrie</span>
+                    }
+                    @if (item.zone.textes.length > 0) {
+                      <span>· {{ item.zone.textes[0].nom_reglementation }}</span>
+                      @if (item.zone.textes.length > 1) {
+                        <span>(+{{ item.zone.textes.length - 1 }})</span>
+                      }
+                    }
+                  </div>
+
+                  @if (hasDispositionFilter() && item.matchingDispositions.length > 0) {
+                    <div class="explorer-zone-card__matches">
+                      @for (d of item.matchingDispositions.slice(0, 2); track d.id_disposition) {
+                        <div class="explorer-zone-card__match-line">
+                          @if (d.id_disposition_parente) {
+                            <span class="tag tag--salmon tag--xs">Exception</span>
+                          } @else {
+                            <span class="tag tag--neutral tag--xs">Règle générale</span>
+                          }
+                          <app-tag-badge
+                            [variant]="store.regimeVariant(d.regime)"
+                            [label]="d.regime"
+                          />
+                          <span class="explorer-zone-card__match-portee">
+                            {{ store.porteeLabel(d.type_portee, d.code_portee) }}
+                          </span>
+                        </div>
+                      }
+                      @if (item.matchingDispositions.length > 2) {
+                        <div class="explorer-zone-card__more">
+                          +{{ item.matchingDispositions.length - 2 }} autre{{ item.matchingDispositions.length - 2 > 1 ? 's' : '' }} règle{{ item.matchingDispositions.length - 2 > 1 ? 's' : '' }}
+                        </div>
+                      }
+                    </div>
+                  } @else {
+                    <div class="explorer-zone-card__footer">
+                      <span class="muted">
+                        {{ item.allDispositions.length }} disposition{{ item.allDispositions.length > 1 ? 's' : '' }}
+                      </span>
+                    </div>
+                  }
+                </button>
+              }
+            </div>
+          }
+        }
+      </div>
+    </aside>
+  </div>
+</section>

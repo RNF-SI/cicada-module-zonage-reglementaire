@@ -68,10 +68,16 @@ export class TexteFormComponent implements OnChanges {
     if (this.fileInput?.nativeElement) {
       this.fileInput.nativeElement.value = '';
     }
+    const editableSites = this.store.editableCicadaSites();
+    const defaultSiteId =
+      !t && !this.store.hasGlobalWrite() && editableSites.length === 1
+        ? String(editableSites[0].id_site)
+        : '';
+
     this.form = {
       nom_reglementation: t ? t.nom_reglementation : '',
       titre_texte: t ? t.titre_texte : '',
-      id_site: t && t.id_site ? String(t.id_site) : '',
+      id_site: t && t.id_site ? String(t.id_site) : defaultSiteId,
       type_reglementation: t ? t.type_reglementation : '',
       id_texte_modifie: t && t.id_texte_modifie ? String(t.id_texte_modifie) : '',
       type_texte: t ? t.type_texte : '',
@@ -100,13 +106,27 @@ export class TexteFormComponent implements OnChanges {
       : 'Enregistrer un texte réglementaire';
   }
 
+  get siteRequired(): boolean {
+    return !this.store.hasGlobalWrite();
+  }
+
+  get selectableSites() {
+    return this.store.hasGlobalWrite()
+      ? this.store.cicadaSites()
+      : this.store.editableCicadaSites();
+  }
+
   get useCicadaSiteSelect(): boolean {
-    return this.store.cicadaBridgeAvailable() && this.store.cicadaSites().length > 0;
+    return this.selectableSites.length > 0;
   }
 
   get siteHint(): string {
+    if (!this.store.hasGlobalWrite()) {
+      const n = this.selectableSites.length;
+      return `Sites CICADA sur lesquels vous disposez d'un rôle d'édition (${n} site${n > 1 ? 's' : ''}).`;
+    }
     if (this.useCicadaSiteSelect) {
-      return `Liste lue en direct depuis CICADA en lecture seule (${this.store.cicadaSites().length} sites accessibles à votre compte).`;
+      return `Liste lue en direct depuis CICADA en lecture seule (${this.selectableSites.length} sites).`;
     }
     if (this.store.cicadaBridgeAvailable()) {
       return "Connecté à CICADA (lecture seule) — aucun site actif n'existe encore dans votre instance.";
@@ -173,6 +193,10 @@ export class TexteFormComponent implements OnChanges {
       this.ui.showToast('Veuillez renseigner le nom et le titre complet du texte.', true);
       return;
     }
+    if (this.siteRequired && !this.form.id_site) {
+      this.ui.showToast("Veuillez sélectionner un site CICADA de votre périmètre d'édition.", true);
+      return;
+    }
 
     const payload: TextePayload = {
       nom_reglementation: this.form.nom_reglementation.trim(),
@@ -212,7 +236,11 @@ export class TexteFormComponent implements OnChanges {
       this.submitMode = 'list';
 
       this.saved.emit({ texte: savedTexte, openZones });
-      this.ui.showToast(isEdit ? 'Texte mis à jour.' : 'Texte réglementaire enregistré.');
+      this.ui.showToast(
+        isEdit
+          ? 'Texte mis à jour.'
+          : 'Texte réglementaire enregistré. Vous êtes désormais référent de ce texte.',
+      );
     } catch (err) {
       this.ui.showToast(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.', true);
     } finally {

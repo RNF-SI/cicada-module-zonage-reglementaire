@@ -97,13 +97,15 @@
           @let d = group.root;
           <div class="disp-row">
             <div>
-              <input
-                type="checkbox"
-                class="parent-select-cb"
-                title="Sélectionner pour créer une exception commune"
-                [checked]="isParentSelected(d.id_disposition)"
-                (change)="toggleParentSelection(d.id_disposition, $any($event.target).checked)"
-              />
+              @if (d.can_edit) {
+                <input
+                  type="checkbox"
+                  class="parent-select-cb"
+                  title="Sélectionner pour créer une exception commune"
+                  [checked]="isParentSelected(d.id_disposition)"
+                  (change)="toggleParentSelection(d.id_disposition, $any($event.target).checked)"
+                />
+              }
             </div>
 
             <div>
@@ -150,33 +152,35 @@
               }
             </div>
 
-            <div class="disp-actions">
-              <button
-                type="button"
-                class="btn btn-terra btn-sm"
-                (click)="openModal({ parent: d })"
-              >
-                <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
-              </button>
-              <button
-                type="button"
-                class="btn-icon-only"
-                title="Modifier la disposition"
-                aria-label="Modifier la disposition"
-                (click)="openModal({ disposition: d })"
-              >
-                <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-              </button>
-              <button
-                type="button"
-                class="btn-icon-only btn-icon-only--danger"
-                title="Supprimer la disposition"
-                aria-label="Supprimer la disposition"
-                (click)="deleteDisposition(d)"
-              >
-                <i class="fi fi-rr-trash" aria-hidden="true"></i>
-              </button>
-            </div>
+            @if (d.can_edit) {
+              <div class="disp-actions">
+                <button
+                  type="button"
+                  class="btn btn-terra btn-sm"
+                  (click)="openModal({ parent: d })"
+                >
+                  <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon-only"
+                  title="Modifier la disposition"
+                  aria-label="Modifier la disposition"
+                  (click)="openModal({ disposition: d })"
+                >
+                  <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                </button>
+                <button
+                  type="button"
+                  class="btn-icon-only btn-icon-only--danger"
+                  title="Supprimer la disposition"
+                  aria-label="Supprimer la disposition"
+                  (click)="deleteDisposition(d)"
+                >
+                  <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                </button>
+              </div>
+            }
           </div>
 
           <!-- Exceptions rattachées -->
@@ -236,26 +240,28 @@
                 }
               </div>
 
-              <div class="disp-actions">
-                <button
-                  type="button"
-                  class="btn-icon-only"
-                  title="Modifier la disposition"
-                  aria-label="Modifier la disposition"
-                  (click)="openModal({ disposition: k })"
-                >
-                  <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-                </button>
-                <button
-                  type="button"
-                  class="btn-icon-only btn-icon-only--danger"
-                  title="Supprimer la disposition"
-                  aria-label="Supprimer la disposition"
-                  (click)="deleteDisposition(k)"
-                >
-                  <i class="fi fi-rr-trash" aria-hidden="true"></i>
-                </button>
-              </div>
+              @if (k.can_edit) {
+                <div class="disp-actions">
+                  <button
+                    type="button"
+                    class="btn-icon-only"
+                    title="Modifier la disposition"
+                    aria-label="Modifier la disposition"
+                    (click)="openModal({ disposition: k })"
+                  >
+                    <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-icon-only btn-icon-only--danger"
+                    title="Supprimer la disposition"
+                    aria-label="Supprimer la disposition"
+                    (click)="deleteDisposition(k)"
+                  >
+                    <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                  </button>
+                </div>
+              }
             </div>
           }
         </div>

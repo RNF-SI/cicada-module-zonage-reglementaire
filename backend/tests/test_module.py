@@ -105,9 +105,9 @@ class LayoutAndSqlTests(unittest.TestCase):
         self.assertIn(f'"{settings.DB_SCHEMA}".t_disposition', rendered)
         self.assertNotIn('t_texte_access', rendered)
 
-    def test_dockerfile_requires_access_true(self) -> None:
+    def test_dockerfile_requires_access_false(self) -> None:
         dockerfile = (settings.PROJECT_DIR / 'Dockerfile').read_text(encoding='utf-8')
-        self.assertIn('LABEL org.cicada.module.requires_access="true"', dockerfile)
+        self.assertIn('LABEL org.cicada.module.requires_access="false"', dockerfile)
 
     def test_frontend_assets_exist(self) -> None:
         src = settings.FRONTEND_SRC_DIR
@@ -132,8 +132,14 @@ class LayoutAndSqlTests(unittest.TestCase):
             src / 'app' / 'shared' / 'components' / 'toast' / 'toast.component.html',
             src / 'app' / 'shared' / 'components' / 'tag-badge' / 'tag-badge.component.ts',
             src / 'app' / 'shared' / 'components' / 'tag-badge' / 'tag-badge.component.html',
+            src / 'app' / 'features' / 'access' / 'role-request-modal.component.ts',
+            src / 'app' / 'features' / 'access' / 'role-request-modal.component.html',
             src / 'app' / 'features' / 'access' / 'texte-access-sections.component.ts',
             src / 'app' / 'features' / 'access' / 'texte-access-sections.component.html',
+            src / 'app' / 'features' / 'home' / 'module-home.component.ts',
+            src / 'app' / 'features' / 'home' / 'module-home.component.html',
+            src / 'app' / 'features' / 'explorer' / 'explorer-map.component.ts',
+            src / 'app' / 'features' / 'explorer' / 'explorer-map.component.html',
             src / 'app' / 'features' / 'textes' / 'textes-tab.component.ts',
             src / 'app' / 'features' / 'textes' / 'textes-tab.component.html',
             src / 'app' / 'features' / 'textes' / 'texte-form.component.ts',
@@ -180,54 +186,157 @@ class _FakeConn:
     def execute(self, sql: str, params: tuple = ()) -> _FakeCursor:
         norm = ' '.join(sql.split())
         textes: dict[int, dict] = self.state['textes']
+        site_names: dict[int, str] = self.state.get('site_names', {})
+        org_names: dict[int, str] = self.state.get('org_names', {})
+        org_sites: dict[int, list[int]] = self.state.get('org_sites', {})
 
         if norm.startswith('SAVEPOINT') or norm.startswith('RELEASE SAVEPOINT') or norm.startswith('ROLLBACK TO SAVEPOINT'):
             return _FakeCursor([])
+
+        if 'referentiels.cor_ep_og' in norm:
+            if 'WHERE o.id_organisme = ANY(%s)' in norm:
+                ids = set(params[0]) if params else set()
+                return _FakeCursor([{'id_site': sid} for oid, sids in org_sites.items() if oid in ids for sid in sids])
+            if 'WHERE c.id_site = %s' in norm:
+                target_sid = int(params[0])
+                for oid, sids in org_sites.items():
+                    if target_sid in sids:
+                        return _FakeCursor([{'id_organisme': oid}])
+                return _FakeCursor([])
+            return _FakeCursor(
+                [{'id_organisme': oid, 'id_site': sid} for oid, sids in org_sites.items() for sid in sids]
+            )
+
         if 'referentiels.t_espace_protege' in norm:
-            site_names = self.state.get('site_names', {})
-            ids = set(params[0]) if params else set()
-            return _FakeCursor([{'id_site': sid, 'nom_site': name} for sid, name in site_names.items() if sid in ids])
-        if 'referentiels.cor_og_site' in norm:
-            org_sites = self.state.get('org_sites', {})
-            return _FakeCursor([{'id_site': sid} for sid in org_sites.get(int(params[0]), [])])
-        if norm.startswith('SELECT COUNT(DISTINCT id_zone) AS n FROM cor_texte_zone WHERE id_texte = ANY(%s)'):
-            tids = set(params[0])
-            zones = {zid for tid, zids in self.state.get('texte_zones', {}).items() if tid in tids for zid in zids}
-            return _FakeCursor([{'n': len(zones)}])
-        if norm.startswith('SELECT id_texte, id_site, created_by_id FROM t_texte'):
-            return _FakeCursor([dict(t) for t in textes.values()])
-        if norm.startswith('SELECT t.id_texte, t.id_site, t.type_reglementation, t.nom_reglementation'):
-            tz = self.state.get('texte_zones', {})
-            return _FakeCursor([
-                {**t, 'nb_zones': len(tz.get(t['id_texte'], [])), 'nb_dispositions': 2}
-                for t in sorted(textes.values(), key=lambda x: -x['id_texte'])
-            ])
-        if norm.startswith('SELECT id_texte, nom_reglementation, titre_texte, id_site FROM t_texte WHERE id_texte = %s'):
+            if 'WHERE id_site = ANY(%s)' in norm:
+                ids = set(params[0]) if params else set()
+                return _FakeCursor([{'id_site': sid, 'nom_site': name} for sid, name in site_names.items() if sid in ids])
+            if 'ST_AsGeoJSON' in norm:
+                site_geoms: dict[int, dict] = self.state.get('site_geoms', {})
+                return _FakeCursor([
+                    {
+                        'id_site': sid,
+                        'slug': f'site-{sid}',
+                        'id_inpn': f'FR{sid}',
+                        'id_local': '',
+                        'nom_site': name,
+                        'type_site': 'RNN',
+                        'surf_off': 100.0,
+                        'marin': False,
+                        'outre_mer': False,
+                        'geom_json': json.dumps(site_geoms[sid]) if sid in site_geoms else None,
+                        'geom_pt_json': None,
+                    }
+                    for sid, name in sorted(site_names.items(), key=lambda kv: kv[1])
+                ])
+            return _FakeCursor(
+                [{'id_site': sid, 'nom_site': name} for sid, name in sorted(site_names.items(), key=lambda kv: kv[1])]
+            )
+
+        if 'utilisateurs.bib_organismes' in norm:
+            if 'WHERE id_organisme = ANY(%s)' in norm:
+                ids = set(params[0]) if params else set()
+                return _FakeCursor([{'id_organisme': oid, 'nom_organisme': name} for oid, name in org_names.items() if oid in ids])
+            return _FakeCursor(
+                [{'id_organisme': oid, 'nom_organisme': name} for oid, name in sorted(org_names.items(), key=lambda kv: kv[1])]
+            )
+
+        if norm.startswith('SELECT id_site, COUNT(*) AS n FROM t_texte WHERE id_site IS NOT NULL GROUP BY id_site'):
+            counts: dict[int, int] = {}
+            for t in textes.values():
+                if t.get('id_site') is not None:
+                    sid = int(t['id_site'])
+                    counts[sid] = counts.get(sid, 0) + 1
+            return _FakeCursor([{'id_site': sid, 'n': n} for sid, n in counts.items()])
+
+        if norm.startswith('SELECT id_texte FROM t_texte WHERE created_by_id = %s'):
+            uid = int(params[0])
+            return _FakeCursor(
+                [{'id_texte': t['id_texte']} for t in textes.values() if t.get('created_by_id') == uid]
+            )
+
+        if norm.startswith('SELECT id_texte, id_site, created_by_id FROM t_texte WHERE id_texte = %s'):
             tid = int(params[0])
             return _FakeCursor([dict(textes[tid])] if tid in textes else [])
-        if norm.startswith('SELECT 1 FROM t_texte WHERE id_texte = %s'):
-            return _FakeCursor([{'?column?': 1}] if int(params[0]) in textes else [])
+
+        if norm.startswith('SELECT id_texte, id_site, created_by_id FROM t_texte'):
+            return _FakeCursor([dict(t) for t in textes.values()])
+
+        if norm.startswith('SELECT document, id_site, created_by_id FROM t_texte WHERE id_texte = %s'):
+            tid = int(params[0])
+            return _FakeCursor([dict(textes[tid])] if tid in textes else [])
+
         if norm.startswith('SELECT * FROM t_texte WHERE id_texte = %s'):
             tid = int(params[0])
             return _FakeCursor([dict(textes[tid])] if tid in textes else [])
-        if norm.startswith('SELECT * FROM t_texte WHERE id_texte = ANY(%s) ORDER BY id_texte DESC'):
-            ids = set(params[0])
-            return _FakeCursor(sorted((dict(t) for tid, t in textes.items() if tid in ids), key=lambda x: -x['id_texte']))
-        if norm.startswith('SELECT * FROM t_texte ORDER BY id_texte DESC'):
-            return _FakeCursor(sorted((dict(t) for t in textes.values()), key=lambda x: -x['id_texte']))
+
+        if norm.startswith('SELECT * FROM t_texte ORDER BY id_texte'):
+            reverse = 'DESC' in norm
+            return _FakeCursor(sorted((dict(t) for t in textes.values()), key=lambda x: x['id_texte'], reverse=reverse))
+
+        if norm.startswith('INSERT INTO t_texte'):
+            new_id = max(textes.keys(), default=0) + 1
+            textes[new_id] = {
+                'id_texte': new_id,
+                'id_site': params[0],
+                'type_reglementation': params[1],
+                'nom_reglementation': params[2],
+                'type_texte': params[3],
+                'titre_texte': params[4],
+                'ref': params[5],
+                'url': params[6],
+                'document': params[7],
+                'autorite': params[8],
+                'statut_texte': params[9],
+                'permanent_temporaire': params[10],
+                'date_signature': params[11],
+                'date_publication': params[12],
+                'date_entree_vigueur': params[13],
+                'date_fin': params[14],
+                'periode': params[15],
+                'id_texte_modifie': params[16],
+                'auteur_saisie': params[17],
+                'date_validation': params[18],
+                'validateur': params[19],
+                'created_by_id': params[20],
+                'created_at': '2026-12-10T12:00:00Z',
+                'updated_at': '2026-12-10T12:00:00Z',
+            }
+            return _FakeCursor([{'id_texte': new_id}])
+
+        if norm.startswith('UPDATE t_texte SET'):
+            tid = int(params[-1])
+            if tid in textes:
+                textes[tid]['id_site'] = params[0]
+                textes[tid]['nom_reglementation'] = params[2]
+                textes[tid]['titre_texte'] = params[4]
+            return _FakeCursor([])
+
+        if norm.startswith('DELETE FROM t_texte WHERE id_texte = %s'):
+            textes.pop(int(params[0]), None)
+            return _FakeCursor([])
+
         if norm.startswith('SELECT z.id_zone, z.nom_zone') or norm.startswith('SELECT z.id_zone, z.nom_zone, z.description'):
+            return _FakeCursor([])
+        if norm.startswith('SELECT * FROM cor_texte_zone') or norm.startswith('SELECT * FROM cor_disposition_zone'):
+            return _FakeCursor([])
+        if norm.startswith('SELECT * FROM t_disposition') or norm.startswith('SELECT d.* FROM t_disposition'):
             return _FakeCursor([])
         if norm.startswith('SELECT COUNT('):
             return _FakeCursor([{'n': len(textes) if 'FROM t_texte' in norm else 0}])
-        if norm.startswith('SELECT d.* FROM t_disposition'):
-            return _FakeCursor([])
+
         raise AssertionError(f'Requête SQL inattendue dans le test : {norm}')
 
 
 def _sample_state() -> dict:
     return {
         'site_names': {101: 'RNN de Camargue', 202: 'RNN des Aiguilles Rouges'},
-        'org_sites': {3: [101]},
+        'site_geoms': {
+            101: {'type': 'Polygon', 'coordinates': [[[4.5, 43.5], [4.6, 43.5], [4.6, 43.6], [4.5, 43.5]]]},
+            202: {'type': 'Polygon', 'coordinates': [[[6.8, 45.9], [6.9, 45.9], [6.9, 46.0], [6.8, 45.9]]]},
+        },
+        'org_names': {3: 'SNPN', 7: 'ASTERS'},
+        'org_sites': {3: [101], 7: [202]},
         'texte_zones': {1: [11, 12], 2: [21]},
         'textes': {
             1: {
@@ -286,11 +395,11 @@ def _sample_state() -> dict:
     }
 
 
-class CicadaBridgeAccessTests(unittest.TestCase):
+class CicadaBridgeRoleAccessTests(unittest.TestCase):
     def setUp(self) -> None:
         access.clear_user_cache()
 
-    def test_resolve_user_reads_cicada_bridge_access_live(self) -> None:
+    def test_resolve_user_reads_cicada_bridge_roles_live(self) -> None:
         def fake_bridge(token: str, resource: str, query_string: str = '') -> dict:
             if resource == 'me':
                 return {
@@ -306,14 +415,20 @@ class CicadaBridgeAccessTests(unittest.TestCase):
                     },
                 }
             if resource == 'sites':
-                return {'available': True, 'items': [{'id_site': 101}]}
+                return {
+                    'available': True,
+                    'items': [
+                        {'id_site': 101, 'is_referent': True},
+                        {'id_site': 202, 'is_referent': False},
+                    ],
+                }
             if resource == 'access':
                 return {
                     'available': True,
-                    'raw': {'requires_access': True, 'has_module_wide_access': False},
+                    'raw': {'requires_access': False, 'has_module_wide_access': True},
                     'items': [
-                        {'id': 5, 'resource_id': 'texte:1', 'status': 'approved', 'created_at': '2026-12-08T10:00:00Z'},
-                        {'id': 6, 'resource_id': 'texte:2', 'status': 'pending', 'justification': 'Besoin', 'created_at': '2026-12-08T11:00:00Z'},
+                        {'id': 5, 'resource_id': 'role_og:3', 'status': 'approved', 'created_at': '2026-12-08T10:00:00Z'},
+                        {'id': 6, 'resource_id': 'role_site:202', 'status': 'pending', 'justification': 'Besoin', 'created_at': '2026-12-08T11:00:00Z'},
                     ],
                 }
             return {'available': False, 'items': []}
@@ -321,17 +436,25 @@ class CicadaBridgeAccessTests(unittest.TestCase):
         with patch.object(settings, 'CICADA_CORE_API_URL', 'http://web:8000/api/modules/bridge'):
             with patch('apps.core.bridge.fetch_cicada_bridge', side_effect=fake_bridge):
                 user = access.resolve_user({'X-Cicada-Bridge-Token': 'tok-1'})
-                self.assertTrue(user['requires_access'])
-                self.assertFalse(user['has_global_access'])
-                self.assertEqual(user['approved_texte_ids'], {1})
+                self.assertTrue(user['has_global_access'])
+                self.assertFalse(user['has_global_write'])
+                self.assertEqual(user['referent_site_ids'], {101})
+                self.assertEqual(user['approved_og_ids'], {3})
+                self.assertEqual(user['approved_site_ids'], set())
 
                 conn = _FakeConn(_sample_state())
-                self.assertEqual(access.get_accessible_texte_ids(conn, user), {1})
-                cat = access.list_access_catalog(conn, user)
-                self.assertEqual([t['id_texte'] for t in cat['pending']], [2])
-                self.assertEqual(cat['other'], [])
+                scope = access.compute_write_scope(conn, user)
+                self.assertTrue(scope['can_write_any'])
+                self.assertEqual(scope['editable_site_ids'], {101})
+                self.assertEqual(access.get_site_edit_source(scope, 101), 'referent_og_reg')
+                self.assertEqual(access.get_site_edit_source(scope, 202), '')
 
-    def test_bridge_access_outage_is_fail_closed(self) -> None:
+                cat = access.list_access_catalog(conn, user, scope=scope)
+                self.assertEqual([r['resource_id'] for r in cat['pending_requests']], ['role_site:202'])
+                self.assertEqual([o['id_organisme'] for o in cat['requestable_organismes']], [7])
+                self.assertEqual(cat['requestable_sites'], [])
+
+    def test_bridge_access_outage_fails_closed_for_writes_with_public_read(self) -> None:
         def broken_bridge(token: str, resource: str, query: str = '') -> dict:
             if resource == 'me':
                 return {'available': True, 'raw': {'user': {'id_role': 1, 'role_level': 'super_admin'}}}
@@ -341,12 +464,13 @@ class CicadaBridgeAccessTests(unittest.TestCase):
             with patch('apps.core.bridge.fetch_cicada_bridge', side_effect=broken_bridge):
                 user = access.resolve_user({'X-Cicada-Bridge-Token': 'tok-broken'})
                 self.assertFalse(user['bridge_available'])
-                self.assertTrue(user['requires_access'])
-                self.assertFalse(user['has_global_access'])
-                self.assertEqual(user['approved_texte_ids'], set())
+                self.assertTrue(user['has_global_access'])
+                self.assertFalse(user['has_global_write'])
+                self.assertEqual(user['approved_og_ids'], set())
+                self.assertEqual(user['approved_site_ids'], set())
 
 
-class HttpPerTexteEnforcementTests(unittest.TestCase):
+class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
     def setUp(self) -> None:
         access.clear_user_cache()
         self.state = _sample_state()
@@ -359,22 +483,42 @@ class HttpPerTexteEnforcementTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
 
-    def _req(self, method: str, path: str, headers: dict[str, str] | None = None) -> tuple[int, dict]:
+    def _req(
+        self,
+        method: str,
+        path: str,
+        headers: dict[str, str] | None = None,
+        body: dict | None = None,
+    ) -> tuple[int, dict]:
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
-        conn.request(method, path, headers={'Accept': 'application/json', **(headers or {})})
+        req_headers = {'Accept': 'application/json', **(headers or {})}
+        raw_body = None
+        if body is not None:
+            raw_body = json.dumps(body).encode('utf-8')
+            req_headers['Content-Type'] = 'application/json'
+        conn.request(method, path, body=raw_body, headers=req_headers)
         resp = conn.getresponse()
-        payload = json.loads(resp.read().decode('utf-8'))
+        raw = resp.read().decode('utf-8')
         conn.close()
-        return resp.status, payload
+        return resp.status, (json.loads(raw) if raw else {})
 
-    def test_open_to_all_vs_requires_access_modes(self) -> None:
-        base_hdrs = {
-            'X-Cicada-User-Id': '25',
-            'X-Cicada-User-Name': 'Alice',
-            'X-Cicada-Role-Level': 'utilisateur',
-            'X-Cicada-Organisme-Id': '3',
-            'X-Cicada-Site-Ids': '101',
+    def test_public_read_and_role_based_write_matrix(self) -> None:
+        sample_payload_101 = {
+            'nom_reglementation': 'Arrêté test Camargue',
+            'titre_texte': 'Arrêté préfectoral test Camargue',
+            'id_site': 101,
         }
+        sample_payload_202 = {
+            'nom_reglementation': 'Arrêté test Aiguilles Rouges',
+            'titre_texte': 'Arrêté préfectoral test Aiguilles Rouges',
+            'id_site': 202,
+        }
+        sample_payload_nosite = {
+            'nom_reglementation': 'Arrêté national sans site',
+            'titre_texte': 'Arrêté ministériel général',
+            'id_site': None,
+        }
+
         with (
             patch.object(settings, 'CICADA_CORE_API_URL', ''),
             patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
@@ -387,60 +531,168 @@ class HttpPerTexteEnforcementTests(unittest.TestCase):
                 'cicada_sites_sql_ro': 2,
             }),
         ):
-            # 1. Mode « Ouvert à tous » (requires_access=false) : tout est visible sans demande
-            open_hdrs = {**base_hdrs, 'X-Cicada-Requires-Access': 'false'}
-            code, data = self._req('GET', '/api/textes', headers=open_hdrs)
+            # 1. Utilisateur standard : lecture publique totale, aucune écriture autorisée
+            viewer_hdrs = {
+                'X-Cicada-User-Id': '25',
+                'X-Cicada-User-Name': 'Alice',
+                'X-Cicada-Role-Level': 'utilisateur',
+                'X-Cicada-Organisme-Id': '3',
+                'X-Cicada-Organisme-Name': 'SNPN',
+            }
+            code, data = self._req('GET', '/api/textes', headers=viewer_hdrs)
             self.assertEqual(code, 200)
             self.assertEqual(sorted(t['id_texte'] for t in data['items']), [1, 2])
-            self.assertEqual(self._req('GET', '/api/textes/2', headers=open_hdrs)[0], 200)
+            self.assertTrue(all(t['can_edit'] is False for t in data['items']))
+            self.assertEqual(self._req('GET', '/api/textes/2', headers=viewer_hdrs)[0], 200)
+            self.assertEqual(self._req('GET', '/api/export/json', headers=viewer_hdrs)[0], 200)
+            self.assertEqual(self._req('PUT', '/api/textes/1', headers=viewer_hdrs, body=sample_payload_101)[0], 403)
+            self.assertEqual(self._req('POST', '/api/textes', headers=viewer_hdrs, body=sample_payload_101)[0], 403)
 
-            # 2. Mode « Accès sur demande » (requires_access=true) : 0 texte tant que non approuvé
-            restricted_hdrs = {**base_hdrs, 'X-Cicada-Requires-Access': 'true'}
-            code, data = self._req('GET', '/api/textes', headers=restricted_hdrs)
+            # 2. Référent OG CICADA (admin_og, OG 3 -> site 101) : modifie #1, pas #2
+            og_hdrs = {**viewer_hdrs, 'X-Cicada-Role-Level': 'admin_og'}
+            code, data = self._req('GET', '/api/textes', headers=og_hdrs)
+            by_id = {t['id_texte']: t for t in data['items']}
+            self.assertTrue(by_id[1]['can_edit'])
+            self.assertEqual(by_id[1]['edit_source'], 'referent_og')
+            self.assertFalse(by_id[2]['can_edit'])
+            self.assertEqual(self._req('PUT', '/api/textes/1', headers=og_hdrs, body=sample_payload_101)[0], 200)
+            self.assertEqual(self._req('PUT', '/api/textes/2', headers=og_hdrs, body=sample_payload_202)[0], 403)
+            self.assertEqual(self._req('POST', '/api/textes', headers=og_hdrs, body=sample_payload_202)[0], 403)
+            self.assertEqual(self._req('POST', '/api/textes', headers=og_hdrs, body=sample_payload_nosite)[0], 403)
+
+            # 3. Référent OG réglementaire (utilisateur + role_og:3 approuvé) : modifie site 101 uniquement
+            og_reg_hdrs = {**viewer_hdrs, 'X-Cicada-Approved-Role-Ogs': '3'}
+            code, data = self._req('GET', '/api/textes', headers=og_reg_hdrs)
+            by_id = {t['id_texte']: t for t in data['items']}
+            self.assertTrue(by_id[1]['can_edit'])
+            self.assertEqual(by_id[1]['edit_source'], 'referent_og_reg')
+            self.assertFalse(by_id[2]['can_edit'])
+            self.assertEqual(self._req('PUT', '/api/textes/1', headers=og_reg_hdrs, body=sample_payload_101)[0], 200)
+            self.assertEqual(self._req('PUT', '/api/textes/2', headers=og_reg_hdrs, body=sample_payload_202)[0], 403)
+
+            # 4. Référent site réglementaire (utilisateur + role_site:202 approuvé) : modifie site 202 uniquement
+            site_reg_hdrs = {**viewer_hdrs, 'X-Cicada-Approved-Role-Sites': '202'}
+            code, data = self._req('GET', '/api/textes', headers=site_reg_hdrs)
+            by_id = {t['id_texte']: t for t in data['items']}
+            self.assertFalse(by_id[1]['can_edit'])
+            self.assertTrue(by_id[2]['can_edit'])
+            self.assertEqual(by_id[2]['edit_source'], 'referent_site_reg')
+            self.assertEqual(self._req('PUT', '/api/textes/1', headers=site_reg_hdrs, body=sample_payload_101)[0], 403)
+            self.assertEqual(self._req('PUT', '/api/textes/2', headers=site_reg_hdrs, body=sample_payload_202)[0], 200)
+
+            # 5. Référent site CICADA (« Mes sites », site 202) : modifie site 202 uniquement
+            site_cicada_hdrs = {**viewer_hdrs, 'X-Cicada-Referent-Site-Ids': '202'}
+            code, data = self._req('GET', '/api/textes', headers=site_cicada_hdrs)
+            by_id = {t['id_texte']: t for t in data['items']}
+            self.assertFalse(by_id[1]['can_edit'])
+            self.assertTrue(by_id[2]['can_edit'])
+            self.assertEqual(by_id[2]['edit_source'], 'referent_site_cicada')
+            self.assertEqual(self._req('PUT', '/api/textes/2', headers=site_cicada_hdrs, body=sample_payload_202)[0], 200)
+            self.assertEqual(self._req('PUT', '/api/textes/1', headers=site_cicada_hdrs, body=sample_payload_101)[0], 403)
+
+            # 6. Super admin : édition globale y compris sans site, is_referent=True partout
+            admin_hdrs = {**viewer_hdrs, 'X-Cicada-Role-Level': 'super_admin'}
+            code, created_admin = self._req('POST', '/api/textes', headers=admin_hdrs, body=sample_payload_nosite)
+            self.assertEqual(code, 201)
+            self.assertTrue(created_admin['is_referent'])
+            self.assertTrue(created_admin['is_creator'])
+
+            # 7. Création d'un texte par un utilisateur éditeur -> devient automatiquement référent de ce texte
+            #    et le reste même s'il perd ensuite son rôle sur le site (comme dans « Mes sites »)
+            creator_hdrs = {
+                'X-Cicada-User-Id': '88',
+                'X-Cicada-User-Name': 'Camille',
+                'X-Cicada-Role-Level': 'utilisateur',
+                'X-Cicada-Organisme-Id': '3',
+                'X-Cicada-Organisme-Name': 'SNPN',
+                'X-Cicada-Approved-Role-Sites': '101',
+            }
+            code, created_txt = self._req('POST', '/api/textes', headers=creator_hdrs, body=sample_payload_101)
+            self.assertEqual(code, 201)
+            created_tid = created_txt['id_texte']
+            self.assertTrue(created_txt['is_referent'])
+            self.assertTrue(created_txt['is_creator'])
+            self.assertTrue(created_txt['can_edit'])
+            self.assertEqual(created_txt['edit_source'], 'owner')
+
+            # Même sans rôle site/OG par la suite, le créateur reste référent de son texte uniquement
+            creator_without_site_role = {
+                'X-Cicada-User-Id': '88',
+                'X-Cicada-User-Name': 'Camille',
+                'X-Cicada-Role-Level': 'utilisateur',
+                'X-Cicada-Organisme-Id': '3',
+                'X-Cicada-Organisme-Name': 'SNPN',
+            }
+            code, data = self._req('GET', '/api/textes', headers=creator_without_site_role)
             self.assertEqual(code, 200)
-            self.assertEqual(data['items'], [])
-            self.assertEqual(self._req('GET', '/api/textes/1', headers=restricted_hdrs)[0], 403)
+            by_id = {t['id_texte']: t for t in data['items']}
+            self.assertTrue(by_id[created_tid]['is_referent'])
+            self.assertTrue(by_id[created_tid]['is_creator'])
+            self.assertTrue(by_id[created_tid]['can_edit'])
+            self.assertEqual(by_id[created_tid]['edit_source'], 'owner')
+            self.assertFalse(by_id[1]['is_referent'])
+            self.assertFalse(by_id[2]['is_referent'])
+            self.assertEqual(
+                self._req('PUT', f'/api/textes/{created_tid}', headers=creator_without_site_role, body=sample_payload_101)[0],
+                200,
+            )
+            self.assertEqual(
+                self._req('PUT', '/api/textes/1', headers=creator_without_site_role, body=sample_payload_101)[0],
+                403,
+            )
 
-            code, cat = self._req('GET', '/api/access/catalog', headers=restricted_hdrs)
+            # Un autre utilisateur standard voit is_referent=False sur ce texte
+            code, data = self._req('GET', '/api/textes', headers=viewer_hdrs)
+            by_id = {t['id_texte']: t for t in data['items']}
+            self.assertFalse(by_id[created_tid]['is_referent'])
+            self.assertFalse(by_id[created_tid]['can_edit'])
+
+            # 8. Un utilisateur standard (sans aucun site dans « Mes sites ») reçoit bien
+            #    tous les contours des réserves en lecture publique sur /api/cicada/sites
+            code, sites_data = self._req('GET', '/api/cicada/sites', headers=viewer_hdrs)
             self.assertEqual(code, 200)
-            self.assertEqual([t['id_texte'] for t in cat['other']], [1, 2])
-            self.assertTrue(cat['other'][0]['in_user_organisme'])
-            self.assertEqual(cat['locked_zones_count'], 3)
-
-            # 3. Une fois le texte #1 approuvé dans CICADA : #1 -> 200, #2 -> 403
-            approved_hdrs = {**restricted_hdrs, 'X-Cicada-Approved-Textes': '1', 'X-Cicada-Pending-Textes': '2'}
-            self.assertEqual(self._req('GET', '/api/textes/1', headers=approved_hdrs)[0], 200)
-            self.assertEqual(self._req('GET', '/api/textes/2', headers=approved_hdrs)[0], 403)
-            code, cat = self._req('GET', '/api/access/catalog', headers=approved_hdrs)
-            self.assertEqual([t['id_texte'] for t in cat['pending']], [2])
-            self.assertEqual(cat['other'], [])
+            self.assertTrue(sites_data['available'])
+            self.assertEqual(sorted(s['id_site'] for s in sites_data['items']), [101, 202])
+            self.assertTrue(all(s.get('geom') and s['geom']['type'] == 'Polygon' for s in sites_data['items']))
 
     def test_internal_resource_certification_endpoint(self) -> None:
         with patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)):
             # Sans en-tête interne CICADA -> 403
-            code, _ = self._req('GET', '/_cicada/resources/texte:1')
+            code, _ = self._req('GET', '/_cicada/resources/role_site:101')
             self.assertEqual(code, 403)
 
-            # Avec en-tête interne CICADA -> 200 avec le libellé officiel
+            # Rôle Référent OG réglementaire -> 200
             code, meta = self._req(
                 'GET',
-                '/_cicada/resources/texte:1',
+                '/_cicada/resources/role_og:3',
                 headers={'X-Cicada-Internal-Call': '1'},
             )
             self.assertEqual(code, 200)
-            self.assertEqual(meta['resource_id'], 'texte:1')
-            self.assertEqual(meta['label'], 'Décret RNN Camargue')
+            self.assertEqual(meta['resource_id'], 'role_og:3')
+            self.assertEqual(meta['label'], 'Référent OG réglementaire — SNPN')
+            self.assertEqual(meta['id_organisme'], 3)
+            self.assertIsNone(meta['id_site'])
             self.assertTrue(meta['requestable'])
 
-            # Ressource inexistante ou format invalide -> 404
-            self.assertEqual(
-                self._req('GET', '/_cicada/resources/texte:999', headers={'X-Cicada-Internal-Call': '1'})[0],
-                404,
+            # Rôle Référent site réglementaire -> 200
+            code, meta = self._req(
+                'GET',
+                '/_cicada/resources/role_site:101',
+                headers={'X-Cicada-Internal-Call': '1'},
             )
-            self.assertEqual(
-                self._req('GET', '/_cicada/resources/autre:1', headers={'X-Cicada-Internal-Call': '1'})[0],
-                404,
-            )
+            self.assertEqual(code, 200)
+            self.assertEqual(meta['resource_id'], 'role_site:101')
+            self.assertEqual(meta['label'], 'Référent site réglementaire — RNN de Camargue')
+            self.assertEqual(meta['id_site'], 101)
+            self.assertEqual(meta['id_organisme'], 3)
+            self.assertTrue(meta['requestable'])
+
+            # Ressource inexistante ou format obsolète -> 404
+            for bad_res in ('role_og:999', 'role_site:999', 'texte:1', 'autre:1'):
+                self.assertEqual(
+                    self._req('GET', f'/_cicada/resources/{bad_res}', headers={'X-Cicada-Internal-Call': '1'})[0],
+                    404,
+                )
 
     def test_index_renders_theme_server_side_without_flash(self) -> None:
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)

@@ -1,6 +1,7 @@
 """
 Services d'export standard ZPF : JSON (5 tables MCD), CSV (Excel) et GeoJSON (QGIS).
 Miroir de `backend/apps/plans/services_export_*.py` dans le noyau CICADA.
+Exports publics pour tous les utilisateurs connectés.
 """
 from __future__ import annotations
 
@@ -18,16 +19,8 @@ from config import settings
 from . import repository
 
 
-def build_json_export(
-    conn: psycopg.Connection,
-    accessible_texte_ids: set[int] | None = None,
-    user_id: int | None = None,
-) -> dict[str, Any]:
-    tables = repository.export_all_tables(
-        conn,
-        accessible_texte_ids=accessible_texte_ids,
-        user_id=user_id,
-    )
+def build_json_export(conn: psycopg.Connection) -> dict[str, Any]:
+    tables = repository.export_all_tables(conn)
     return {
         'standard': 'zonages_reglementaires_zpf_2026',
         'schema': settings.DB_SCHEMA,
@@ -39,17 +32,9 @@ def build_json_export(
 def build_csv_export_bytes(
     conn: psycopg.Connection,
     id_texte: int | None = None,
-    accessible_texte_ids: set[int] | None = None,
 ) -> bytes:
-    textes = {
-        t['id_texte']: t
-        for t in repository.list_textes(conn, accessible_texte_ids=accessible_texte_ids)
-    }
-    disps = repository.list_dispositions(
-        conn,
-        id_texte=id_texte,
-        accessible_texte_ids=accessible_texte_ids,
-    )
+    textes = {t['id_texte']: t for t in repository.list_textes(conn)}
+    disps = repository.list_dispositions(conn, id_texte=id_texte)
 
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=';')
@@ -97,25 +82,13 @@ def build_csv_export_bytes(
 def build_geojson_export(
     conn: psycopg.Connection,
     id_texte: int | None = None,
-    accessible_texte_ids: set[int] | None = None,
-    user_id: int | None = None,
 ) -> dict[str, Any]:
-    zones = repository.list_zones(
-        conn,
-        id_texte=id_texte,
-        accessible_texte_ids=accessible_texte_ids,
-        user_id=user_id,
-    )
+    zones = repository.list_zones(conn, id_texte=id_texte)
     features = []
     for z in zones:
         if not z.get('geom_json'):
             continue
-        disps = repository.list_dispositions(
-            conn,
-            id_texte=id_texte,
-            id_zone=z['id_zone'],
-            accessible_texte_ids=accessible_texte_ids,
-        )
+        disps = repository.list_dispositions(conn, id_texte=id_texte, id_zone=z['id_zone'])
         features.append({
             'type': 'Feature',
             'id': z['id_zone'],

@@ -28,11 +28,20 @@ const STATUT_MAP: Record<string, { variant: TagBadgeConfig['variant']; icon: str
 
 const ACCESS_STATUS_MAP: Record<AccessStatus, TagBadgeConfig> = {
   pending: { variant: 'warning', icon: 'fi-rr-edit', label: 'En attente de validation' },
-  approved: { variant: 'success', icon: 'fi-rr-check', label: 'Accès accordé' },
+  approved: { variant: 'success', icon: 'fi-rr-check', label: 'Rôle accordé' },
   rejected: { variant: 'danger', icon: 'fi-rr-cross', label: 'Demande refusée' },
   cancelled: { variant: 'neutral', icon: 'fi-rr-cross', label: 'Demande annulée' },
   expired: { variant: 'neutral', icon: 'fi-rr-clock', label: 'Demande expirée' },
-  none: { variant: 'info', icon: 'fi-rr-lock', label: 'Accès sur demande' },
+  none: { variant: 'info', icon: 'fi-rr-lock', label: 'Sur demande' },
+};
+
+const EDIT_SOURCE_MAP: Record<string, TagBadgeConfig> = {
+  super_admin: { variant: 'warning', icon: 'fi-rr-star', label: 'Super administrateur' },
+  referent_og: { variant: 'info', icon: 'fi-rr-building', label: 'Référent OG' },
+  referent_og_reg: { variant: 'success', icon: 'fi-rr-shield-check', label: 'Référent OG régl.' },
+  referent_site_cicada: { variant: 'info', icon: 'fi-rr-marker', label: 'Référent site' },
+  referent_site_reg: { variant: 'success', icon: 'fi-rr-marker', label: 'Référent site régl.' },
+  owner: { variant: 'warning', icon: 'fi-rr-star', label: 'Créateur du texte' },
 };
 
 @Injectable({ providedIn: 'root' })
@@ -81,6 +90,42 @@ export class UiService {
       return ACCESS_STATUS_MAP[status as AccessStatus];
     }
     return { variant: 'neutral', icon: '', label: status || 'Inconnu' };
+  }
+
+  editSourceConfig(source?: string): TagBadgeConfig | null {
+    if (source && source in EDIT_SOURCE_MAP) {
+      return EDIT_SOURCE_MAP[source];
+    }
+    return null;
+  }
+
+  /**
+   * Badge de statut « Référent » / « Accès » identique au module « Mes sites ».
+   */
+  referentStatusConfig(
+    isReferent: boolean,
+    editSource?: string,
+    isCreator?: boolean,
+  ): TagBadgeConfig & { title: string } {
+    if (isReferent) {
+      const detail = isCreator
+        ? 'Référent (créateur du texte)'
+        : editSource && editSource in EDIT_SOURCE_MAP
+          ? `Référent (${EDIT_SOURCE_MAP[editSource].label})`
+          : 'Référent (droits de modification)';
+      return {
+        variant: 'warning',
+        icon: 'fi-rr-star',
+        label: 'Référent',
+        title: detail,
+      };
+    }
+    return {
+      variant: 'info',
+      icon: 'fi-rr-user',
+      label: 'Accès',
+      title: 'Accès en lecture seule',
+    };
   }
 
   formatDateTime(iso?: string): string {

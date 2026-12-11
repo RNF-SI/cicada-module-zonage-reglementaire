@@ -16,11 +16,16 @@ import {
 import { FormsModule } from '@angular/forms';
 import type * as LeafletNS from 'leaflet';
 
-import { Zone, ZonePayload } from '../../core/models/zonages.models';
+import {
+  CicadaSite,
+  GeoJSONGeometry,
+  Zone,
+  ZonePayload,
+} from '../../core/models/zonages.models';
 import { ApiService } from '../../core/services/api.service';
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
-import { attachBaseLayers, getLeaflet } from '../../shared/map-layers';
+import { attachBaseLayers, escapeHtml, getLeaflet } from '../../shared/map-layers';
 
 @Component({
   selector: 'app-zone-modal',
@@ -35,6 +40,7 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly ngZone = inject(NgZone);
 
   @Input() zone: Zone | null = null;
+  @Input() prefillSite: CicadaSite | null = null;
   @Input() defaultTexteId = '';
   @Output() closed = new EventEmitter<void>();
   @Output() saved = new EventEmitter<void>();
@@ -42,6 +48,8 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('editMapContainer') editMapContainer?: ElementRef<HTMLDivElement>;
 
   readonly saving = signal<boolean>(false);
+  readonly editMapExpanded = signal<boolean>(false);
+  readonly showSitesRef = signal<boolean>(true);
 
   nomZone = '';
   description = '';
@@ -50,18 +58,47 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
   selectedTexteIds = new Set<number>();
 
   private editMap: LeafletNS.Map | null = null;
+  private refSitesLayerGroup: LeafletNS.FeatureGroup | null = null;
+  private refZonesLayerGroup: LeafletNS.FeatureGroup | null = null;
   private editDrawnItems: LeafletNS.FeatureGroup | null = null;
 
   ngOnInit(): void {
     const z = this.zone;
-    this.nomZone = z ? z.nom_zone : '';
-    this.description = z ? z.description : '';
-    this.geomText = z?.geom ? z.geom : '';
-    this.selectedCicadaSiteId = '';
+    const site = !z ? this.prefillSite : null;
 
-    const activeFilterTid = Number(this.defaultTexteId || 0);
-    const linked = z ? z.texte_ids : activeFilterTid ? [activeFilterTid] : [];
-    this.selectedTexteIds = new Set(linked);
+    const editableIds = new Set(this.store.editableTextes().map((t) => t.id_texte));
+
+    if (z) {
+      this.nomZone = z.nom_zone;
+      this.description = z.description;
+      this.geomText = z.geom || '';
+      this.selectedCicadaSiteId = '';
+      this.selectedTexteIds = new Set((z.texte_ids || []).filter((id) => editableIds.has(id)));
+    } else if (site) {
+      this.nomZone = site.nom_site;
+      this.description = `Périmètre issu du site CICADA « ${site.nom_site} »`;
+      this.geomText = site.geom ? JSON.stringify(site.geom) : '';
+      this.selectedCicadaSiteId = String(site.id_site);
+
+      const linkedIds = this.store
+        .editableTextes()
+        .filter((t) => t.id_site === site.id_site)
+        .map((t) => t.id_texte);
+      const activeFilterTid = Number(this.defaultTexteId || 0);
+      if (activeFilterTid && editableIds.has(activeFilterTid) && !linkedIds.includes(activeFilterTid)) {
+        linkedIds.push(activeFilterTid);
+      }
+      this.selectedTexteIds = new Set(linkedIds);
+    } else {
+      this.nomZone = '';
+      this.description = '';
+      this.geomText = '';
+      this.selectedCicadaSiteId = '';
+      const activeFilterTid = Number(this.defaultTexteId || 0);
+      this.selectedTexteIds = new Set(
+        activeFilterTid && editableIds.has(activeFilterTid) ? [activeFilterTid] : [],
+      );
+    }
   }
 
   ngAfterViewInit(): void {
@@ -73,22 +110,28 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
       this.editMap.remove();
       this.editMap = null;
       this.editDrawnItems = null;
+      this.refSitesLayerGroup = null;
+      this.refZonesLayerGroup = null;
     }
   }
 
   @HostListener('document:keydown.escape')
   onEscape(): void {
+    if (this.editMapExpanded()) {
+      this.toggleEditMapExpanded();
+      return;
+    }
     this.closed.emit();
   }
 
   get modalTitle(): string {
-    return this.zone
-      ? `Modifier la zone #${this.zone.id_zone}`
-      : 'Nouvelle zone géographique (2_Zone)';
+    if (this.zone) return `Modifier la zone #${this.zone.id_zone}`;
+    if (this.prefillSite) return `Nouvelle zone — ${this.prefillSite.nom_site}`;
+    return 'Nouvelle zone géographique (2_Zone)';
   }
 
   onBackdropClick(event: MouseEvent): void {
-    if (event.target === event.currentTarget) {
+    if (event.target === event.currentTarget && !this.editMapExpanded()) {
       this.closed.emit();
     }
   }
@@ -105,21 +148,52 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
+  toggleEditMapExpanded(): void {
+    this.editMapExpanded.update((v) => !v);
+    setTimeout(() => this.editMap?.invalidateSize(), 120);
+  }
+
+  toggleSitesRef(show: boolean): void {
+    this.showSitesRef.set(show);
+    this.renderReferenceLayers();
+  }
+
+  recenterEditMap(): void {
+    if (!this.editMap) return;
+    const L = getLeaflet();
+    const b = L.latLngBounds([]);
+    if (this.editDrawnItems && this.editDrawnItems.getLayers().length) {
+      b.extend(this.editDrawnItems.getBounds());
+    } else {
+      if (this.refSitesLayerGroup && this.refSitesLayerGroup.getLayers().length) {
+        b.extend(this.refSitesLayerGroup.getBounds());
+      }
+      if (this.refZonesLayerGroup && this.refZonesLayerGroup.getLayers().length) {
+        b.extend(this.refZonesLayerGroup.getBounds());
+      }
+    }
+    if (b.isValid()) {
+      this.editMap.fitBounds(b.pad(0.2));
+    }
+  }
+
   private initEditMap(): void {
     const el = this.editMapContainer?.nativeElement;
     if (!el || this.editMap) return;
 
     const L = getLeaflet();
     this.editMap = L.map(el).setView([43.52, 4.58], 10);
-    attachBaseLayers(this.editMap);
+    attachBaseLayers(this.editMap, 'bottomleft');
 
+    this.refSitesLayerGroup = L.featureGroup().addTo(this.editMap);
+    this.refZonesLayerGroup = L.featureGroup().addTo(this.editMap);
     this.editDrawnItems = new L.FeatureGroup();
     this.editMap.addLayer(this.editDrawnItems);
 
     const drawControl = new L.Control.Draw({
       edit: { featureGroup: this.editDrawnItems },
       draw: {
-        polygon: true,
+        polygon: { allowIntersection: false },
         rectangle: true,
         polyline: true,
         marker: true,
@@ -136,9 +210,28 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
           this.geomText = '';
           return;
         }
-        const first = layers[0] as LeafletNS.Layer & { toGeoJSON: () => { geometry: unknown } };
-        const gj = first.toGeoJSON();
-        this.geomText = JSON.stringify(gj.geometry);
+        const geoms = layers.map(
+          (l) =>
+            (l as LeafletNS.Layer & { toGeoJSON: () => { geometry: GeoJSONGeometry } }).toGeoJSON()
+              .geometry,
+        );
+        if (geoms.length === 1) {
+          this.geomText = JSON.stringify(geoms[0]);
+          return;
+        }
+        if (geoms.every((g) => g.type === 'Polygon' || g.type === 'MultiPolygon')) {
+          const allPolys: unknown[] = [];
+          for (const g of geoms) {
+            if (g.type === 'Polygon') {
+              allPolys.push(g.coordinates);
+            } else if (g.type === 'MultiPolygon' && Array.isArray(g.coordinates)) {
+              allPolys.push(...g.coordinates);
+            }
+          }
+          this.geomText = JSON.stringify({ type: 'MultiPolygon', coordinates: allPolys });
+        } else {
+          this.geomText = JSON.stringify(geoms[0]);
+        }
       });
     };
 
@@ -151,9 +244,63 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
     this.editMap.on(L.Draw.Event.EDITED, syncFromDrawn);
     this.editMap.on(L.Draw.Event.DELETED, syncFromDrawn);
 
+    this.renderReferenceLayers();
     this.editMap.invalidateSize();
     if (this.geomText.trim()) {
       this.syncTextareaToEditMap();
+    } else {
+      this.recenterEditMap();
+    }
+  }
+
+  private renderReferenceLayers(): void {
+    if (!this.editMap || !this.refSitesLayerGroup || !this.refZonesLayerGroup) return;
+    this.refSitesLayerGroup.clearLayers();
+    this.refZonesLayerGroup.clearLayers();
+
+    const L = getLeaflet();
+
+    if (this.showSitesRef()) {
+      for (const s of this.store.cicadaSites()) {
+        if (!s.geom) continue;
+        const layer = L.geoJSON(s.geom as GeoJSON.GeoJsonObject, {
+          style: {
+            color: '#025359',
+            weight: 2,
+            dashArray: '6 5',
+            fillColor: '#025359',
+            fillOpacity: 0.05,
+          },
+        });
+        layer.bindTooltip(
+          `<strong>${escapeHtml(s.nom_site)}</strong><br/>` +
+            `<span style="font-size:11px;">Cliquer pour reprendre ce périmètre</span>`,
+          { sticky: true },
+        );
+        layer.on('click', (e: LeafletNS.LeafletMouseEvent) => {
+          L.DomEvent.stopPropagation(e);
+          this.ngZone.run(() => {
+            this.selectedCicadaSiteId = String(s.id_site);
+            this.importCicadaSiteGeometry();
+          });
+        });
+        layer.addTo(this.refSitesLayerGroup);
+      }
+    }
+
+    const currentZoneId = this.zone?.id_zone ?? null;
+    for (const z of this.store.zones()) {
+      if (!z.geom_json || z.id_zone === currentZoneId) continue;
+      L.geoJSON(z.geom_json as GeoJSON.GeoJsonObject, {
+        interactive: false,
+        style: {
+          color: '#746F6E',
+          weight: 1.5,
+          dashArray: '3 4',
+          fillColor: '#746F6E',
+          fillOpacity: 0.08,
+        },
+      }).addTo(this.refZonesLayerGroup);
     }
   }
 
@@ -179,10 +326,20 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
       } else if (obj.type === 'FeatureCollection' && obj.features?.[0]?.geometry) {
         obj = obj.features[0].geometry as typeof obj;
       }
-      const layer = L.geoJSON(obj as GeoJSON.GeoJsonObject);
+      const layer = L.geoJSON(obj as GeoJSON.GeoJsonObject, {
+        style: {
+          color: '#025359',
+          weight: 2.5,
+          fillColor: '#025359',
+          fillOpacity: 0.25,
+        },
+      });
       layer.eachLayer((l) => this.editDrawnItems?.addLayer(l));
       if (this.editDrawnItems.getLayers().length) {
-        this.editMap.fitBounds(this.editDrawnItems.getBounds().pad(0.25));
+        const b = this.editDrawnItems.getBounds();
+        if (b.isValid()) {
+          this.editMap.fitBounds(b.pad(0.25));
+        }
       }
     } catch {
       this.ui.showToast('GeoJSON invalide : vérifiez la syntaxe JSON.', true);
@@ -202,10 +359,10 @@ export class ZoneModalComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.geomText = JSON.stringify(site.geom);
     if (!this.nomZone.trim()) {
-      this.nomZone = `Périmètre — ${site.nom_site}`;
+      this.nomZone = site.nom_site;
     }
     this.syncTextareaToEditMap();
-    this.ui.showToast(`Géométrie du site CICADA « ${site.nom_site} » copiée dans le formulaire.`);
+    this.ui.showToast(`Périmètre de « ${site.nom_site} » copié.`);
   }
 
   onGeojsonFileUpload(event: Event): void {
