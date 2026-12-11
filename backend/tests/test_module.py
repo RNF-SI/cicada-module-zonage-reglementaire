@@ -105,9 +105,9 @@ class LayoutAndSqlTests(unittest.TestCase):
         self.assertIn(f'"{settings.DB_SCHEMA}".t_disposition', rendered)
         self.assertNotIn('t_texte_access', rendered)
 
-    def test_dockerfile_requires_access_false(self) -> None:
+    def test_dockerfile_requires_access_true(self) -> None:
         dockerfile = (settings.PROJECT_DIR / 'Dockerfile').read_text(encoding='utf-8')
-        self.assertIn('LABEL org.cicada.module.requires_access="false"', dockerfile)
+        self.assertIn('LABEL org.cicada.module.requires_access="true"', dockerfile)
 
     def test_frontend_assets_exist(self) -> None:
         src = settings.FRONTEND_SRC_DIR

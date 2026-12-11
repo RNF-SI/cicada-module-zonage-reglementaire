@@ -26,6 +26,26 @@
 
       <div class="role-modal-body">
         <!-- Encart d'information / rôles actuels (style carte blanche Mes sites) -->
+        @if (store.isEmbeddedInCicada() && store.context()?.bridge_active && !store.access().requires_access) {
+          <div class="role-modal-info-card" style="border-color: var(--warning); background: #FFF8EC; margin-bottom: 14px;">
+            <h4 class="role-modal-card-title" style="color: var(--black);">
+              <i class="fi fi-rr-exclamation" aria-hidden="true" style="color: var(--terra-cotta);"></i>
+              <span>Gestion des accès désactivée côté CICADA</span>
+            </h4>
+            <p class="role-modal-card-desc">
+              L'option « Gérer les accès » de ce module est actuellement désactivée dans CICADA : les demandes de rôles ne pourront pas être enregistrées tant qu'un super administrateur ne l'a pas réactivée dans « Administration › Accès modules ».
+            </p>
+            @if (store.access().is_super_admin) {
+              <div style="margin-top: 8px;">
+                <button type="button" class="btn btn-primary btn-sm" (click)="store.navigateAdminModules()">
+                  <i class="fi fi-rr-settings" aria-hidden="true"></i>
+                  <span>Ouvrir Administration › Modules</span>
+                </button>
+              </div>
+            }
+          </div>
+        }
+
         <div class="role-modal-info-card">
           <h4 class="role-modal-card-title">
             <i class="fi fi-rr-shield-check" aria-hidden="true"></i>

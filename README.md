@@ -65,7 +65,7 @@ cicada-module-zonages-reglementaires/
   - copier en un clic le périmètre d'un site CICADA dans `mod_zonages_reglementaires.t_zone` (sans modifier le site CICADA).
 - **Persistance** : les données étant stockées dans PostgreSQL (`mod_zonages_reglementaires`), elles persistent lors de la mise à jour ou du redémarrage du conteneur.
 - **Lecture publique & écriture contrôlée par rôles réglementaires (cohérent avec *Mes sites*, sans modification du noyau CICADA)** :
-  - `LABEL org.cicada.module.requires_access="false"` par défaut : tous les utilisateurs connectés peuvent consulter et exporter l'ensemble des textes, zones, dispositions et pièces jointes (données réglementaires publiques).
+  - `LABEL org.cicada.module.requires_access="true"` par défaut : la gestion des accès CICADA est activée dès l'installation du module afin que les demandes de rôles réglementaires (`POST /api/validations/request_module_access/`) fonctionnent immédiatement sans erreur ; la consultation et l'export des données restent ouverts dans le module.
   - La création, la modification et la suppression suivent les rôles CICADA et les rôles propres au module :
     - **Super administrateur** (`super_admin`) : édition globale.
     - **Référent OG** (`admin_og` CICADA) : édition sur tous les sites de son organisme (`referentiels.cor_ep_og`).
@@ -74,7 +74,6 @@ cicada-module-zonages-reglementaires/
     - **Référent site réglementaire** (`role_site:<id_site>` certifié via `/_cicada/resources/role_site:<id>` et validé par `ValidationRequest` CICADA) : édition sur ce site **uniquement dans ce module**.
     - **Autres utilisateurs** : lecture seule.
   - Les demandes de rôles réglementaires passent par la modale native CICADA (`postMessage`), remontent dans **Mes demandes** et **Administration › Validations**, et sont lues en direct via `/api/modules/bridge/access/` (aucune table d'accès locale dupliquée dans le module).
-  - *Note CICADA* : si votre instance CICADA n'autorise `POST /api/validations/request_module_access/` que lorsque le module est configuré en « Accès sur demande » dans **Administration › Accès modules**, vous pouvez activer ce réglage côté CICADA sans impacter la lecture publique (qui reste toujours ouverte dans le module).
 
 ## 1. Construire l'image Docker en local
 
