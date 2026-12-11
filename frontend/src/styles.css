@@ -1156,11 +1156,11 @@ i.fi {
   border-color: var(--primary);
 }
 
-/* Contrôle compact Sites CICADA en bas à gauche (à côté du bouton couches) */
+/* Contrôle compact Sites CICADA en bas à droite (laisse libre le sélecteur de fonds à gauche) */
 .map-float-sites-control {
   position: absolute;
-  left: 62px;
-  bottom: 10px;
+  right: 12px;
+  bottom: 26px;
   z-index: 450;
   display: inline-flex;
   align-items: center;
@@ -1222,7 +1222,7 @@ i.fi {
 .map-float-selection {
   position: absolute;
   left: 50%;
-  bottom: 56px;
+  bottom: 68px;
   transform: translateX(-50%);
   z-index: 460;
   width: min(680px, calc(100% - 24px));
@@ -3794,7 +3794,7 @@ textarea {
 .explorer-map-legend {
   position: absolute;
   right: 12px;
-  bottom: 24px;
+  bottom: 68px;
   z-index: 450;
   max-width: 260px;
   padding: 9px 12px;
