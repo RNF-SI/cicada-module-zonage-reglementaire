@@ -124,14 +124,14 @@ export class AppComponent implements OnInit {
 
   onBreadcrumbSaisieClick(): void {
     if (this.store.heroFormTitle()) {
-      this.store.backToTextesList();
+      this.store.backToList();
     }
   }
 
   onBreadcrumbSaisieKeydown(event: KeyboardEvent): void {
     if (this.store.heroFormTitle() && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
-      this.store.backToTextesList();
+      this.store.backToList();
     }
   }
 

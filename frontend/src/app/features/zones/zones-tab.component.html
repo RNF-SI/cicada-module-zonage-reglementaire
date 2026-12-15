@@ -204,6 +204,25 @@
         }
       </div>
 
+      @if (activeFilteredTexte(); as activeTexte) {
+        <div class="texte-workflow-strip">
+          <div class="texte-workflow-strip__info">
+            <strong>#{{ activeTexte.id_texte }} {{ activeTexte.nom_reglementation }}</strong>
+            <span class="muted">
+              {{ activeTexte.nb_zones }} zone(s) · {{ activeTexte.nb_dispositions }} disposition(s)
+            </span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            (click)="store.openDispositionsForTexte(activeTexte.id_texte)"
+          >
+            <span>Gérer les dispositions</span>
+            <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+          </button>
+        </div>
+      }
+
       @if (scopedZones().length === 0) {
         <!-- Aucune zone dans le filtre sélectionné -->
         <div class="empty-state">

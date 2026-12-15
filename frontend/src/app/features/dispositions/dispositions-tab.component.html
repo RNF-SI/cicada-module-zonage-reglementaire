@@ -1,3 +1,11 @@
+@if (formContext(); as ctx) {
+  <app-disposition-form
+    [context]="ctx"
+    [defaultTexteId]="store.dispFilterTexteId()"
+    (cancelled)="closeForm()"
+    (saved)="onFormSaved($event)"
+  />
+} @else {
 <div class="content-section">
   <div class="toolbar">
     <div class="search-bar">
@@ -72,7 +80,7 @@
         <button
           type="button"
           class="btn btn-terra btn-sm"
-          (click)="openMultiParentExceptionModal()"
+          (click)="openMultiParentExceptionForm()"
         >
           + Créer une exception commune
         </button>
@@ -157,7 +165,7 @@
                 <button
                   type="button"
                   class="btn btn-terra btn-sm"
-                  (click)="openModal({ parent: d })"
+                  (click)="openForm({ parent: d })"
                 >
                   <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
                 </button>
@@ -166,7 +174,7 @@
                   class="btn-icon-only"
                   title="Modifier la disposition"
                   aria-label="Modifier la disposition"
-                  (click)="openModal({ disposition: d })"
+                  (click)="openForm({ disposition: d })"
                 >
                   <i class="fi fi-rr-pencil" aria-hidden="true"></i>
                 </button>
@@ -247,7 +255,7 @@
                     class="btn-icon-only"
                     title="Modifier la disposition"
                     aria-label="Modifier la disposition"
-                    (click)="openModal({ disposition: k })"
+                    (click)="openForm({ disposition: k })"
                   >
                     <i class="fi fi-rr-pencil" aria-hidden="true"></i>
                   </button>
@@ -268,13 +276,116 @@
       }
     }
   </div>
-</div>
 
-@if (modalContext(); as ctx) {
-  <app-disposition-modal
-    [context]="ctx"
-    [defaultTexteId]="store.dispFilterTexteId()"
-    (closed)="closeModal()"
-    (saved)="onModalSaved($event)"
-  />
+  <!-- Validation finale de l'intégration du texte -->
+  @if (activeTexte(); as activeT) {
+    <div
+      class="integration-validation-card"
+      [class.integration-validation-card--done]="!!activeT.date_validation"
+    >
+      <div class="integration-validation-card__body">
+        <div class="integration-validation-card__head">
+          <i
+            class="fi"
+            [class.fi-rr-check-circle]="!!activeT.date_validation"
+            [class.fi-rr-file-check]="!activeT.date_validation"
+            aria-hidden="true"
+          ></i>
+          <div>
+            <h3>
+              @if (activeT.date_validation) {
+                Intégration du texte validée dans CICADA
+              } @else {
+                Finaliser l'intégration du texte dans CICADA
+              }
+            </h3>
+            <p>
+              <strong>#{{ activeT.id_texte }} — {{ activeT.nom_reglementation }}</strong>
+              · {{ activeT.nb_zones }} zone(s) · {{ activeT.nb_dispositions }} disposition(s)
+            </p>
+          </div>
+        </div>
+
+        @if (activeT.date_validation) {
+          <div class="integration-validation-card__meta">
+            <app-tag-badge
+              variant="success"
+              icon="fi-rr-check"
+              [label]="'Validé le ' + ui.formatDate(activeT.date_validation)"
+            />
+            @if (activeT.validateur) {
+              <span class="muted">Validateur : <strong>{{ activeT.validateur }}</strong></span>
+            }
+          </div>
+        } @else {
+          <p class="integration-validation-card__hint">
+            Une fois le texte, ses zones géographiques et l'ensemble de ses dispositions saisis, cliquez sur « Valider l'intégration du texte » pour enregistrer la date de validation dans CICADA.
+          </p>
+        }
+      </div>
+
+      @if (activeT.can_edit) {
+        <div class="integration-validation-card__actions">
+          @if (!activeT.date_validation) {
+            <button
+              type="button"
+              class="btn btn-primary"
+              [disabled]="store.validatingTexteId() === activeT.id_texte"
+              (click)="store.validateTexteIntegration(activeT)"
+            >
+              <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+              <span>Valider l'intégration du texte</span>
+            </button>
+          } @else {
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              [disabled]="store.validatingTexteId() === activeT.id_texte"
+              (click)="store.validateTexteIntegration(activeT)"
+            >
+              <i class="fi fi-rr-refresh" aria-hidden="true"></i>
+              <span>Mettre à jour la validation</span>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  } @else if (pendingValidationTextes().length > 0) {
+    <div class="integration-validation-card">
+      <div class="integration-validation-card__body" style="width:100%;">
+        <div class="integration-validation-card__head">
+          <i class="fi fi-rr-file-check" aria-hidden="true"></i>
+          <div>
+            <h3>Textes en attente de validation d'intégration ({{ pendingValidationTextes().length }})</h3>
+            <p>
+              Une fois la saisie complète (texte, zones et dispositions) terminée, validez l'intégration pour enregistrer la date de validation dans CICADA.
+            </p>
+          </div>
+        </div>
+
+        <div class="integration-validation-list">
+          @for (pt of pendingValidationTextes(); track pt.id_texte) {
+            <div class="integration-validation-list__row">
+              <div class="integration-validation-list__info">
+                <strong>#{{ pt.id_texte }} — {{ pt.nom_reglementation }}</strong>
+                <span class="muted">
+                  {{ pt.nb_zones }} zone(s) · {{ pt.nb_dispositions }} disposition(s)
+                </span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                [disabled]="store.validatingTexteId() === pt.id_texte"
+                (click)="store.validateTexteIntegration(pt)"
+              >
+                <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+                <span>Valider l'intégration du texte</span>
+              </button>
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  }
+</div>
 }

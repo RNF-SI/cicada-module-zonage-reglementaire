@@ -65,6 +65,7 @@ export interface ModuleContext {
   module_code: string;
   base_path: string;
   host_origin?: string;
+  max_upload_mb?: number;
   user_id: string;
   user_name: string;
   role_level: string;
@@ -212,8 +213,6 @@ export interface TextePayload {
   date_entree_vigueur: string;
   id_texte_modifie: string | number | null;
   auteur_saisie: string;
-  validateur: string;
-  date_validation: string;
 }
 
 export interface PendingRoleRequestItem {

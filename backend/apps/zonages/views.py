@@ -5,6 +5,7 @@ Lecture publique pour tous les utilisateurs ; écriture contrôlée par rôle r�
 from __future__ import annotations
 
 import base64
+from datetime import date
 import hmac
 import html
 import json
@@ -113,13 +114,28 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             headers.update(extra_headers)
         self._send_bytes(raw, 'application/json; charset=utf-8', code=code, extra_headers=headers)
 
-    def _read_json_body(self) -> dict[str, Any]:
+    def _max_upload_mb(self) -> int:
+        raw = (self.headers.get('X-Cicada-Max-Upload-MB') or '').strip()
+        if raw.isdigit() and int(raw) >= 1:
+            return min(int(raw), settings.MAX_UPLOAD_MB_CEILING)
+        return settings.DEFAULT_MAX_UPLOAD_MB
+
+    def _max_upload_bytes(self) -> int:
+        return self._max_upload_mb() * 1024 * 1024
+
+    def _read_raw_body(self) -> bytes:
         length = int(self.headers.get('Content-Length', '0') or '0')
         if length <= 0:
+            return b''
+        limit_mb = self._max_upload_mb()
+        if length > limit_mb * 1024 * 1024:
+            raise ValueError(f'Corps de requête trop volumineux (max {limit_mb} Mo).')
+        return self.rfile.read(length)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        raw = self._read_raw_body()
+        if not raw:
             return {}
-        if length > settings.MAX_BODY_BYTES:
-            raise ValueError('Corps de requête trop volumineux (max 15 Mo).')
-        raw = self.rfile.read(length)
         data = json.loads(raw.decode('utf-8'))
         if not isinstance(data, dict):
             raise ValueError('Un objet JSON est attendu.')
@@ -403,6 +419,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 'module_code': self.headers.get('X-Cicada-Module-Code', settings.MODULE_CODE),
                 'base_path': self.headers.get('X-Cicada-Base-Path', settings.BASE_PATH),
                 'host_origin': self._cicada_host_origin(),
+                'max_upload_mb': self._max_upload_mb(),
                 'user_id': str(user['id_role']) if user.get('id_role') is not None else '',
                 'user_name': user.get('full_name') or self._cicada_user_name() or 'Utilisateur local',
                 'role_level': user.get('role_level') or '',
@@ -574,7 +591,24 @@ class ZonagesHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._require_internal_secret():
             return
-        path = urlparse(self.path).path.rstrip('/')
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip('/')
+        content_type = (self.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+
+        m_doc = re.fullmatch(r'/api/textes/(\d+)/document', path)
+        if m_doc and content_type != 'application/json':
+            user = self._resolve_user()
+            qs = parse_qs(parsed.query)
+            filename = clean_str((qs.get('filename') or [''])[0], 180)
+            try:
+                raw = self._read_raw_body()
+            except ValueError as exc:
+                self.close_connection = True
+                self._send_json({'detail': str(exc)}, code=413)
+                return
+            self._save_texte_document_bytes(int(m_doc.group(1)), filename, raw, user)
+            return
+
         try:
             data = self._read_json_body()
         except ValueError as exc:
@@ -596,9 +630,13 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._create_texte(data, user)
             return
 
-        m_doc = re.fullmatch(r'/api/textes/(\d+)/document', path)
         if m_doc:
             self._upload_texte_document(int(m_doc.group(1)), data, user)
+            return
+
+        m_val = re.fullmatch(r'/api/textes/(\d+)/validate', path)
+        if m_val:
+            self._validate_texte(int(m_val.group(1)), user)
             return
 
         m_tz = re.fullmatch(r'/api/textes/(\d+)/zones', path)
@@ -784,8 +822,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('periode'), 400),
                     id_modifie,
                     auteur,
-                    clean_str(data.get('date_validation'), 30),
-                    clean_str(data.get('validateur'), 200),
+                    '',
+                    '',
                     user.get('id_role'),
                 ),
             ).fetchone()['id_texte']
@@ -856,7 +894,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     titre_texte = %s, ref = %s, url = %s, document = %s, autorite = %s, statut_texte = %s,
                     permanent_temporaire = %s, date_signature = %s, date_publication = %s,
                     date_entree_vigueur = %s, date_fin = %s, periode = %s, id_texte_modifie = %s,
-                    auteur_saisie = %s, date_validation = %s, validateur = %s, updated_at = NOW()
+                    auteur_saisie = %s, updated_at = NOW()
                 WHERE id_texte = %s
                 """,
                 (
@@ -878,8 +916,6 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('periode'), 400),
                     id_modifie,
                     clean_str(data.get('auteur_saisie'), 200),
-                    clean_str(data.get('date_validation'), 30),
-                    clean_str(data.get('validateur'), 200),
                     tid,
                 ),
             )
@@ -904,19 +940,38 @@ class ZonagesHandler(BaseHTTPRequestHandler):
 
         self._send_json(updated)
 
-    def _upload_texte_document(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
-        filename = clean_str(data.get('filename'), 180)
-        content_b64 = data.get('content_base64') or ''
-        if not filename or not content_b64:
-            self._send_json({'detail': 'Nom de fichier et contenu base64 obligatoires.'}, code=400)
+    def _validate_texte(self, tid: int, user: dict[str, Any]) -> None:
+        validateur = clean_str(
+            user.get('full_name') or self._cicada_user_name() or 'Utilisateur CICADA',
+            200,
+        )
+        today_iso = date.today().isoformat()
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            existing = conn.execute(
+                'SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
+            if not existing:
+                self._send_json({'detail': 'Texte introuvable.'}, code=404)
+                return
+            conn.execute(
+                'UPDATE t_texte SET date_validation = %s, validateur = %s, updated_at = NOW() WHERE id_texte = %s',
+                (today_iso, validateur, tid),
+            )
+            edit_src = access.get_texte_edit_source(scope, user, existing)
+            updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
+        self._send_json(updated)
+
+    def _save_texte_document_bytes(self, tid: int, filename: str, raw: bytes, user: dict[str, Any]) -> None:
+        if not filename or not raw:
+            self._send_json({'detail': 'Nom de fichier et contenu obligatoires.'}, code=400)
             return
-        try:
-            raw = base64.b64decode(content_b64)
-        except Exception:
-            self._send_json({'detail': 'Contenu base64 invalide.'}, code=400)
-            return
-        if len(raw) > settings.MAX_DOCUMENT_BYTES:
-            self._send_json({'detail': 'Fichier trop volumineux (max 10 Mo).'}, code=400)
+        limit_mb = self._max_upload_mb()
+        if len(raw) > limit_mb * 1024 * 1024:
+            self._send_json({'detail': f'Fichier trop volumineux (max {limit_mb} Mo).'}, code=413)
             return
 
         safe_name = f'texte_{tid}_{sanitize_filename(filename)}'
@@ -934,6 +989,19 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             edit_src = access.get_texte_edit_source(scope, user, row or {})
             updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
         self._send_json(updated)
+
+    def _upload_texte_document(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
+        filename = clean_str(data.get('filename'), 180)
+        content_b64 = data.get('content_base64') or ''
+        if not filename or not content_b64:
+            self._send_json({'detail': 'Nom de fichier et contenu base64 obligatoires.'}, code=400)
+            return
+        try:
+            raw = base64.b64decode(content_b64)
+        except Exception:
+            self._send_json({'detail': 'Contenu base64 invalide.'}, code=400)
+            return
+        self._save_texte_document_bytes(tid, filename, raw, user)
 
     def _link_texte_zone(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
         zid = clean_int_or_none(data.get('id_zone'))

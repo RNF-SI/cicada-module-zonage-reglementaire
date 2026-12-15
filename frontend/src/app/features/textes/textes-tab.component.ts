@@ -55,7 +55,7 @@ export class TextesTabComponent {
     });
 
     effect(() => {
-      const seq = this.store.textesListResetSeq();
+      const seq = this.store.formResetSeq();
       if (seq > 0) {
         this.closeForm();
       }

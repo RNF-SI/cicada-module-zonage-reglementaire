@@ -304,7 +304,7 @@
 
       <div class="field">
         <label>
-          Pièce jointe du texte (PDF, DOCX, ODT — max 10 Mo)
+          Pièce jointe du texte (PDF, DOCX, ODT — max {{ store.maxUploadMb() }} Mo)
           <span class="field-code-tag">DOCUMENT</span>
         </label>
         <div
@@ -341,17 +341,17 @@
       </div>
     </div>
 
-    <!-- Section 4 : Suivi & validation -->
+    <!-- Section 4 : Suivi de la saisie -->
     <div class="form-section-card">
       <div class="form-section-head">
         <span class="form-section-num">4</span>
         <div>
-          <h3>Suivi de la saisie &amp; validation</h3>
+          <h3>Suivi de la saisie</h3>
           <p>Traçabilité de l'enregistrement (auteur pré-rempli depuis votre session CICADA).</p>
         </div>
       </div>
 
-      <div class="form-grid-3">
+      <div class="form-grid-2">
         <div class="field">
           <label for="t-auteur">
             Auteur de la saisie
@@ -359,25 +359,32 @@
           </label>
           <input type="text" id="t-auteur" name="auteur_saisie" [(ngModel)]="form.auteur_saisie" />
         </div>
+
         <div class="field">
-          <label for="t-validateur">
-            Validateur (le cas échéant)
+          <label>
+            Validation de l'intégration dans CICADA
+            <span class="field-code-tag">DATE_VALIDATION</span>
             <span class="field-code-tag">VALIDATEUR</span>
           </label>
-          <input
-            type="text"
-            id="t-validateur"
-            name="validateur"
-            placeholder="Nom du référent / validateur"
-            [(ngModel)]="form.validateur"
-          />
-        </div>
-        <div class="field">
-          <label for="t-date-val">
-            Date de validation
-            <span class="field-code-tag">DATE_VALIDATION</span>
-          </label>
-          <input type="date" id="t-date-val" name="date_validation" [(ngModel)]="form.date_validation" />
+          @if (texte?.date_validation) {
+            <div class="validation-readonly-box validation-readonly-box--done">
+              <app-tag-badge
+                variant="success"
+                icon="fi-rr-check-circle"
+                [label]="'Validé le ' + ui.formatDate(texte?.date_validation)"
+              />
+              @if (texte?.validateur) {
+                <span class="muted">par <strong>{{ texte?.validateur }}</strong></span>
+              }
+            </div>
+          } @else {
+            <div class="validation-readonly-box">
+              <i class="fi fi-rr-clock" aria-hidden="true"></i>
+              <span>
+                Enregistrée automatiquement à la fin de la saisie complète (zones et dispositions), via le bouton « Valider l'intégration du texte ».
+              </span>
+            </div>
+          }
         </div>
       </div>
     </div>

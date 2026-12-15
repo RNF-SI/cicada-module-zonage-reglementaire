@@ -139,6 +139,23 @@
                   @if (t.auteur_saisie) {
                     <div class="muted">Par {{ t.auteur_saisie }}</div>
                   }
+                  <div class="texte-validation-meta">
+                    @if (t.date_validation) {
+                      <app-tag-badge
+                        variant="success"
+                        icon="fi-rr-check-circle"
+                        [label]="'Validé le ' + ui.formatDate(t.date_validation)"
+                        [title]="t.validateur ? 'Intégration validée par ' + t.validateur : 'Intégration validée dans CICADA'"
+                      />
+                    } @else {
+                      <app-tag-badge
+                        variant="warning"
+                        icon="fi-rr-clock"
+                        label="En cours d'intégration"
+                        title="Intégration non encore validée dans CICADA"
+                      />
+                    }
+                  </div>
                 </td>
 
                 <td class="col-texte-role">
@@ -172,6 +189,18 @@
                       <i class="fi fi-rr-eye" aria-hidden="true"></i>
                     </button>
                     @if (t.can_edit) {
+                      @if (!t.date_validation) {
+                        <button
+                          type="button"
+                          class="btn-action btn-action--validate"
+                          title="Valider l'intégration du texte dans CICADA"
+                          [disabled]="store.validatingTexteId() === t.id_texte"
+                          (click)="store.validateTexteIntegration(t)"
+                        >
+                          <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+                          <span>Valider l'intégration</span>
+                        </button>
+                      }
                       <button
                         type="button"
                         class="btn-icon-only"

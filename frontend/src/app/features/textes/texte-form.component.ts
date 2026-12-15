@@ -58,8 +58,6 @@ export class TexteFormComponent implements OnChanges {
     ref: '',
     url: '',
     auteur_saisie: '',
-    validateur: '',
-    date_validation: '',
   };
 
   ngOnChanges(): void {
@@ -92,8 +90,6 @@ export class TexteFormComponent implements OnChanges {
       ref: t ? t.ref : '',
       url: t ? t.url : '',
       auteur_saisie: t ? t.auteur_saisie : (this.store.context()?.user_name || ''),
-      validateur: t ? t.validateur : '',
-      date_validation: t ? t.date_validation : '',
     };
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -151,9 +147,26 @@ export class TexteFormComponent implements OnChanges {
     return `#${site.id_site} — ${site.nom_site}${extra ? ` (${extra})` : ''}`;
   }
 
+  private applySelectedFile(file: File | null): void {
+    if (!file) {
+      this.selectedFile = null;
+      return;
+    }
+    const maxMb = this.store.maxUploadMb();
+    if (file.size > maxMb * 1024 * 1024) {
+      this.selectedFile = null;
+      this.ui.showToast(`Fichier trop volumineux (max ${maxMb} Mo).`, true);
+      return;
+    }
+    this.selectedFile = file;
+  }
+
   onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
-    this.selectedFile = input.files?.[0] ?? null;
+    this.applySelectedFile(input.files?.[0] ?? null);
+    if (!this.selectedFile) {
+      input.value = '';
+    }
   }
 
   onDragOver(event: DragEvent): void {
@@ -169,23 +182,10 @@ export class TexteFormComponent implements OnChanges {
   onDrop(event: DragEvent): void {
     event.preventDefault();
     this.dragOver.set(false);
-    const file = event.dataTransfer?.files?.[0];
+    const file = event.dataTransfer?.files?.[0] ?? null;
     if (file) {
-      this.selectedFile = file;
+      this.applySelectedFile(file);
     }
-  }
-
-  private fileToBase64(file: File): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || '');
-        const idx = res.indexOf(',');
-        resolve(idx >= 0 ? res.slice(idx + 1) : res);
-      };
-      reader.onerror = () => reject(new Error('Impossible de lire le fichier.'));
-      reader.readAsDataURL(file);
-    });
   }
 
   async onSubmit(): Promise<void> {
@@ -216,8 +216,6 @@ export class TexteFormComponent implements OnChanges {
       date_entree_vigueur: this.form.date_entree_vigueur,
       id_texte_modifie: this.form.id_texte_modifie || null,
       auteur_saisie: this.form.auteur_saisie.trim(),
-      validateur: this.form.validateur.trim(),
-      date_validation: this.form.date_validation,
     };
 
     this.saving.set(true);
@@ -227,8 +225,7 @@ export class TexteFormComponent implements OnChanges {
         : await this.api.createTexte(payload);
 
       if (this.selectedFile) {
-        const b64 = await this.fileToBase64(this.selectedFile);
-        await this.api.uploadTexteDocument(savedTexte.id_texte, this.selectedFile.name, b64);
+        await this.api.uploadTexteDocument(savedTexte.id_texte, this.selectedFile);
       }
 
       const isEdit = Boolean(this.texte);

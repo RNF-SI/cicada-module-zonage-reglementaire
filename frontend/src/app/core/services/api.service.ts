@@ -114,15 +114,26 @@ export class ApiService {
     return this.put<Texte>(`./api/textes/${id}`, payload);
   }
 
+  validateTexte(id: number): Promise<Texte> {
+    return this.post<Texte>(`./api/textes/${id}/validate`, {});
+  }
+
   deleteTexte(id: number): Promise<void> {
     return this.delete(`./api/textes/${id}`);
   }
 
-  uploadTexteDocument(id: number, filename: string, contentBase64: string): Promise<unknown> {
-    return this.post(`./api/textes/${id}/document`, {
-      filename,
-      content_base64: contentBase64,
-    });
+  async uploadTexteDocument(id: number, file: File): Promise<unknown> {
+    try {
+      const qs = `filename=${encodeURIComponent(file.name)}`;
+      return await firstValueFrom(
+        this.http.post(`./api/textes/${id}/document?${qs}`, file, {
+          withCredentials: true,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        }),
+      );
+    } catch (err) {
+      this.handleError(err);
+    }
   }
 
   getAccessCatalog(): Promise<AccessCatalogResponse> {

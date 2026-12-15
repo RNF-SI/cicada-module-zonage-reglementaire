@@ -16,6 +16,7 @@ import type * as LeafletNS from 'leaflet';
 import {
   CicadaSite,
   SitesDisplayMode,
+  Texte,
   Zone,
 } from '../../core/models/zonages.models';
 import { ApiService } from '../../core/services/api.service';
@@ -76,6 +77,12 @@ export class ZonesTabComponent implements OnDestroy {
   private hasInitialFit = false;
   private lastFilterTexteId = '';
   private suppressMoveTracking = false;
+
+  readonly activeFilteredTexte = computed<Texte | null>(() => {
+    const tid = this.store.zoneFilterTexteId();
+    if (!tid) return null;
+    return this.store.textesById()[Number(tid)] ?? null;
+  });
 
   readonly filteredZones = computed<Zone[]>(() => {
     const tid = this.store.zoneFilterTexteId();

@@ -152,8 +152,8 @@ class LayoutAndSqlTests(unittest.TestCase):
             src / 'app' / 'features' / 'zones' / 'zone-modal.component.html',
             src / 'app' / 'features' / 'dispositions' / 'dispositions-tab.component.ts',
             src / 'app' / 'features' / 'dispositions' / 'dispositions-tab.component.html',
-            src / 'app' / 'features' / 'dispositions' / 'disposition-modal.component.ts',
-            src / 'app' / 'features' / 'dispositions' / 'disposition-modal.component.html',
+            src / 'app' / 'features' / 'dispositions' / 'disposition-form.component.ts',
+            src / 'app' / 'features' / 'dispositions' / 'disposition-form.component.html',
             src / 'app' / 'features' / 'referentiel' / 'referentiel-tab.component.ts',
             src / 'app' / 'features' / 'referentiel' / 'referentiel-tab.component.html',
             src / 'assets' / 'images' / 'banner-waves.png',
@@ -309,6 +309,19 @@ class _FakeConn:
             }
             return _FakeCursor([{'id_texte': new_id}])
 
+        if norm.startswith('UPDATE t_texte SET date_validation = %s, validateur = %s'):
+            tid = int(params[2])
+            if tid in textes:
+                textes[tid]['date_validation'] = params[0]
+                textes[tid]['validateur'] = params[1]
+            return _FakeCursor([])
+
+        if norm.startswith('UPDATE t_texte SET document = %s'):
+            tid = int(params[1])
+            if tid in textes:
+                textes[tid]['document'] = params[0]
+            return _FakeCursor([])
+
         if norm.startswith('UPDATE t_texte SET'):
             tid = int(params[-1])
             if tid in textes:
@@ -316,6 +329,10 @@ class _FakeConn:
                 textes[tid]['nom_reglementation'] = params[2]
                 textes[tid]['titre_texte'] = params[4]
             return _FakeCursor([])
+
+        if norm.startswith('SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s'):
+            t = textes.get(int(params[0]))
+            return _FakeCursor([{'id_site': t['id_site'], 'created_by_id': t.get('created_by_id')}] if t else [])
 
         if norm.startswith('DELETE FROM t_texte WHERE id_texte = %s'):
             textes.pop(int(params[0]), None)
@@ -906,6 +923,157 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertFalse(u_fail2['bridge_available'])
             self.assertEqual(calls.count('tok-fail:access'), 2)
         access.clear_user_cache()
+
+    def test_max_upload_mb_header_and_binary_document_upload(self) -> None:
+        import tempfile
+
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+            patch('apps.zonages.repository.get_stats', return_value={
+                'nb_textes': 0, 'nb_zones': 0, 'nb_dispositions': 0,
+                'nb_exceptions': 0, 'nb_activites_zpf': 0,
+            }),
+            patch.object(db, 'get_db_status', return_value={
+                'engine': 'PostgreSQL / PostGIS', 'database': 'cicada',
+                'role': 'cicada_mod_zonages_reglementaires', 'schema': 'mod_zonages_reglementaires',
+                'postgis': '3.5', 'cicada_sites_sql_ro': 0,
+            }),
+        ):
+            # 1. Défaut 20 Mo sans en-tête, puis alignement sur X-Cicada-Max-Upload-MB
+            code, ctx_default = self._req('GET', '/api/context', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual(ctx_default['max_upload_mb'], 20)
+
+            code, ctx_custom = self._req(
+                'GET',
+                '/api/context',
+                headers={**admin_hdrs, 'X-Cicada-Max-Upload-MB': '50'},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(ctx_custom['max_upload_mb'], 50)
+
+            # 2. Upload binaire direct respectant X-Cicada-Max-Upload-MB (rejet 413 > 1 Mo, accepté <= 1 Mo)
+            with tempfile.TemporaryDirectory() as tmpdir, \
+                 patch.object(settings, 'DOCS_DIR', Path(tmpdir)), \
+                 patch('apps.zonages.views.ZonagesHandler._check_texte_write', return_value=True), \
+                 patch('apps.zonages.repository.get_texte', return_value={'id_texte': 7, 'document': 'texte_7_arrete.pdf'}):
+                conn_big = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+                try:
+                    conn_big.request(
+                        'POST',
+                        '/api/textes/7/document?filename=arrete.pdf',
+                        body=b'x' * (1024 * 1024 + 1),
+                        headers={
+                            **admin_hdrs,
+                            'Content-Type': 'application/octet-stream',
+                            'X-Cicada-Max-Upload-MB': '1',
+                        },
+                    )
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                resp_big = conn_big.getresponse()
+                data_big = json.loads(resp_big.read().decode('utf-8'))
+                conn_big.close()
+                self.assertEqual(resp_big.status, 413)
+                self.assertIn('1 Mo', data_big.get('detail', ''))
+
+                conn_ok = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+                payload = b'%PDF-1.4\ncontenu-test'
+                conn_ok.request(
+                    'POST',
+                    '/api/textes/7/document?filename=arrete.pdf',
+                    body=payload,
+                    headers={
+                        **admin_hdrs,
+                        'Content-Type': 'application/octet-stream',
+                        'X-Cicada-Max-Upload-MB': '1',
+                    },
+                )
+                resp_ok = conn_ok.getresponse()
+                data_ok = json.loads(resp_ok.read().decode('utf-8'))
+                conn_ok.close()
+                self.assertEqual(resp_ok.status, 200)
+                self.assertEqual(data_ok['document'], 'texte_7_arrete.pdf')
+                self.assertEqual((Path(tmpdir) / 'texte_7_arrete.pdf').read_bytes(), payload)
+
+    def test_texte_integration_validation_workflow(self) -> None:
+        from datetime import date as _date
+
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Sophie Lefebvre',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        readonly_hdrs = {
+            'X-Cicada-User-Id': '99',
+            'X-Cicada-User-Name': 'Lecteur Externe',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+        site_ref_hdrs = {
+            'X-Cicada-User-Id': '55',
+            'X-Cicada-User-Name': 'Gestionnaire Camargue',
+            'X-Cicada-Role-Level': 'utilisateur',
+            'X-Cicada-Approved-Role-Sites': '101',
+        }
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            # 1. Création d'un texte : date_validation et validateur ignorés au début
+            code, created = self._req(
+                'POST',
+                '/api/textes',
+                body={
+                    'nom_reglementation': 'Arrêté test validation',
+                    'titre_texte': 'Arrêté portant test de validation',
+                    'id_site': 101,
+                    'date_validation': '2020-01-01',
+                    'validateur': 'Forged',
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(created['date_validation'], '')
+            self.assertEqual(created['validateur'], '')
+            tid = created['id_texte']
+
+            # 2. Un utilisateur lecture seule ne peut pas valider
+            code, _ = self._req('POST', f'/api/textes/{tid}/validate', body={}, headers=readonly_hdrs)
+            self.assertEqual(code, 403)
+
+            # 3. Validation d'un texte inexistant -> 404
+            code, _ = self._req('POST', '/api/textes/9999/validate', body={}, headers=admin_hdrs)
+            self.assertEqual(code, 404)
+
+            # 4. Le gestionnaire valide l'intégration du texte -> date du jour + nom du validateur
+            code, validated = self._req('POST', f'/api/textes/{tid}/validate', body={}, headers=site_ref_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual(validated['date_validation'], _date.today().isoformat())
+            self.assertEqual(validated['validateur'], 'Gestionnaire Camargue')
+
+            # 5. Une modification ultérieure du texte conserve date_validation et validateur
+            code, updated = self._req(
+                'PUT',
+                f'/api/textes/{tid}',
+                body={
+                    'nom_reglementation': 'Arrêté test validation (corrigé)',
+                    'titre_texte': 'Arrêté portant test de validation',
+                    'id_site': 101,
+                    'date_validation': '',
+                    'validateur': '',
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['date_validation'], _date.today().isoformat())
+            self.assertEqual(updated['validateur'], 'Gestionnaire Camargue')
 
 
 if __name__ == '__main__':

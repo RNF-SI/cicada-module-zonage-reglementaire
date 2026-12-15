@@ -1,15 +1,15 @@
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
-import { Disposition } from '../../core/models/zonages.models';
+import { Disposition, Texte } from '../../core/models/zonages.models';
 import { ApiService } from '../../core/services/api.service';
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 import {
-  DispositionModalComponent,
-  DispositionModalContext,
-} from './disposition-modal.component';
+  DispositionFormComponent,
+  DispositionFormContext,
+} from './disposition-form.component';
 
 interface DispositionGroup {
   root: Disposition;
@@ -19,20 +19,39 @@ interface DispositionGroup {
 @Component({
   selector: 'app-dispositions-tab',
   standalone: true,
-  imports: [FormsModule, TagBadgeComponent, DispositionModalComponent],
+  imports: [FormsModule, TagBadgeComponent, DispositionFormComponent],
   templateUrl: './dispositions-tab.component.html',
 })
 export class DispositionsTabComponent {
   readonly store = inject(ZonagesStoreService);
+  readonly ui = inject(UiService);
   private readonly api = inject(ApiService);
-  private readonly ui = inject(UiService);
 
   readonly filterQuery = signal<string>('');
   readonly filterPortee = signal<string>('');
   readonly filterRegime = signal<string>('');
 
   readonly selectedParentIds = signal<number[]>([]);
-  readonly modalContext = signal<DispositionModalContext | null>(null);
+  readonly formContext = signal<DispositionFormContext | null>(null);
+
+  readonly activeTexte = computed<Texte | null>(() => {
+    const tid = this.store.dispFilterTexteId();
+    if (tid) {
+      return this.store.textesById()[Number(tid)] ?? null;
+    }
+    const zid = this.store.dispFilterZoneId();
+    if (zid) {
+      const zone = this.store.zones().find((z) => z.id_zone === Number(zid));
+      if (zone && zone.texte_ids.length === 1) {
+        return this.store.textesById()[zone.texte_ids[0]] ?? null;
+      }
+    }
+    return null;
+  });
+
+  readonly pendingValidationTextes = computed<Texte[]>(() =>
+    this.store.editableTextes().filter((t) => !t.date_validation),
+  );
 
   readonly dispositionsById = computed<Record<number, Disposition>>(() => {
     const map: Record<number, Disposition> = {};
@@ -96,7 +115,14 @@ export class DispositionsTabComponent {
     effect(() => {
       const trigger = this.store.createTrigger();
       if (trigger && trigger.tab === 'dispositions') {
-        this.openModal({});
+        this.openForm({});
+      }
+    });
+
+    effect(() => {
+      const seq = this.store.formResetSeq();
+      if (seq > 0) {
+        this.closeForm();
       }
     });
   }
@@ -124,7 +150,7 @@ export class DispositionsTabComponent {
     return this.store.textesById()[idTexte]?.nom_reglementation ?? null;
   }
 
-  openModal(ctx: DispositionModalContext): void {
+  openForm(ctx: DispositionFormContext): void {
     if (ctx.disposition && !ctx.disposition.can_edit) {
       this.ui.showToast("Vous n'avez pas les droits de modification sur cette disposition.", true);
       return;
@@ -140,10 +166,24 @@ export class DispositionsTabComponent {
       );
       return;
     }
-    this.modalContext.set(ctx);
+    this.formContext.set(ctx);
+    this.store.setHeroFormMode(this.heroTitleForContext(ctx));
   }
 
-  openMultiParentExceptionModal(): void {
+  private heroTitleForContext(ctx: DispositionFormContext): string {
+    if (ctx.disposition) {
+      return `Modifier la disposition #${ctx.disposition.id_disposition}`;
+    }
+    if (ctx.multiParents?.length) {
+      return `Créer une exception commune (${ctx.multiParents.length} règles mères)`;
+    }
+    if (ctx.parent) {
+      return `Nouvelle exception à la règle #${ctx.parent.id_disposition}`;
+    }
+    return 'Nouvelle disposition réglementaire';
+  }
+
+  openMultiParentExceptionForm(): void {
     const byId = this.dispositionsById();
     const parents = this.validSelectedParentIds()
       .map((id) => byId[id])
@@ -155,18 +195,21 @@ export class DispositionsTabComponent {
       this.ui.showToast('Sélectionnez des règles mères appartenant au même texte.', true);
       return;
     }
-    this.openModal({ multiParents: parents });
+    this.openForm({ multiParents: parents });
   }
 
-  closeModal(): void {
-    this.modalContext.set(null);
+  closeForm(): void {
+    this.formContext.set(null);
+    if (this.store.activeTab() === 'dispositions') {
+      this.store.setHeroFormMode(null);
+    }
   }
 
-  async onModalSaved(ev: { clearSelection: boolean }): Promise<void> {
+  async onFormSaved(ev: { clearSelection: boolean }): Promise<void> {
     if (ev.clearSelection) {
       this.selectedParentIds.set([]);
     }
-    this.closeModal();
+    this.closeForm();
     await this.store.refreshAllData();
   }
 

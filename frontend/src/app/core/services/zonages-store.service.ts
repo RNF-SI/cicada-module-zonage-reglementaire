@@ -32,6 +32,7 @@ export class ZonagesStoreService {
 
   readonly loading = signal<boolean>(true);
   readonly context = signal<ModuleContext | null>(null);
+  readonly maxUploadMb = computed<number>(() => this.context()?.max_upload_mb ?? 20);
   readonly access = signal<ModuleAccess>({
     requires_access: false,
     is_super_admin: false,
@@ -68,14 +69,17 @@ export class ZonagesStoreService {
   readonly createTrigger = signal<{ tab: TabName; seq: number } | null>(null);
   private triggerSeq = 0;
 
-  // Signal pour revenir à la liste des textes depuis le fil d'Ariane
-  readonly textesListResetSeq = signal<number>(0);
+  // Signal pour revenir à la liste de l'onglet actif depuis le fil d'Ariane ou la navigation
+  readonly formResetSeq = signal<number>(0);
 
   // Signal pour faire défiler vers la section "Droits d'édition & rôles réglementaires"
   readonly scrollToAccessRequestSeq = signal<number>(0);
 
   // Modale de demande de rôle réglementaire (style « Mes sites »)
   readonly roleRequestModalOpen = signal<boolean>(false);
+
+  // Texte en cours de validation d'intégration
+  readonly validatingTexteId = signal<number | null>(null);
 
   readonly hasRequestableRoles = computed<boolean>(
     () => this.requestableSites().length > 0 || this.requestableOrganismes().length > 0,
@@ -236,12 +240,13 @@ export class ZonagesStoreService {
   goToModuleHome(): void {
     this.viewMode.set('home');
     this.heroFormTitle.set(null);
-    this.textesListResetSeq.update((v) => v + 1);
+    this.formResetSeq.update((v) => v + 1);
   }
 
   enterExplorer(): void {
     this.viewMode.set('explorer');
     this.heroFormTitle.set(null);
+    this.formResetSeq.update((v) => v + 1);
   }
 
   enterSaisie(tab?: TabName): void {
@@ -249,19 +254,15 @@ export class ZonagesStoreService {
     this.heroFormTitle.set(null);
     if (tab) {
       this.activeTab.set(tab);
-      if (tab === 'textes') {
-        this.textesListResetSeq.update((v) => v + 1);
-      }
     }
+    this.formResetSeq.update((v) => v + 1);
   }
 
   switchTab(tabName: TabName): void {
     this.viewMode.set('saisie');
     this.activeTab.set(tabName);
     this.heroFormTitle.set(null);
-    if (tabName === 'textes') {
-      this.textesListResetSeq.update((v) => v + 1);
-    }
+    this.formResetSeq.update((v) => v + 1);
   }
 
   setHeroFormMode(title: string | null): void {
@@ -273,9 +274,9 @@ export class ZonagesStoreService {
     this.createTrigger.set({ tab, seq: this.triggerSeq });
   }
 
-  backToTextesList(): void {
+  backToList(): void {
     this.heroFormTitle.set(null);
-    this.textesListResetSeq.update((v) => v + 1);
+    this.formResetSeq.update((v) => v + 1);
   }
 
   openZonesForTexte(texteId: number | string): void {
@@ -284,8 +285,54 @@ export class ZonagesStoreService {
   }
 
   openDispositionsForTexte(texteId: number | string): void {
+    this.dispFilterZoneId.set('');
     this.dispFilterTexteId.set(String(texteId));
     this.switchTab('dispositions');
+  }
+
+  async validateTexteIntegration(texte: Texte): Promise<boolean> {
+    if (!texte.can_edit) {
+      this.ui.showToast("Vous n'avez pas les droits de validation sur ce texte.", true);
+      return false;
+    }
+
+    const isRevalidation = Boolean(texte.date_validation);
+    const completenessNote =
+      texte.nb_zones === 0 || texte.nb_dispositions === 0
+        ? ` Attention : ce texte comporte actuellement ${texte.nb_zones} zone(s) et ${texte.nb_dispositions} disposition(s).`
+        : ` (${texte.nb_zones} zone(s), ${texte.nb_dispositions} disposition(s)).`;
+
+    const message = isRevalidation
+      ? `Mettre à jour la date de validation de l'intégration du texte « ${texte.nom_reglementation} » ? La date du jour et votre nom remplaceront la validation du ${this.ui.formatDate(texte.date_validation)}.`
+      : `Confirmez-vous la validation de l'intégration complète du texte « ${texte.nom_reglementation} » ?${completenessNote} La date du jour et votre nom seront enregistrés comme validation dans CICADA.`;
+
+    const ok = await this.ui.confirm({
+      title: isRevalidation
+        ? "Mettre à jour la validation du texte"
+        : "Valider l'intégration du texte",
+      message,
+      confirmLabel: "Valider l'intégration du texte",
+      danger: false,
+    });
+    if (!ok) return false;
+
+    this.validatingTexteId.set(texte.id_texte);
+    try {
+      const validated = await this.api.validateTexte(texte.id_texte);
+      await this.refreshAllData();
+      this.ui.showToast(
+        `Intégration du texte validée le ${this.ui.formatDate(validated.date_validation)}.`,
+      );
+      return true;
+    } catch (err) {
+      this.ui.showToast(
+        err instanceof Error ? err.message : "Erreur lors de la validation de l'intégration.",
+        true,
+      );
+      return false;
+    } finally {
+      this.validatingTexteId.set(null);
+    }
   }
 
   openDispositionsForZone(zoneId: number | string): void {

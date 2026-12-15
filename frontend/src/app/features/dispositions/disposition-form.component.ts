@@ -1,9 +1,8 @@
 import {
   Component,
   EventEmitter,
-  HostListener,
   Input,
-  OnInit,
+  OnChanges,
   Output,
   inject,
   signal,
@@ -24,7 +23,7 @@ import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 
-export interface DispositionModalContext {
+export interface DispositionFormContext {
   disposition?: Disposition | null;
   parent?: Disposition | null;
   multiParents?: Disposition[] | null;
@@ -44,19 +43,19 @@ interface AttributGroup {
 }
 
 @Component({
-  selector: 'app-disposition-modal',
+  selector: 'app-disposition-form',
   standalone: true,
   imports: [FormsModule, TagBadgeComponent],
-  templateUrl: './disposition-modal.component.html',
+  templateUrl: './disposition-form.component.html',
 })
-export class DispositionModalComponent implements OnInit {
+export class DispositionFormComponent implements OnChanges {
   readonly store = inject(ZonagesStoreService);
   private readonly api = inject(ApiService);
   private readonly ui = inject(UiService);
 
-  @Input() context: DispositionModalContext = {};
+  @Input() context: DispositionFormContext = {};
   @Input() defaultTexteId = '';
-  @Output() closed = new EventEmitter<void>();
+  @Output() cancelled = new EventEmitter<void>();
   @Output() saved = new EventEmitter<{ clearSelection: boolean }>();
 
   readonly saving = signal<boolean>(false);
@@ -77,8 +76,8 @@ export class DispositionModalComponent implements OnInit {
   selectedAttrs: DispositionAttribut[] = [];
   selectedZoneIds = new Set<number>();
 
-  ngOnInit(): void {
-    const { disposition, parent, multiParents } = this.context;
+  ngOnChanges(): void {
+    const { disposition, parent, multiParents } = this.context || {};
     const editableTextes = this.store.editableTextes();
     const defaultFilterTid = Number(this.defaultTexteId || 0);
     const defaultFilterEditable = editableTextes.some((t) => t.id_texte === defaultFilterTid);
@@ -112,6 +111,8 @@ export class DispositionModalComponent implements OnInit {
     this.conditionQuantitative = disposition ? disposition.condition_quantitative : '';
     this.conditionAutre = disposition ? disposition.condition_autre : '';
     this.typePortee = disposition ? disposition.type_portee : 'Activité';
+    this.porteeSearch = '';
+    this.showAllPratiques = false;
     this.selectedCodes = disposition && disposition.code_portee ? [disposition.code_portee] : [];
     this.selectedAttrs = disposition
       ? (disposition.attributs || []).map((a) => ({ ...a }))
@@ -125,17 +126,8 @@ export class DispositionModalComponent implements OnInit {
           ? multiParents[0].zone_ids
           : [];
     this.selectedZoneIds = new Set(preZones || []);
-  }
 
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
-    this.closed.emit();
-  }
-
-  onBackdropClick(event: MouseEvent): void {
-    if (event.target === event.currentTarget) {
-      this.closed.emit();
-    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   get isEdit(): boolean {
@@ -165,7 +157,7 @@ export class DispositionModalComponent implements OnInit {
     return this.multiParents.length > 0;
   }
 
-  get modalTitle(): string {
+  get pageTitle(): string {
     if (this.context.disposition) {
       return `Modifier la disposition #${this.context.disposition.id_disposition}`;
     }
@@ -175,7 +167,7 @@ export class DispositionModalComponent implements OnInit {
     if (this.singleParent) {
       return `Nouvelle exception à la règle #${this.singleParent.id_disposition}`;
     }
-    return 'Nouvelle disposition réglementaire (4_Disposition)';
+    return 'Nouvelle disposition réglementaire';
   }
 
   get matrixSuggestions(): Array<{ code: string; label: string }> {

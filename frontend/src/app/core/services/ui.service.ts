@@ -128,6 +128,21 @@ export class UiService {
     };
   }
 
+  formatDate(isoDate?: string): string {
+    if (!isoDate) return '—';
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
+    if (match) {
+      return `${match[3]}/${match[2]}/${match[1]}`;
+    }
+    const d = new Date(isoDate);
+    if (Number.isNaN(d.getTime())) return isoDate;
+    return d.toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  }
+
   formatDateTime(iso?: string): string {
     if (!iso) return '—';
     const d = new Date(iso);
