@@ -18,14 +18,19 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
     # Cherche un vrai id_site Camargue en lecture seule si présent dans CICADA
     default_site_id = 1
     try:
+        conn.execute('SAVEPOINT sp_seed_default_site')
         r = conn.execute(
             "SELECT id_site FROM referentiels.t_espace_protege "
             "WHERE active = TRUE ORDER BY (nom_site ILIKE '%camargue%') DESC, id_site ASC LIMIT 1"
         ).fetchone()
+        conn.execute('RELEASE SAVEPOINT sp_seed_default_site')
         if r:
             default_site_id = r['id_site']
     except Exception:
-        conn.rollback()
+        try:
+            conn.execute('ROLLBACK TO SAVEPOINT sp_seed_default_site')
+        except Exception:
+            pass
 
     t1_id = conn.execute(
         """

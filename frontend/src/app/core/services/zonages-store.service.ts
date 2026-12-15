@@ -21,6 +21,7 @@ import {
 } from '../models/zonages.models';
 import { ApiService } from './api.service';
 import { UiService } from './ui.service';
+import { getCicadaHostOrigin, setCicadaHostOrigin } from '../utils/cicada-host';
 
 export const ZONE_COLORS = ['#025359', '#B74D5D', '#04854B', '#C97B2B', '#4E6B8A', '#8A4F7D'] as const;
 
@@ -175,6 +176,7 @@ export class ZonagesStoreService {
         this.api.getCicadaPlans().catch(() => ({ available: false, items: [] as CicadaPlan[] })),
       ]);
 
+      setCicadaHostOrigin(ctx.host_origin);
       this.context.set(ctx);
       this.access.set(
         ctx.access || {
@@ -218,6 +220,7 @@ export class ZonagesStoreService {
       })),
     ]);
 
+    setCicadaHostOrigin(ctx.host_origin);
     this.context.set(ctx);
     if (ctx.access) {
       this.access.set(ctx.access);
@@ -317,7 +320,7 @@ export class ZonagesStoreService {
 
   navigateHome(): void {
     if (this.isEmbeddedInCicada()) {
-      window.parent.postMessage({ type: 'cicada:module:navigate-home' }, window.location.origin);
+      window.parent.postMessage({ type: 'cicada:module:navigate-home' }, getCicadaHostOrigin());
     } else {
       this.goToModuleHome();
     }
@@ -327,14 +330,14 @@ export class ZonagesStoreService {
     if (this.isEmbeddedInCicada()) {
       window.parent.postMessage(
         { type: 'cicada:module:navigate-admin-modules' },
-        window.location.origin,
+        getCicadaHostOrigin(),
       );
     }
   }
 
   navigateMyRequests(): void {
     if (this.isEmbeddedInCicada()) {
-      window.parent.postMessage({ type: 'cicada:module:navigate-requests' }, window.location.origin);
+      window.parent.postMessage({ type: 'cicada:module:navigate-requests' }, getCicadaHostOrigin());
     }
   }
 
@@ -352,7 +355,7 @@ export class ZonagesStoreService {
         resourceId,
         resourceLabel,
       },
-      window.location.origin,
+      getCicadaHostOrigin(),
     );
   }
 }

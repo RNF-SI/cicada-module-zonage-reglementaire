@@ -105,9 +105,11 @@ class LayoutAndSqlTests(unittest.TestCase):
         self.assertIn(f'"{settings.DB_SCHEMA}".t_disposition', rendered)
         self.assertNotIn('t_texte_access', rendered)
 
-    def test_dockerfile_requires_access_true(self) -> None:
+    def test_dockerfile_requires_access_and_hardening_contract(self) -> None:
         dockerfile = (settings.PROJECT_DIR / 'Dockerfile').read_text(encoding='utf-8')
         self.assertIn('LABEL org.cicada.module.requires_access="true"', dockerfile)
+        self.assertIn('LABEL org.cicada.module.storage="volume"', dockerfile)
+        self.assertIn('USER moduleuser', dockerfile)
 
     def test_frontend_assets_exist(self) -> None:
         src = settings.FRONTEND_SRC_DIR
@@ -189,6 +191,9 @@ class _FakeConn:
         site_names: dict[int, str] = self.state.get('site_names', {})
         org_names: dict[int, str] = self.state.get('org_names', {})
         org_sites: dict[int, list[int]] = self.state.get('org_sites', {})
+
+        if norm == 'SELECT 1':
+            return _FakeCursor([{'ok': 1}])
 
         if norm.startswith('SAVEPOINT') or norm.startswith('RELEASE SAVEPOINT') or norm.startswith('ROLLBACK TO SAVEPOINT'):
             return _FakeCursor([])
@@ -694,26 +699,98 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     404,
                 )
 
-    def test_index_renders_theme_server_side_without_flash(self) -> None:
+    def test_index_renders_theme_and_certified_host_origin(self) -> None:
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
-        conn.request('GET', '/?color=salmon&name=Zonages+test&icon=fi-rr-map')
+        conn.request(
+            'GET',
+            '/?color=salmon&name=Zonages+test&icon=fi-rr-map',
+            headers={'X-Cicada-Host-Origin': 'https://cicada.example.org'},
+        )
         resp = conn.getresponse()
         body = resp.read().decode('utf-8')
         conn.close()
         self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.getheader('Cache-Control'), 'no-store')
         self.assertIn('data-theme="salmon"', body)
         self.assertNotIn('data-theme="primary"', body)
         self.assertIn('<title>Zonages test — CICADA</title>', body)
+        self.assertIn('<meta name="cicada-host-origin" content="https://cicada.example.org" />', body)
         self.assertIn('<app-root></app-root>', body)
 
-        # Valeur de couleur non autorisée -> reste sur primary
-        conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
-        conn2.request('GET', '/?color=invalid%22onload=1')
-        resp2 = conn2.getresponse()
-        body2 = resp2.read().decode('utf-8')
-        conn2.close()
-        self.assertEqual(resp2.status, 200)
-        self.assertIn('data-theme="primary"', body2)
+        # Valeur de couleur ou origine hôte non autorisée (avec chemin ou schéma invalide) -> repli sûr
+        for bad_origin in ('javascript:alert(1)', 'https://cicada.example.org/not-an-origin'):
+            conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn2.request(
+                'GET',
+                '/?color=invalid%22onload=1',
+                headers={'X-Cicada-Host-Origin': bad_origin},
+            )
+            resp2 = conn2.getresponse()
+            body2 = resp2.read().decode('utf-8')
+            conn2.close()
+            self.assertEqual(resp2.status, 200)
+            self.assertIn('data-theme="primary"', body2)
+            self.assertIn('<meta name="cicada-host-origin" content="" />', body2)
+
+    def test_context_exposes_certified_host_origin_and_validates_texte_url(self) -> None:
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+            patch.object(db, 'get_db_status', return_value={
+                'engine': 'PostgreSQL / PostGIS',
+                'database': 'cicada',
+                'role': 'cicada_mod_zonages_reglementaires',
+                'schema': 'mod_zonages_reglementaires',
+                'postgis': '3.5',
+                'cicada_sites_sql_ro': 2,
+            }),
+        ):
+            admin_hdrs = {
+                'X-Cicada-User-Id': '1',
+                'X-Cicada-User-Name': 'Admin',
+                'X-Cicada-Role-Level': 'super_admin',
+                'X-Cicada-Host-Origin': 'https://cicada.example.org:8443',
+            }
+            code, ctx = self._req('GET', '/api/context', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual(ctx['host_origin'], 'https://cicada.example.org:8443')
+
+            # Origine malveillante rejetée -> chaîne vide
+            code, bad_ctx = self._req(
+                'GET',
+                '/api/context',
+                headers={**admin_hdrs, 'X-Cicada-Host-Origin': 'https://evil.org"onclick=1'},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(bad_ctx['host_origin'], '')
+
+            # URL non http(s) rejetée à la création d'un texte
+            code, err = self._req(
+                'POST',
+                '/api/textes',
+                headers=admin_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté test URL',
+                    'titre_texte': 'Arrêté test URL',
+                    'url': 'javascript:alert(1)',
+                },
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('http://', err.get('detail', ''))
+
+            # URL https valide acceptée
+            code, ok = self._req(
+                'POST',
+                '/api/textes',
+                headers=admin_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté test URL valide',
+                    'titre_texte': 'Arrêté test URL valide',
+                    'url': 'https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000000000001',
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(ok['url'], 'https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000000000001')
 
     def test_root_static_assets_and_traversal_protection(self) -> None:
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
@@ -731,6 +808,104 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
         resp2.read()
         conn2.close()
         self.assertEqual(resp2.status, 403)
+
+    def test_internal_secret_enforced_except_health(self) -> None:
+        with (
+            patch.object(settings, 'CICADA_INTERNAL_SECRET', 'secret-hmac-test-256'),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            # /health reste accessible localement pour le HEALTHCHECK Docker
+            self.assertEqual(self._req('GET', '/health')[0], 200)
+            # Toute route métier ou interne sans X-Cicada-Internal-Secret -> 403 (GET/HEAD/POST/PUT/DELETE)
+            self.assertEqual(self._req('GET', '/api/referentiel')[0], 403)
+            self.assertEqual(self._req('HEAD', '/api/referentiel')[0], 403)
+            self.assertEqual(self._req('POST', '/api/textes', body={'titre_texte': 'x'})[0], 403)
+            self.assertEqual(self._req('PUT', '/api/textes/1', body={'titre_texte': 'x'})[0], 403)
+            self.assertEqual(self._req('DELETE', '/api/textes/1')[0], 403)
+            self.assertEqual(
+                self._req('GET', '/_cicada/resources/role_og:3', headers={'X-Cicada-Internal-Call': '1'})[0],
+                403,
+            )
+            # Mauvais secret -> 403
+            self.assertEqual(
+                self._req('GET', '/api/referentiel', headers={'X-Cicada-Internal-Secret': 'faux'})[0],
+                403,
+            )
+            # Bon secret -> 200
+            self.assertEqual(
+                self._req(
+                    'GET',
+                    '/api/referentiel',
+                    headers={'X-Cicada-Internal-Secret': 'secret-hmac-test-256'},
+                )[0],
+                200,
+            )
+
+    def test_index_injects_certified_host_origin_meta_and_rejects_malformed(self) -> None:
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn.request('GET', '/', headers={'X-Cicada-Host-Origin': 'https://cicada.example.org'})
+        resp = conn.getresponse()
+        body = resp.read().decode('utf-8')
+        cache_ctl = resp.getheader('Cache-Control') or ''
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertIn('no-store', cache_ctl)
+        self.assertIn('<meta name="cicada-host-origin" content="https://cicada.example.org" />', body)
+
+        # Valeur malformée ou injection HTML -> ignorée (meta vide)
+        conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn2.request(
+            'GET',
+            '/',
+            headers={'X-Cicada-Host-Origin': 'javascript:alert(1)" /><script>x</script>'},
+        )
+        resp2 = conn2.getresponse()
+        body2 = resp2.read().decode('utf-8')
+        conn2.close()
+        self.assertEqual(resp2.status, 200)
+        self.assertIn('<meta name="cicada-host-origin" content="" />', body2)
+        self.assertNotIn('javascript:alert', body2)
+
+    def test_bridge_access_micro_cache_deduplicates_burst_and_never_caches_failures(self) -> None:
+        access.clear_user_cache()
+        calls: list[str] = []
+
+        def fake_bridge(token: str, resource: str, query_string: str = '') -> dict:
+            calls.append(f'{token}:{resource}')
+            if resource == 'me':
+                return {
+                    'available': True,
+                    'raw': {'user': {'id_role': 42, 'full_name': 'Alice', 'role_level': 'utilisateur'}},
+                }
+            if resource == 'sites':
+                return {'available': True, 'items': []}
+            if resource == 'access':
+                if token == 'tok-fail':
+                    return {'available': False, 'items': []}
+                return {
+                    'available': True,
+                    'raw': {'requires_access': False, 'has_module_wide_access': True},
+                    'items': [],
+                }
+            return {'available': False, 'items': []}
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', 'http://web:8000/api/modules/bridge'),
+            patch('apps.core.bridge.fetch_cicada_bridge', side_effect=fake_bridge),
+        ):
+            # 3 résolutions rapprochées avec le même jeton -> 1 seul appel /bridge/access/
+            for _ in range(3):
+                u = access.resolve_user({'X-Cicada-Bridge-Token': 'tok-ok'})
+                self.assertTrue(u['bridge_available'])
+            self.assertEqual(calls.count('tok-ok:access'), 1)
+
+            # Échec /bridge/access/ jamais mis en cache (fail-closed systématique)
+            u_fail1 = access.resolve_user({'X-Cicada-Bridge-Token': 'tok-fail'})
+            u_fail2 = access.resolve_user({'X-Cicada-Bridge-Token': 'tok-fail'})
+            self.assertFalse(u_fail1['bridge_available'])
+            self.assertFalse(u_fail2['bridge_available'])
+            self.assertEqual(calls.count('tok-fail:access'), 2)
+        access.clear_user_cache()
 
 
 if __name__ == '__main__':

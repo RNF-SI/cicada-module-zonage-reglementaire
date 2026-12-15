@@ -56,7 +56,6 @@ def get_conn() -> Iterator[psycopg.Connection]:
     import psycopg
     from psycopg.rows import dict_row
 
-    settings.DOCS_DIR.mkdir(parents=True, exist_ok=True)
     conn = psycopg.connect(
         _dsn(),
         row_factory=dict_row,
@@ -101,12 +100,17 @@ def get_db_status(conn: psycopg.Connection) -> dict[str, Any]:
     ).fetchone()
     nb_cicada_sites = None
     try:
+        conn.execute('SAVEPOINT sp_db_status_sites')
         r = conn.execute(
             'SELECT COUNT(*) AS n FROM referentiels.t_espace_protege WHERE active = TRUE'
         ).fetchone()
+        conn.execute('RELEASE SAVEPOINT sp_db_status_sites')
         nb_cicada_sites = r['n'] if r else 0
     except Exception:
-        conn.rollback()
+        try:
+            conn.execute('ROLLBACK TO SAVEPOINT sp_db_status_sites')
+        except Exception:
+            pass
     return {
         'engine': 'PostgreSQL / PostGIS',
         'database': info['db'],

@@ -5,6 +5,7 @@ Lecture publique pour tous les utilisateurs ; écriture contrôlée par rôle r�
 from __future__ import annotations
 
 import base64
+import hmac
 import html
 import json
 import mimetypes
@@ -32,6 +33,49 @@ from . import geo_utils, repository, seed, services_export
 LOCK = threading.Lock()
 VALID_THEMES = frozenset({'primary', 'terra-cotta', 'salmon', 'yellow'})
 RE_SAFE_ICON = re.compile(r'^fi-rr-[a-z0-9-]+$')
+RE_SAFE_ORIGIN_HOST = re.compile(r'^[a-z0-9.\[\]:-]+$')
+
+
+def _normalize_origin(raw: str | None) -> str:
+    """Valide et normalise une origine Web canonique `scheme://host[:port]` (RFC 6454)."""
+    val = str(raw or '').strip()
+    if not val:
+        return ''
+    parsed = urlparse(val)
+    scheme = (parsed.scheme or '').lower()
+    host = (parsed.hostname or '').lower()
+    if (
+        scheme not in ('http', 'https')
+        or not host
+        or not RE_SAFE_ORIGIN_HOST.match(host)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in ('', '/')
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        return ''
+    try:
+        port = parsed.port
+    except ValueError:
+        return ''
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
+    default_port = 443 if scheme == 'https' else 80
+    if port and port != default_port:
+        return f'{scheme}://{host}:{port}'
+    return f'{scheme}://{host}'
+
+
+def _clean_http_url(val: Any, max_len: int = 500) -> str:
+    cleaned = clean_str(val, max_len)
+    if not cleaned:
+        return ''
+    parsed = urlparse(cleaned)
+    if (parsed.scheme or '').lower() not in ('http', 'https') or not parsed.netloc:
+        raise ValueError("L'URL du texte doit commencer par http:// ou https://.")
+    return cleaned
 
 
 class ZonagesHandler(BaseHTTPRequestHandler):
@@ -64,7 +108,10 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         extra_headers: dict[str, str] | None = None,
     ) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
-        self._send_bytes(raw, 'application/json; charset=utf-8', code=code, extra_headers=extra_headers)
+        headers = {'Cache-Control': 'no-store'}
+        if extra_headers:
+            headers.update(extra_headers)
+        self._send_bytes(raw, 'application/json; charset=utf-8', code=code, extra_headers=headers)
 
     def _read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get('Content-Length', '0') or '0')
@@ -80,6 +127,23 @@ class ZonagesHandler(BaseHTTPRequestHandler):
 
     def _cicada_user_name(self) -> str:
         return (self.headers.get('X-Cicada-User-Name') or '').strip()
+
+    def _cicada_host_origin(self) -> str:
+        return _normalize_origin(self.headers.get('X-Cicada-Host-Origin'))
+
+    def _require_internal_secret(self) -> bool:
+        expected = getattr(settings, 'CICADA_INTERNAL_SECRET', '')
+        if not expected:
+            return True
+        provided = (self.headers.get('X-Cicada-Internal-Secret') or '').strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            self.close_connection = True
+            self._send_json(
+                {'detail': 'Appel refusé : jeton interne du proxy CICADA absent ou invalide.'},
+                code=403,
+            )
+            return False
+        return True
 
     def _resolve_user(self) -> dict[str, Any]:
         return access.resolve_user(self.headers)
@@ -191,7 +255,23 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 f'class="fi {icon}" id="hero-subtitle-icon"',
                 1,
             )
-        self._send_bytes(content.encode('utf-8'), 'text/html; charset=utf-8', code=200)
+        host_origin = self._cicada_host_origin()
+        safe_origin = html.escape(host_origin, quote=True) if host_origin else ''
+        meta_tag = f'<meta name="cicada-host-origin" content="{safe_origin}" />'
+        content, replaced = re.subn(
+            r'<meta\s+name="cicada-host-origin"\s+content="[^"]*"\s*/?>',
+            meta_tag,
+            content,
+            count=1,
+        )
+        if not replaced and '</head>' in content:
+            content = content.replace('</head>', f'  {meta_tag}\n</head>', 1)
+        self._send_bytes(
+            content.encode('utf-8'),
+            'text/html; charset=utf-8',
+            code=200,
+            extra_headers={'Cache-Control': 'no-store'},
+        )
 
     def _serve_static(self, rel_path: str) -> None:
         clean = unquote(rel_path).lstrip('/')
@@ -227,7 +307,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             target.read_bytes(),
             ctype or 'application/octet-stream',
             code=200,
-            extra_headers={'Content-Disposition': f'attachment; filename="{clean}"'},
+            extra_headers={
+                'Content-Disposition': f'attachment; filename="{clean}"',
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+            },
         )
 
     def do_HEAD(self) -> None:
@@ -249,6 +333,9 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 })
             except Exception as exc:
                 self._send_json({'status': 'error', 'detail': str(exc)}, code=503)
+            return
+
+        if not self._require_internal_secret():
             return
 
         if path.startswith('/_cicada/resources/'):
@@ -315,6 +402,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({
                 'module_code': self.headers.get('X-Cicada-Module-Code', settings.MODULE_CODE),
                 'base_path': self.headers.get('X-Cicada-Base-Path', settings.BASE_PATH),
+                'host_origin': self._cicada_host_origin(),
                 'user_id': str(user['id_role']) if user.get('id_role') is not None else '',
                 'user_name': user.get('full_name') or self._cicada_user_name() or 'Utilisateur local',
                 'role_level': user.get('role_level') or '',
@@ -484,6 +572,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         self._send_json({'detail': 'Ressource introuvable.'}, code=404)
 
     def do_POST(self) -> None:
+        if not self._require_internal_secret():
+            return
         path = urlparse(self.path).path.rstrip('/')
         try:
             data = self._read_json_body()
@@ -527,6 +617,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         self._send_json({'detail': 'Ressource introuvable.'}, code=404)
 
     def do_PUT(self) -> None:
+        if not self._require_internal_secret():
+            return
         path = urlparse(self.path).path.rstrip('/')
         try:
             data = self._read_json_body()
@@ -554,6 +646,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         self._send_json({'detail': 'Ressource introuvable.'}, code=404)
 
     def do_DELETE(self) -> None:
+        if not self._require_internal_secret():
+            return
         path = urlparse(self.path).path.rstrip('/')
         user = self._resolve_user()
 
@@ -623,6 +717,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         permanent = bool(data.get('permanent_temporaire', True))
         date_fin = '' if permanent else clean_str(data.get('date_fin'), 30)
         auteur = clean_str(data.get('auteur_saisie'), 200) or user.get('full_name') or self._cicada_user_name() or 'Utilisateur CICADA'
+        try:
+            url_texte = _clean_http_url(data.get('url'), 500)
+        except ValueError as exc:
+            self._send_json({'detail': str(exc)}, code=400)
+            return
 
         with LOCK, db.get_conn() as conn:
             scope = access.compute_write_scope(conn, user)
@@ -673,7 +772,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('type_texte'), 200),
                     titre,
                     clean_str(data.get('ref'), 150),
-                    clean_str(data.get('url'), 500),
+                    url_texte,
                     clean_str(data.get('document'), 300),
                     clean_str(data.get('autorite'), 300),
                     clean_str(data.get('statut_texte'), 100) or 'En vigueur',
@@ -720,6 +819,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         if id_modifie == tid:
             self._send_json({'detail': 'Un texte ne peut pas se modifier lui-même.'}, code=400)
             return
+        try:
+            url_texte = _clean_http_url(data.get('url'), 500)
+        except ValueError as exc:
+            self._send_json({'detail': str(exc)}, code=400)
+            return
 
         with LOCK, db.get_conn() as conn:
             scope = access.compute_write_scope(conn, user)
@@ -762,7 +866,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('type_texte'), 200),
                     titre,
                     clean_str(data.get('ref'), 150),
-                    clean_str(data.get('url'), 500),
+                    url_texte,
                     document,
                     clean_str(data.get('autorite'), 300),
                     clean_str(data.get('statut_texte'), 100) or 'En vigueur',

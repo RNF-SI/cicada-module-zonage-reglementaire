@@ -4,6 +4,7 @@ import { ThemeColor } from './core/models/zonages.models';
 import { ApiService } from './core/services/api.service';
 import { UiService } from './core/services/ui.service';
 import { ZonagesStoreService } from './core/services/zonages-store.service';
+import { isTrustedCicadaHostMessage } from './core/utils/cicada-host';
 import { RoleRequestModalComponent } from './features/access/role-request-modal.component';
 import { DispositionsTabComponent } from './features/dispositions/dispositions-tab.component';
 import { ExplorerMapComponent } from './features/explorer/explorer-map.component';
@@ -82,6 +83,15 @@ export class AppComponent implements OnInit {
   @HostListener('document:keydown.escape')
   onEscape(): void {
     this.exportMenuOpen.set(false);
+  }
+
+  @HostListener('window:message', ['$event'])
+  onHostMessage(event: MessageEvent): void {
+    if (!isTrustedCicadaHostMessage(event)) return;
+    const data = event.data as { type?: string } | null;
+    if (data && typeof data === 'object' && data.type === 'cicada:host:session-refreshed') {
+      void this.store.refreshAllData();
+    }
   }
 
   toggleExportMenu(event: MouseEvent): void {

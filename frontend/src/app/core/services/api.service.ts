@@ -16,6 +16,7 @@ import {
   Zone,
   ZonePayload,
 } from '../models/zonages.models';
+import { getCicadaHostOrigin } from '../utils/cicada-host';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -27,7 +28,7 @@ export class ApiService {
         try {
           window.parent.postMessage(
             { type: 'cicada:module:session-expired' },
-            window.location.origin,
+            getCicadaHostOrigin(),
           );
         } catch {
           // Ignore postMessage errors outside host origin

@@ -2,6 +2,7 @@ import { Component, ElementRef, HostListener, ViewChild, computed, effect, injec
 
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
+import { isTrustedCicadaHostMessage } from '../../core/utils/cicada-host';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 
 @Component({
@@ -34,7 +35,7 @@ export class TexteAccessSectionsComponent {
 
   @HostListener('window:message', ['$event'])
   onWindowMessage(event: MessageEvent): void {
-    if (event.origin !== window.location.origin) return;
+    if (!isTrustedCicadaHostMessage(event)) return;
     const data = event.data as { type?: string } | null;
     if (data && typeof data === 'object' && data.type === 'cicada:host:access-requested') {
       void this.store.refreshAllData();

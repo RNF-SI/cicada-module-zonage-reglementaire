@@ -17,6 +17,7 @@ PORT = int(os.environ.get('PORT', '8080'))
 MODULE_CODE = os.environ.get('CICADA_MODULE_CODE', 'zonages_reglementaires')
 BASE_PATH = os.environ.get('CICADA_BASE_PATH', '/')
 CICADA_CORE_API_URL = os.environ.get('CICADA_CORE_API_URL', '').rstrip('/')
+CICADA_INTERNAL_SECRET = os.environ.get('CICADA_INTERNAL_SECRET', '').strip()
 
 DATA_DIR = Path(os.environ.get('DATA_DIR', '/module/data'))
 DOCS_DIR = DATA_DIR / 'documents'

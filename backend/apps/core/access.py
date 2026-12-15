@@ -55,11 +55,18 @@ _ID_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _ID_CACHE_TTL_S = 30.0
 _ID_CACHE_MAX = 64
 
+# Micro-cache mémoire très court (5 s) pour absorber les rafales parallèles au chargement
+# de la page sans relâcher la fraîcheur des révocations/validations de droits.
+_ACCESS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_ACCESS_CACHE_TTL_S = 5.0
+_ACCESS_CACHE_MAX = 64
+
 
 def clear_user_cache() -> None:
-    """Vide le cache mémoire d'identité/sites résolus via le pont CICADA."""
+    """Vide les caches mémoire (identité/sites + micro-cache droits) résolus via le pont CICADA."""
     with _ID_CACHE_LOCK:
         _ID_CACHE.clear()
+        _ACCESS_CACHE.clear()
 
 
 def _header(headers: Mapping[str, Any], name: str) -> str:
@@ -176,6 +183,31 @@ def _fetch_bridge_identity_cached(token: str) -> dict[str, Any]:
     return bundle
 
 
+def _fetch_bridge_access_cached(token: str) -> dict[str, Any]:
+    """Interroge `/api/modules/bridge/access/` avec un micro-cache mémoire de 5 s (réponses valides uniquement)."""
+    if not token:
+        return {'available': False}
+    now = time.monotonic()
+    with _ID_CACHE_LOCK:
+        cached = _ACCESS_CACHE.get(token)
+        if cached and (now - cached[0]) < _ACCESS_CACHE_TTL_S:
+            return cached[1]
+
+    res = bridge.fetch_cicada_bridge(token, 'access')
+    if not (res.get('available') and isinstance(res.get('raw'), dict)):
+        return res
+
+    with _ID_CACHE_LOCK:
+        if len(_ACCESS_CACHE) >= _ACCESS_CACHE_MAX:
+            expired = [k for k, (ts, _) in _ACCESS_CACHE.items() if (now - ts) >= _ACCESS_CACHE_TTL_S]
+            for k in expired:
+                _ACCESS_CACHE.pop(k, None)
+            if len(_ACCESS_CACHE) >= _ACCESS_CACHE_MAX:
+                _ACCESS_CACHE.clear()
+        _ACCESS_CACHE[token] = (now, res)
+    return res
+
+
 def _index_cicada_role_requests(
     items: list[dict[str, Any]],
 ) -> tuple[set[int], set[int], dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
@@ -220,7 +252,7 @@ def resolve_user(headers: Mapping[str, Any]) -> dict[str, Any]:
 
     if settings.CICADA_CORE_API_URL:
         bundle = _fetch_bridge_identity_cached(token) if token else {}
-        access_res = bridge.fetch_cicada_bridge(token, 'access') if token else {'available': False}
+        access_res = _fetch_bridge_access_cached(token) if token else {'available': False}
         access_raw = (
             access_res.get('raw')
             if access_res.get('available') and isinstance(access_res.get('raw'), dict)

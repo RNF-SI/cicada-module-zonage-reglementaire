@@ -35,7 +35,9 @@ LABEL org.cicada.module.port="8080"
 # réglementaires (role_og:<id>, role_site:<id>) via POST /api/validations/request_module_access/ ;
 # la lecture des données reste publique dans le module pour tous les utilisateurs autorisés.
 LABEL org.cicada.module.requires_access="true"
+LABEL org.cicada.module.access_mode="resource"
 LABEL org.cicada.module.database="postgres"
+LABEL org.cicada.module.storage="volume"
 LABEL org.cicada.module.memory="512M"
 LABEL org.cicada.module.cpus="1.0"
 

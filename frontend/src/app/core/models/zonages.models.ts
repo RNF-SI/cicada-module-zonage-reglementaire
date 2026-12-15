@@ -64,6 +64,7 @@ export interface ModuleAccess {
 export interface ModuleContext {
   module_code: string;
   base_path: string;
+  host_origin?: string;
   user_id: string;
   user_name: string;
   role_level: string;
