@@ -175,6 +175,22 @@
           }
         </select>
 
+        <label
+          class="explorer-caduc-toggle"
+          [class.active]="includeCaducs()"
+          title="Afficher aussi les anciens textes (abrogés, annulés ou temporaires expirés)"
+        >
+          <input
+            type="checkbox"
+            [ngModel]="includeCaducs()"
+            (ngModelChange)="setIncludeCaducs($event)"
+          />
+          <span>Anciens textes</span>
+          @if (caducTextesCount() > 0) {
+            <span class="tab-pill-count">{{ caducTextesCount() }}</span>
+          }
+        </label>
+
         <button
           type="button"
           class="btn-pill-outline"
@@ -242,7 +258,7 @@
             (ngModelChange)="filterTexteId.set($event)"
           >
             <option value="">Tous les textes</option>
-            @for (t of store.textes(); track t.id_texte) {
+            @for (t of selectableTextes(); track t.id_texte) {
               <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
             }
           </select>
@@ -254,7 +270,7 @@
             id="exp-statut"
             class="filter-select"
             [ngModel]="filterStatut()"
-            (ngModelChange)="filterStatut.set($event)"
+            (ngModelChange)="onFilterStatutChange($event)"
           >
             <option value="">Tous les statuts</option>
             @for (st of store.referentiel()?.nomenclatures?.STATUT_TEXTE ?? []; track st.code) {
@@ -308,7 +324,7 @@
       <div class="explorer-summary-right">
         <span class="explorer-count-badge">
           <strong>{{ filteredResults().length }}</strong>
-          <span>/ {{ store.zones().length }} zone{{ store.zones().length > 1 ? 's' : '' }}</span>
+          <span>/ {{ totalExplorableZonesCount() }} zone{{ totalExplorableZonesCount() > 1 ? 's' : '' }}</span>
         </span>
 
         @if (mappedFilteredCount() > 0) {
@@ -341,6 +357,11 @@
               <span>Aucune zone réglementaire ne correspond à vos filtres</span>
               <button type="button" class="btn btn-primary btn-sm" (click)="resetAllFilters()">
                 Afficher toutes les zones
+              </button>
+            } @else if (!includeCaducs() && hiddenCaducZonesCount() > 0) {
+              <span>Aucune zone active à afficher ({{ hiddenCaducZonesCount() }} zone{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} liée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} à d'anciens textes)</span>
+              <button type="button" class="btn btn-primary btn-sm" (click)="setIncludeCaducs(true)">
+                Afficher les anciens textes
               </button>
             } @else {
               <span>Aucune zone cartographiée pour le moment</span>
@@ -493,8 +514,18 @@
                     <div class="explorer-texte-item">
                       <div class="explorer-texte-item__head">
                         <strong>{{ t.nom_reglementation }}</strong>
-                        @let stCfg = ui.statutConfig(t.statut_texte);
-                        <app-tag-badge [variant]="stCfg.variant" [icon]="stCfg.icon" [label]="stCfg.label" />
+                        <div class="explorer-texte-item__badges">
+                          @let stCfg = ui.statutConfig(t.statut_texte);
+                          <app-tag-badge [variant]="stCfg.variant" [icon]="stCfg.icon" [label]="stCfg.label" />
+                          @if (isTexteTemporaireExpire(t)) {
+                            <span
+                              class="tag tag--neutral tag--xs"
+                              [title]="'Texte temporaire expiré le ' + ui.formatDate(t.date_fin)"
+                            >
+                              Expiré le {{ ui.formatDate(t.date_fin) }}
+                            </span>
+                          }
+                        </div>
                       </div>
                       <div class="explorer-texte-item__meta">
                         {{ t.type_texte || t.type_reglementation }}
@@ -715,6 +746,8 @@
               <p>
                 @if (hasAnyFilter()) {
                   Aucune zone réglementaire ne correspond à ces critères.
+                } @else if (!includeCaducs() && hiddenCaducZonesCount() > 0) {
+                  Aucune zone réglementaire active ({{ hiddenCaducZonesCount() }} masquée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} car liée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} à d'anciens textes).
                 } @else {
                   Aucune zone réglementaire enregistrée.
                 }
@@ -722,6 +755,10 @@
               @if (hasAnyFilter()) {
                 <button type="button" class="btn-clear-search" (click)="resetAllFilters()">
                   Réinitialiser les filtres
+                </button>
+              } @else if (!includeCaducs() && hiddenCaducZonesCount() > 0) {
+                <button type="button" class="btn-clear-search" (click)="setIncludeCaducs(true)">
+                  Afficher les anciens textes
                 </button>
               }
             </div>
@@ -773,10 +810,10 @@
                     @if (!item.zone.geom_json) {
                       <span class="tag tag--warning tag--xs">Sans géométrie</span>
                     }
-                    @if (item.zone.textes.length > 0) {
-                      <span>· {{ item.zone.textes[0].nom_reglementation }}</span>
-                      @if (item.zone.textes.length > 1) {
-                        <span>(+{{ item.zone.textes.length - 1 }})</span>
+                    @if (item.visibleTextes.length > 0) {
+                      <span>· {{ item.visibleTextes[0].nom_reglementation }}</span>
+                      @if (item.visibleTextes.length > 1) {
+                        <span>(+{{ item.visibleTextes.length - 1 }})</span>
                       }
                     }
                   </div>
