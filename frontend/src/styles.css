@@ -4099,6 +4099,40 @@ textarea {
   accent-color: var(--terra-cotta);
 }
 
+.explorer-caduc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--gray-light);
+  border-radius: var(--radius-pill);
+  background-color: var(--white);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--gray-dark);
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--shadow-xs);
+  transition: all var(--transition-fast);
+}
+
+.explorer-caduc-toggle:hover:not(.active) {
+  border-color: var(--primary);
+  color: var(--black);
+}
+
+.explorer-caduc-toggle.active {
+  border-color: var(--primary);
+  background-color: var(--primary-bg-subtle);
+  color: var(--primary);
+}
+
+.explorer-caduc-toggle input {
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
 .explorer-actions-field {
   display: flex;
   align-items: center;
@@ -4609,6 +4643,13 @@ textarea {
   flex-wrap: wrap;
   gap: 6px;
   font-size: 13px;
+}
+
+.explorer-texte-item__badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .explorer-texte-item__meta {

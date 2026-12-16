@@ -13,7 +13,7 @@ import {
 import { FormsModule } from '@angular/forms';
 import type * as LeafletNS from 'leaflet';
 
-import { Disposition, Texte, Zone } from '../../core/models/zonages.models';
+import { Disposition, Texte, Zone, ZoneTexteRef } from '../../core/models/zonages.models';
 import { UiService } from '../../core/services/ui.service';
 import { ZONE_COLORS, ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
@@ -52,6 +52,7 @@ export interface ExplorerVisualStatus {
 
 export interface ExplorerZoneResult {
   zone: Zone;
+  visibleTextes: ZoneTexteRef[];
   allDispositions: Disposition[];
   matchingDispositions: Disposition[];
   mainDispositions: Disposition[];
@@ -128,6 +129,8 @@ const REGIME_LEGEND_ORDER: Record<string, number> = {
   'Autre': 95,
 };
 
+const CADUC_STATUTS = new Set<string>(['Abrogé', 'Annulé']);
+
 const GEOMETRY_TYPE_LABELS: Record<string, string> = {
   Polygon: 'Polygone',
   MultiPolygon: 'Multi-polygone',
@@ -161,6 +164,7 @@ export class ExplorerMapComponent implements OnDestroy {
   readonly regimeGroup = signal<RegimeGroupKey>('');
   readonly exactRegime = signal<string>('');
   readonly includeExceptions = signal<boolean>(true);
+  readonly includeCaducs = signal<boolean>(false);
 
   // Filtres complémentaires
   readonly advancedFiltersOpen = signal<boolean>(false);
@@ -188,6 +192,73 @@ export class ExplorerMapComponent implements OnDestroy {
   private lastFilterSignature = '';
   private suppressMoveTracking = false;
 
+  readonly caducTexteIds = computed<Set<number>>(() => {
+    const ids = new Set<number>();
+    for (const t of this.store.textes()) {
+      if (this.isTexteCaduc(t)) {
+        ids.add(t.id_texte);
+      }
+    }
+    return ids;
+  });
+
+  readonly caducTextesCount = computed<number>(() => this.caducTexteIds().size);
+
+  readonly selectableTextes = computed<Texte[]>(() => {
+    const textes = this.store.textes();
+    if (this.includeCaducs()) return textes;
+    const caducIds = this.caducTexteIds();
+    return textes.filter((t) => !caducIds.has(t.id_texte));
+  });
+
+  readonly activeDispositions = computed<Disposition[]>(() => {
+    const disps = this.store.dispositions();
+    if (this.includeCaducs()) return disps;
+    const caducIds = this.caducTexteIds();
+    return disps.filter((d) => !caducIds.has(d.id_texte));
+  });
+
+  readonly rawDispsByZone = computed<Map<number, Disposition[]>>(() => {
+    const map = new Map<number, Disposition[]>();
+    for (const d of this.store.dispositions()) {
+      for (const zid of d.zone_ids || []) {
+        let arr = map.get(zid);
+        if (!arr) {
+          arr = [];
+          map.set(zid, arr);
+        }
+        arr.push(d);
+      }
+    }
+    return map;
+  });
+
+  readonly totalExplorableZonesCount = computed<number>(() => {
+    const zones = this.store.zones();
+    if (this.includeCaducs()) return zones.length;
+    const caducIds = this.caducTexteIds();
+    const rawByZone = this.rawDispsByZone();
+    let count = 0;
+    for (const zone of zones) {
+      const rawZoneDisps = rawByZone.get(zone.id_zone) || [];
+      const hadLinks = (zone.texte_ids || []).length > 0 || rawZoneDisps.length > 0;
+      if (!hadLinks) {
+        count += 1;
+        continue;
+      }
+      const hasActiveTexte = (zone.texte_ids || []).some((tid) => !caducIds.has(tid));
+      const hasActiveDisp = rawZoneDisps.some((d) => !caducIds.has(d.id_texte));
+      if (hasActiveTexte || hasActiveDisp) {
+        count += 1;
+      }
+    }
+    return count;
+  });
+
+  readonly hiddenCaducZonesCount = computed<number>(() =>
+    Math.max(0, this.store.zones().length - this.totalExplorableZonesCount()),
+  );
+
   readonly dispositionsById = computed<Record<number, Disposition>>(() => {
     const map: Record<number, Disposition> = {};
     for (const d of this.store.dispositions()) {
@@ -199,9 +270,9 @@ export class ExplorerMapComponent implements OnDestroy {
   readonly hasDispositionFilter = computed<boolean>(() =>
     Boolean(
       this.selectedPortee() ||
-        this.regimeGroup() ||
-        this.exactRegime() ||
-        this.filterAttributCode(),
+      this.regimeGroup() ||
+      this.exactRegime() ||
+      this.filterAttributCode(),
     ),
   );
 
@@ -221,9 +292,9 @@ export class ExplorerMapComponent implements OnDestroy {
       this.hasDispositionFilter() ||
       Boolean(
         this.filterSiteId() ||
-          this.filterTexteId() ||
-          this.filterStatut() ||
-          this.searchQuery().trim(),
+        this.filterTexteId() ||
+        this.filterStatut() ||
+        this.searchQuery().trim(),
       ),
   );
 
@@ -231,7 +302,7 @@ export class ExplorerMapComponent implements OnDestroy {
   readonly allPorteeOptions = computed<PorteeOption[]>(() => {
     const ref = this.store.referentiel();
     if (!ref) return [];
-    const disps = this.store.dispositions();
+    const disps = this.activeDispositions();
 
     const actDispCounts: Record<string, number> = {};
     const actZoneSets: Record<string, Set<number>> = {};
@@ -333,7 +404,7 @@ export class ExplorerMapComponent implements OnDestroy {
     const ref = this.store.referentiel();
     if (!ref) return [];
     const counts: Record<string, number> = {};
-    for (const d of this.store.dispositions()) {
+    for (const d of this.activeDispositions()) {
       for (const a of d.attributs || []) {
         counts[a.code] = (counts[a.code] || 0) + 1;
       }
@@ -362,12 +433,14 @@ export class ExplorerMapComponent implements OnDestroy {
   // Résultats filtrés : chaque entrée représente une zone visible sur la carte
   readonly filteredResults = computed<ExplorerZoneResult[]>(() => {
     const zones = this.store.zones();
-    const disps = this.store.dispositions();
+    const rawDispsByZone = this.rawDispsByZone();
     const textesById = this.store.textesById();
     const sitesById = this.store.cicadaSitesById();
     const ref = this.store.referentiel();
     const zpfByCode = this.store.zpfByCode();
 
+    const includeCaducs = this.includeCaducs();
+    const caducIds = this.caducTexteIds();
     const portee = this.selectedPortee();
     const includeParents = this.includeParentRules();
     const rGroup = this.regimeGroup();
@@ -471,9 +544,9 @@ export class ExplorerMapComponent implements OnDestroy {
     const selectedSite = siteIdStr ? sitesById[Number(siteIdStr)] ?? null : null;
     const numericSiteId = siteIdStr ? Number(siteIdStr) : null;
 
-    const matchesSite = (z: Zone): boolean => {
+    const matchesSite = (z: Zone, visibleTexteIds: number[]): boolean => {
       if (numericSiteId === null) return true;
-      const linkedViaTexte = (z.texte_ids || []).some((tid) =>
+      const linkedViaTexte = visibleTexteIds.some((tid) =>
         this.store.getTexteSiteIds(textesById[tid]).includes(numericSiteId),
       );
       if (linkedViaTexte) return true;
@@ -483,30 +556,33 @@ export class ExplorerMapComponent implements OnDestroy {
       return false;
     };
 
-    // Index des dispositions par zone
-    const dispsByZone = new Map<number, Disposition[]>();
-    for (const d of disps) {
-      for (const zid of d.zone_ids || []) {
-        let arr = dispsByZone.get(zid);
-        if (!arr) {
-          arr = [];
-          dispsByZone.set(zid, arr);
-        }
-        arr.push(d);
-      }
-    }
-
     const results: ExplorerZoneResult[] = [];
 
     zones.forEach((zone, idx) => {
-      if (!matchesSite(zone)) return;
+      const rawZoneDisps = rawDispsByZone.get(zone.id_zone) || [];
+      const visibleTextes = includeCaducs
+        ? zone.textes || []
+        : (zone.textes || []).filter((t) => !caducIds.has(t.id_texte));
+      const visibleTexteIds = includeCaducs
+        ? zone.texte_ids || []
+        : (zone.texte_ids || []).filter((tid) => !caducIds.has(tid));
+      const zoneDisps = includeCaducs
+        ? rawZoneDisps
+        : rawZoneDisps.filter((d) => !caducIds.has(d.id_texte));
 
-      const zoneDisps = dispsByZone.get(zone.id_zone) || [];
+      if (!includeCaducs) {
+        const hadLinks = (zone.texte_ids || []).length > 0 || rawZoneDisps.length > 0;
+        const hasVisibleLinks = visibleTexteIds.length > 0 || zoneDisps.length > 0;
+        if (hadLinks && !hasVisibleLinks) return;
+      }
+
+      if (!matchesSite(zone, visibleTexteIds)) return;
 
       if (!hasFilter) {
         const defaultColor = ZONE_COLORS[idx % ZONE_COLORS.length];
         results.push({
           zone,
+          visibleTextes,
           allDispositions: zoneDisps,
           matchingDispositions: zoneDisps,
           mainDispositions: zoneDisps.filter((d) => !d.id_disposition_parente),
@@ -536,16 +612,16 @@ export class ExplorerMapComponent implements OnDestroy {
         if (matchedDisps.length === 0) return;
       } else {
         // Filtres uniquement sur texte, statut, site ou recherche libre
-        if (texteIdStr && !(zone.texte_ids || []).includes(Number(texteIdStr))) return;
+        if (texteIdStr && !visibleTexteIds.includes(Number(texteIdStr))) return;
         if (
           statut &&
-          !(zone.texte_ids || []).some((tid) => textesById[tid]?.statut_texte === statut)
+          !visibleTexteIds.some((tid) => textesById[tid]?.statut_texte === statut)
         ) {
           return;
         }
         if (normSearch) {
           const zoneHay = this.normalizeText(
-            `${zone.nom_zone} ${zone.description || ''} ${(zone.textes || []).map((t) => t.nom_reglementation).join(' ')}`,
+            `${zone.nom_zone} ${zone.description || ''} ${visibleTextes.map((t) => t.nom_reglementation).join(' ')}`,
           );
           if (!zoneHay.includes(normSearch) && matchedDisps.length === 0) return;
         }
@@ -565,6 +641,7 @@ export class ExplorerMapComponent implements OnDestroy {
 
       results.push({
         zone,
+        visibleTextes,
         allDispositions: zoneDisps,
         matchingDispositions: matchedDisps,
         mainDispositions: mainDisps,
@@ -603,8 +680,8 @@ export class ExplorerMapComponent implements OnDestroy {
     const res = this.selectedResult();
     if (!res) return [];
     const byId = this.store.textesById();
-    return (res.zone.texte_ids || [])
-      .map((tid) => byId[tid])
+    return res.visibleTextes
+      .map((ref) => byId[ref.id_texte])
       .filter((t): t is Texte => Boolean(t));
   });
 
@@ -646,7 +723,10 @@ export class ExplorerMapComponent implements OnDestroy {
   // Phrase descriptive claire du filtre actif
   readonly activeFilterSummary = computed<string>(() => {
     if (!this.hasAnyFilter()) {
-      return 'Toutes les zones réglementaires sont affichées sur la carte.';
+      if (this.includeCaducs()) {
+        return 'Toutes les zones réglementaires sont affichées sur la carte (anciens textes inclus).';
+      }
+      return 'Zones réglementaires actives affichées sur la carte (anciens textes masqués).';
     }
 
     const parts: string[] = [];
@@ -689,6 +769,9 @@ export class ExplorerMapComponent implements OnDestroy {
       const n = this.exceptionOnlyCount();
       parts.push(`${n} zone${n > 1 ? 's' : ''} uniquement par exception`);
     }
+    if (this.includeCaducs()) {
+      parts.push('anciens textes inclus');
+    }
 
     return parts.join(' · ');
   });
@@ -707,6 +790,7 @@ export class ExplorerMapComponent implements OnDestroy {
         this.regimeGroup(),
         this.exactRegime(),
         this.includeExceptions() ? '1' : '0',
+        this.includeCaducs() ? '1' : '0',
         this.filterSiteId(),
         this.filterTexteId(),
         this.filterStatut(),
@@ -840,6 +924,26 @@ export class ExplorerMapComponent implements OnDestroy {
     }
   }
 
+  onFilterStatutChange(statut: string): void {
+    this.filterStatut.set(statut);
+    if (statut && CADUC_STATUTS.has(statut) && !this.includeCaducs()) {
+      this.includeCaducs.set(true);
+    }
+  }
+
+  setIncludeCaducs(enabled: boolean): void {
+    this.includeCaducs.set(enabled);
+    if (!enabled) {
+      if (this.filterStatut() && CADUC_STATUTS.has(this.filterStatut())) {
+        this.filterStatut.set('');
+      }
+      const selectedTexteId = this.filterTexteId();
+      if (selectedTexteId && this.caducTexteIds().has(Number(selectedTexteId))) {
+        this.filterTexteId.set('');
+      }
+    }
+  }
+
   resetAllFilters(): void {
     this.selectedPortee.set(null);
     this.porteeInput.set('');
@@ -848,6 +952,7 @@ export class ExplorerMapComponent implements OnDestroy {
     this.regimeGroup.set('');
     this.exactRegime.set('');
     this.includeExceptions.set(true);
+    this.includeCaducs.set(false);
     this.filterSiteId.set('');
     this.filterTexteId.set('');
     this.filterStatut.set('');
@@ -936,7 +1041,7 @@ export class ExplorerMapComponent implements OnDestroy {
           regimes: r.regimes,
           nb_dispositions_correspondantes: r.matchingDispositions.length,
           nb_dispositions_total: r.allDispositions.length,
-          textes: (r.zone.textes || []).map((t) => t.nom_reglementation),
+          textes: r.visibleTextes.map((t) => t.nom_reglementation),
         },
       }));
 
@@ -993,7 +1098,28 @@ export class ExplorerMapComponent implements OnDestroy {
     return REGIME_COLORS[regime] || '#746F6E';
   }
 
+  isTexteTemporaireExpire(t: Texte | undefined): boolean {
+    if (!t || t.permanent_temporaire || !t.date_fin) return false;
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(t.date_fin.trim());
+    if (!match) return false;
+    return match[1] < this.todayIsoDate();
+  }
+
+  isTexteCaduc(t: Texte | undefined): boolean {
+    if (!t) return false;
+    if (CADUC_STATUTS.has(t.statut_texte)) return true;
+    return this.isTexteTemporaireExpire(t);
+  }
+
   // --- Helpers internes ---
+
+  private todayIsoDate(): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
 
   private normalizeText(text: string): string {
     return text
@@ -1327,19 +1453,19 @@ export class ExplorerMapComponent implements OnDestroy {
 
       const statusHtml = item.visualStatus
         ? `<div style="margin:6px 0 4px;">` +
-          `<span style="display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:700; color:#343433; background:${dashed ? '#FFF3D6' : '#F3F4F6'}; border:1.5px ${dashed ? 'dashed' : 'solid'} ${escapeHtml(strokeColor)};">` +
-          `<span style="width:9px; height:9px; border-radius:2px; background:${escapeHtml(fillColor)}; border:1.5px ${dashed ? 'dashed' : 'solid'} ${escapeHtml(strokeColor)}; display:inline-block;"></span>` +
-          `${escapeHtml(item.visualStatus.label)}` +
-          `</span>` +
-          (item.visualStatus.sublabel
-            ? `<div style="font-size:11.5px; color:#746F6E; margin-top:3px;">${escapeHtml(item.visualStatus.sublabel)}</div>`
-            : '') +
-          `</div>`
+        `<span style="display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:700; color:#343433; background:${dashed ? '#FFF3D6' : '#F3F4F6'}; border:1.5px ${dashed ? 'dashed' : 'solid'} ${escapeHtml(strokeColor)};">` +
+        `<span style="width:9px; height:9px; border-radius:2px; background:${escapeHtml(fillColor)}; border:1.5px ${dashed ? 'dashed' : 'solid'} ${escapeHtml(strokeColor)}; display:inline-block;"></span>` +
+        `${escapeHtml(item.visualStatus.label)}` +
+        `</span>` +
+        (item.visualStatus.sublabel
+          ? `<div style="font-size:11.5px; color:#746F6E; margin-top:3px;">${escapeHtml(item.visualStatus.sublabel)}</div>`
+          : '') +
+        `</div>`
         : '';
 
       const dispSummary = this.hasAnyFilter()
         ? `<b>${item.matchingDispositions.length}</b> règle(s) correspondante(s) · ${item.allDispositions.length} au total`
-        : `<b>${item.allDispositions.length}</b> disposition(s) · <b>${z.textes.length}</b> texte(s)`;
+        : `<b>${item.allDispositions.length}</b> disposition(s) · <b>${item.visibleTextes.length}</b> texte(s)`;
 
       const tooltipStatus = item.visualStatus
         ? `<br/><span style="font-size:11.5px; color:#746F6E;">${escapeHtml(item.visualStatus.label)}</span>`
@@ -1352,16 +1478,16 @@ export class ExplorerMapComponent implements OnDestroy {
 
       layer.bindPopup(
         `<div class="map-popup-box">` +
-          `<strong>${escapeHtml(z.nom_zone)}</strong>` +
-          (z.surface_ha
-            ? `<div style="font-size:12px; color:#746F6E;">${escapeHtml(this.formatSurface(z.surface_ha))}</div>`
-            : '') +
-          statusHtml +
-          `<div style="font-size:12px; color:#025359; margin-top:4px;">${dispSummary}</div>` +
-          `<div class="map-popup-actions">` +
-          `<button type="button" class="map-popup-btn map-popup-btn--primary" data-explorer-action="inspect">Voir le détail</button>` +
-          `</div>` +
-          `</div>`,
+        `<strong>${escapeHtml(z.nom_zone)}</strong>` +
+        (z.surface_ha
+          ? `<div style="font-size:12px; color:#746F6E;">${escapeHtml(this.formatSurface(z.surface_ha))}</div>`
+          : '') +
+        statusHtml +
+        `<div style="font-size:12px; color:#025359; margin-top:4px;">${dispSummary}</div>` +
+        `<div class="map-popup-actions">` +
+        `<button type="button" class="map-popup-btn map-popup-btn--primary" data-explorer-action="inspect">Voir le détail</button>` +
+        `</div>` +
+        `</div>`,
       );
 
       layer.on('popupopen', (ev: LeafletNS.PopupEvent) => {
