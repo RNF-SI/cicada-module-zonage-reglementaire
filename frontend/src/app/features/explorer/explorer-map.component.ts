@@ -270,9 +270,9 @@ export class ExplorerMapComponent implements OnDestroy {
   readonly hasDispositionFilter = computed<boolean>(() =>
     Boolean(
       this.selectedPortee() ||
-      this.regimeGroup() ||
-      this.exactRegime() ||
-      this.filterAttributCode(),
+        this.regimeGroup() ||
+        this.exactRegime() ||
+        this.filterAttributCode(),
     ),
   );
 
@@ -292,9 +292,9 @@ export class ExplorerMapComponent implements OnDestroy {
       this.hasDispositionFilter() ||
       Boolean(
         this.filterSiteId() ||
-        this.filterTexteId() ||
-        this.filterStatut() ||
-        this.searchQuery().trim(),
+          this.filterTexteId() ||
+          this.filterStatut() ||
+          this.searchQuery().trim(),
       ),
   );
 
@@ -1453,14 +1453,14 @@ export class ExplorerMapComponent implements OnDestroy {
 
       const statusHtml = item.visualStatus
         ? `<div style="margin:6px 0 4px;">` +
-        `<span style="display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:700; color:#343433; background:${dashed ? '#FFF3D6' : '#F3F4F6'}; border:1.5px ${dashed ? 'dashed' : 'solid'} ${escapeHtml(strokeColor)};">` +
-        `<span style="width:9px; height:9px; border-radius:2px; background:${escapeHtml(fillColor)}; border:1.5px ${dashed ? 'dashed' : 'solid'} ${escapeHtml(strokeColor)}; display:inline-block;"></span>` +
-        `${escapeHtml(item.visualStatus.label)}` +
-        `</span>` +
-        (item.visualStatus.sublabel
-          ? `<div style="font-size:11.5px; color:#746F6E; margin-top:3px;">${escapeHtml(item.visualStatus.sublabel)}</div>`
-          : '') +
-        `</div>`
+          `<span style="display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:700; color:#343433; background:${dashed ? '#FFF3D6' : '#F3F4F6'}; border:1.5px ${dashed ? 'dashed' : 'solid'} ${escapeHtml(strokeColor)};">` +
+          `<span style="width:9px; height:9px; border-radius:2px; background:${escapeHtml(fillColor)}; border:1.5px ${dashed ? 'dashed' : 'solid'} ${escapeHtml(strokeColor)}; display:inline-block;"></span>` +
+          `${escapeHtml(item.visualStatus.label)}` +
+          `</span>` +
+          (item.visualStatus.sublabel
+            ? `<div style="font-size:11.5px; color:#746F6E; margin-top:3px;">${escapeHtml(item.visualStatus.sublabel)}</div>`
+            : '') +
+          `</div>`
         : '';
 
       const dispSummary = this.hasAnyFilter()
@@ -1478,16 +1478,16 @@ export class ExplorerMapComponent implements OnDestroy {
 
       layer.bindPopup(
         `<div class="map-popup-box">` +
-        `<strong>${escapeHtml(z.nom_zone)}</strong>` +
-        (z.surface_ha
-          ? `<div style="font-size:12px; color:#746F6E;">${escapeHtml(this.formatSurface(z.surface_ha))}</div>`
-          : '') +
-        statusHtml +
-        `<div style="font-size:12px; color:#025359; margin-top:4px;">${dispSummary}</div>` +
-        `<div class="map-popup-actions">` +
-        `<button type="button" class="map-popup-btn map-popup-btn--primary" data-explorer-action="inspect">Voir le détail</button>` +
-        `</div>` +
-        `</div>`,
+          `<strong>${escapeHtml(z.nom_zone)}</strong>` +
+          (z.surface_ha
+            ? `<div style="font-size:12px; color:#746F6E;">${escapeHtml(this.formatSurface(z.surface_ha))}</div>`
+            : '') +
+          statusHtml +
+          `<div style="font-size:12px; color:#025359; margin-top:4px;">${dispSummary}</div>` +
+          `<div class="map-popup-actions">` +
+          `<button type="button" class="map-popup-btn map-popup-btn--primary" data-explorer-action="inspect">Voir le détail</button>` +
+          `</div>` +
+          `</div>`,
       );
 
       layer.on('popupopen', (ev: LeafletNS.PopupEvent) => {
