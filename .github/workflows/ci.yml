@@ -96,5 +96,11 @@ jobs:
           test "$port" = "8080"
           db=$(docker inspect --format '{{index .Config.Labels "org.cicada.module.database"}}' cicada-module-zonages-reglementaires:ci)
           test "$db" = "postgres"
-          docker run --rm --entrypoint python3 cicada-module-zonages-reglementaires:ci \
+          storage=$(docker inspect --format '{{index .Config.Labels "org.cicada.module.storage"}}' cicada-module-zonages-reglementaires:ci)
+          test "$storage" = "volume"
+          user=$(docker inspect --format '{{.Config.User}}' cicada-module-zonages-reglementaires:ci)
+          test "$user" = "moduleuser"
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+            --entrypoint python3 cicada-module-zonages-reglementaires:ci \
             -c "import apps.zonages.views, apps.core.db, apps.referentiel, psycopg; print('Container imports OK')"

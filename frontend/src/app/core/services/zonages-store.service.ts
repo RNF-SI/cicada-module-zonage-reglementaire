@@ -6,6 +6,7 @@ import {
   CicadaPlan,
   CicadaSite,
   Disposition,
+  IntegrationStatusFilter,
   ModuleAccess,
   ModuleContext,
   ModuleViewMode,
@@ -16,11 +17,13 @@ import {
   TabName,
   TagVariant,
   Texte,
+  TexteDetailSection,
   TypePortee,
   Zone,
 } from '../models/zonages.models';
 import { ApiService } from './api.service';
 import { UiService } from './ui.service';
+import { getCicadaHostOrigin, setCicadaHostOrigin } from '../utils/cicada-host';
 
 export const ZONE_COLORS = ['#025359', '#B74D5D', '#04854B', '#C97B2B', '#4E6B8A', '#8A4F7D'] as const;
 
@@ -31,6 +34,7 @@ export class ZonagesStoreService {
 
   readonly loading = signal<boolean>(true);
   readonly context = signal<ModuleContext | null>(null);
+  readonly maxUploadMb = computed<number>(() => this.context()?.max_upload_mb ?? 20);
   readonly access = signal<ModuleAccess>({
     requires_access: false,
     is_super_admin: false,
@@ -56,25 +60,42 @@ export class ZonagesStoreService {
 
   readonly viewMode = signal<ModuleViewMode>('home');
   readonly activeTab = signal<TabName>('textes');
+  readonly integrationStatusFilter = signal<IntegrationStatusFilter>('all');
+  readonly selectedTexteId = signal<number | null>(null);
+  readonly texteDetailSection = signal<TexteDetailSection>('overview');
   readonly heroFormTitle = signal<string | null>(null);
 
-  // Filtres partagés pour la navigation inter-onglets
+  // Filtres partagés pour la navigation
   readonly zoneFilterTexteId = signal<string>('');
   readonly dispFilterTexteId = signal<string>('');
   readonly dispFilterZoneId = signal<string>('');
+
+  // Signaux pour la chaîne de saisie guidée (Texte -> Zones -> Dispositions -> Synthèse)
+  readonly pendingZoneCreateSeq = signal<number>(0);
+  readonly pendingDispCreate = signal<{
+    texteId: number;
+    zoneId: number | null;
+    seq: number;
+  } | null>(null);
+  readonly focusedZoneId = signal<number | null>(null);
+  readonly focusedDispositionId = signal<number | null>(null);
+  private pipelineSeq = 0;
 
   // Signal pour ouvrir le formulaire de création depuis le bouton Hero
   readonly createTrigger = signal<{ tab: TabName; seq: number } | null>(null);
   private triggerSeq = 0;
 
-  // Signal pour revenir à la liste des textes depuis le fil d'Ariane
-  readonly textesListResetSeq = signal<number>(0);
+  // Signal pour revenir à la liste de l'onglet actif depuis le fil d'Ariane ou la navigation
+  readonly formResetSeq = signal<number>(0);
 
   // Signal pour faire défiler vers la section "Droits d'édition & rôles réglementaires"
   readonly scrollToAccessRequestSeq = signal<number>(0);
 
   // Modale de demande de rôle réglementaire (style « Mes sites »)
   readonly roleRequestModalOpen = signal<boolean>(false);
+
+  // Texte en cours de validation d'intégration
+  readonly validatingTexteId = signal<number | null>(null);
 
   readonly hasRequestableRoles = computed<boolean>(
     () => this.requestableSites().length > 0 || this.requestableOrganismes().length > 0,
@@ -104,11 +125,14 @@ export class ZonagesStoreService {
     // Ajoute d'éventuels sites éditables via rôle réglementaire non retournés par /bridge/sites
     for (const sid of allowed) {
       if (!byId.has(sid)) {
+        const matchSiteRef = this.textes()
+          .flatMap((t) => t.sites || [])
+          .find((s) => s.id_site === sid && s.nom_site);
         const matchTexte = this.textes().find((t) => t.id_site === sid && t.nom_site);
         const matchRole = this.activeRoles().find((r) => r.id_site === sid && r.scope);
         byId.set(sid, {
           id_site: sid,
-          nom_site: matchTexte?.nom_site || matchRole?.scope || `Site #${sid}`,
+          nom_site: matchSiteRef?.nom_site || matchTexte?.nom_site || matchRole?.scope || `Site #${sid}`,
         });
       }
     }
@@ -116,8 +140,24 @@ export class ZonagesStoreService {
   });
 
   readonly editableTextes = computed<Texte[]>(() =>
-    this.textes().filter((t) => Boolean(t.can_edit)),
+    this.textes().filter((t) => Boolean(t.can_edit) && !this.isTexteLocked(t)),
   );
+
+  readonly selectedTexte = computed<Texte | null>(() => {
+    const id = this.selectedTexteId();
+    if (id === null) return null;
+    return this.textesById()[id] ?? null;
+  });
+
+  readonly textesCountByIntegrationStatus = computed(() => {
+    const all = this.textes();
+    const validated = all.filter((t) => this.isTexteLocked(t)).length;
+    return {
+      all: all.length,
+      in_progress: all.length - validated,
+      validated,
+    };
+  });
 
   readonly canCreateDisposition = computed<boolean>(() => this.editableTextes().length > 0);
 
@@ -175,6 +215,7 @@ export class ZonagesStoreService {
         this.api.getCicadaPlans().catch(() => ({ available: false, items: [] as CicadaPlan[] })),
       ]);
 
+      setCicadaHostOrigin(ctx.host_origin);
       this.context.set(ctx);
       this.access.set(
         ctx.access || {
@@ -218,6 +259,7 @@ export class ZonagesStoreService {
       })),
     ]);
 
+    setCicadaHostOrigin(ctx.host_origin);
     this.context.set(ctx);
     if (ctx.access) {
       this.access.set(ctx.access);
@@ -230,35 +272,175 @@ export class ZonagesStoreService {
     this.requestableSites.set(catalogRes?.requestable_sites || []);
   }
 
+  isTexteLocked(texte: Pick<Texte, 'is_locked' | 'is_validated' | 'date_validation'> | null | undefined): boolean {
+    if (!texte) return false;
+    return Boolean(texte.is_locked ?? texte.is_validated ?? (texte.date_validation || '').trim());
+  }
+
+  getTexteSiteIds(texte: Pick<Texte, 'site_ids' | 'id_site'> | null | undefined): number[] {
+    if (!texte) return [];
+    const ids: number[] = [];
+    if (Array.isArray(texte.site_ids)) {
+      for (const sid of texte.site_ids) {
+        if (typeof sid === 'number' && !Number.isNaN(sid) && !ids.includes(sid)) {
+          ids.push(sid);
+        }
+      }
+    }
+    if (typeof texte.id_site === 'number' && !Number.isNaN(texte.id_site) && !ids.includes(texte.id_site)) {
+      ids.unshift(texte.id_site);
+    }
+    return ids;
+  }
+
+  getTexteSites(texte: Texte | null | undefined): CicadaSite[] {
+    if (!texte) return [];
+    const byId = this.cicadaSitesById();
+    const refById = new Map<number, string>();
+    for (const ref of texte.sites || []) {
+      refById.set(ref.id_site, ref.nom_site);
+    }
+    return this.getTexteSiteIds(texte).map((sid) => {
+      const full = byId[sid];
+      if (full) return full;
+      return {
+        id_site: sid,
+        nom_site: refById.get(sid) || (texte.id_site === sid ? texte.nom_site : '') || `Site #${sid}`,
+      };
+    });
+  }
+
+  buildSiteGeomsFallback(siteIds: number[]): Record<number, { nom_site: string; geom: unknown }> {
+    const byId = this.cicadaSitesById();
+    const map: Record<number, { nom_site: string; geom: unknown }> = {};
+    for (const sid of siteIds) {
+      const site = byId[sid];
+      if (site) {
+        map[sid] = { nom_site: site.nom_site, geom: site.geom ?? null };
+      }
+    }
+    return map;
+  }
+
   goToModuleHome(): void {
     this.viewMode.set('home');
+    this.selectedTexteId.set(null);
+    this.focusedZoneId.set(null);
+    this.focusedDispositionId.set(null);
     this.heroFormTitle.set(null);
-    this.textesListResetSeq.update((v) => v + 1);
+    this.formResetSeq.update((v) => v + 1);
   }
 
   enterExplorer(): void {
     this.viewMode.set('explorer');
+    this.selectedTexteId.set(null);
+    this.focusedZoneId.set(null);
+    this.focusedDispositionId.set(null);
     this.heroFormTitle.set(null);
+    this.formResetSeq.update((v) => v + 1);
   }
 
-  enterSaisie(tab?: TabName): void {
+  enterSaisie(_tab?: TabName): void {
     this.viewMode.set('saisie');
+    this.selectedTexteId.set(null);
+    this.focusedZoneId.set(null);
+    this.focusedDispositionId.set(null);
     this.heroFormTitle.set(null);
-    if (tab) {
-      this.activeTab.set(tab);
-      if (tab === 'textes') {
-        this.textesListResetSeq.update((v) => v + 1);
-      }
+    this.activeTab.set('textes');
+    this.formResetSeq.update((v) => v + 1);
+  }
+
+  backToTextesList(): void {
+    this.enterSaisie('textes');
+  }
+
+  openTexteDetail(
+    texteId: number,
+    section: TexteDetailSection = 'overview',
+    opts?: {
+      autoCreateZone?: boolean;
+      autoCreateDispZoneId?: number | null;
+      focusZoneId?: number | null;
+      focusDispositionId?: number | null;
+      filterZoneId?: number | null;
+    },
+  ): void {
+    this.selectedTexteId.set(texteId);
+    this.texteDetailSection.set(section);
+    this.viewMode.set('texte-detail');
+    this.heroFormTitle.set(null);
+    this.zoneFilterTexteId.set(String(texteId));
+    this.dispFilterTexteId.set(String(texteId));
+    this.dispFilterZoneId.set(opts?.filterZoneId ? String(opts.filterZoneId) : '');
+    this.focusedZoneId.set(opts?.focusZoneId ?? null);
+    this.focusedDispositionId.set(opts?.focusDispositionId ?? null);
+
+    if (opts?.autoCreateZone) {
+      this.pipelineSeq += 1;
+      this.pendingZoneCreateSeq.set(this.pipelineSeq);
     }
+    if (opts && 'autoCreateDispZoneId' in opts) {
+      this.pipelineSeq += 1;
+      this.pendingDispCreate.set({
+        texteId,
+        zoneId: opts.autoCreateDispZoneId ?? null,
+        seq: this.pipelineSeq,
+      });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  switchTexteSection(
+    section: TexteDetailSection,
+    focusZoneId: number | null = null,
+    focusDispositionId: number | null = null,
+  ): void {
+    const tid = this.selectedTexteId();
+    if (tid === null) {
+      this.backToTextesList();
+      return;
+    }
+    this.texteDetailSection.set(section);
+    this.focusedZoneId.set(focusZoneId);
+    this.focusedDispositionId.set(section === 'dispositions' ? focusDispositionId : null);
+    if (section === 'zones') {
+      this.zoneFilterTexteId.set(String(tid));
+    } else if (section === 'dispositions') {
+      this.dispFilterTexteId.set(String(tid));
+      this.dispFilterZoneId.set('');
+    }
+    this.formResetSeq.update((v) => v + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  setFocusedDisposition(dispositionId: number | null): void {
+    this.focusedDispositionId.set(dispositionId);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  clearFocusedDisposition(): void {
+    this.focusedDispositionId.set(null);
+  }
+
+  clearPendingZoneCreate(): void {
+    this.pendingZoneCreateSeq.set(0);
+  }
+
+  clearPendingDispCreate(): void {
+    this.pendingDispCreate.set(null);
   }
 
   switchTab(tabName: TabName): void {
-    this.viewMode.set('saisie');
-    this.activeTab.set(tabName);
-    this.heroFormTitle.set(null);
     if (tabName === 'textes') {
-      this.textesListResetSeq.update((v) => v + 1);
+      this.enterSaisie('textes');
+      return;
     }
+    const tid = this.selectedTexteId();
+    if (tid !== null) {
+      this.switchTexteSection(tabName);
+      return;
+    }
+    this.enterSaisie('textes');
   }
 
   setHeroFormMode(title: string | null): void {
@@ -270,24 +452,153 @@ export class ZonagesStoreService {
     this.createTrigger.set({ tab, seq: this.triggerSeq });
   }
 
-  backToTextesList(): void {
+  backToList(): void {
     this.heroFormTitle.set(null);
-    this.textesListResetSeq.update((v) => v + 1);
+    this.formResetSeq.update((v) => v + 1);
   }
 
   openZonesForTexte(texteId: number | string): void {
-    this.zoneFilterTexteId.set(String(texteId));
-    this.switchTab('zones');
+    this.openTexteDetail(Number(texteId), 'zones');
   }
 
   openDispositionsForTexte(texteId: number | string): void {
-    this.dispFilterTexteId.set(String(texteId));
-    this.switchTab('dispositions');
+    this.openTexteDetail(Number(texteId), 'dispositions');
+  }
+
+  getTexteValidationMissing(texte: Texte | null | undefined): string[] {
+    if (!texte) {
+      return [
+        'le texte (nom et titre)',
+        'au moins une zone géographique',
+        'au moins une disposition réglementaire',
+      ];
+    }
+    const missing: string[] = [];
+    const hasTexte =
+      Boolean((texte.nom_reglementation || '').trim()) &&
+      Boolean((texte.titre_texte || '').trim());
+    if (!hasTexte) {
+      missing.push('le texte (nom et titre)');
+    }
+    const nbZones = Number(texte.nb_zones ?? 0);
+    if (nbZones < 1) {
+      missing.push('au moins une zone géographique');
+    }
+    const nbDispositions = Number(texte.nb_dispositions ?? 0);
+    if (nbDispositions < 1) {
+      missing.push('au moins une disposition réglementaire');
+    }
+    return missing;
+  }
+
+  canValidateTexte(texte: Texte | null | undefined): boolean {
+    return Boolean(texte && texte.can_edit && this.getTexteValidationMissing(texte).length === 0);
+  }
+
+  getTexteValidationBlockerMessage(texte: Texte | null | undefined): string | null {
+    const missing = this.getTexteValidationMissing(texte);
+    if (!missing.length) return null;
+    const missingStr =
+      missing.length === 1
+        ? missing[0]
+        : `${missing.slice(0, -1).join(', ')} et ${missing[missing.length - 1]}`;
+    return `Impossible de valider ce zonage réglementaire : il manque ${missingStr}.`;
+  }
+
+  async validateTexteIntegration(texte: Texte): Promise<boolean> {
+    if (!texte.can_edit) {
+      this.ui.showToast("Vous n'avez pas les droits de validation sur ce texte.", true);
+      return false;
+    }
+
+    const blocker = this.getTexteValidationBlockerMessage(texte);
+    if (blocker) {
+      this.ui.showToast(blocker, true);
+      return false;
+    }
+
+    const message =
+      `Confirmez-vous la validation de l'intégration complète du texte « ${texte.nom_reglementation} » ` +
+      `(${texte.nb_zones} zone(s), ${texte.nb_dispositions} disposition(s)) ? ` +
+      `Une fois validé, le texte, ses zones et ses dispositions seront verrouillés en lecture seule (vous pourrez le repasser en cours d'intégration via « Modifier ce texte »).`;
+
+    const ok = await this.ui.confirm({
+      title: "Valider l'intégration du texte",
+      message,
+      confirmLabel: "Valider l'intégration",
+      danger: false,
+    });
+    if (!ok) return false;
+
+    this.validatingTexteId.set(texte.id_texte);
+    try {
+      const validated = await this.api.validateTexte(texte.id_texte);
+      await this.refreshAllData();
+      this.ui.showToast(
+        `Texte validé le ${this.ui.formatDate(validated.date_validation)} et verrouillé en lecture seule.`,
+      );
+      return true;
+    } catch (err) {
+      this.ui.showToast(
+        err instanceof Error ? err.message : "Erreur lors de la validation de l'intégration.",
+        true,
+      );
+      return false;
+    } finally {
+      this.validatingTexteId.set(null);
+    }
+  }
+
+  async unvalidateTexteIntegration(texte: Texte): Promise<boolean> {
+    if (!texte.can_edit) {
+      this.ui.showToast("Vous n'avez pas les droits pour modifier ce texte.", true);
+      return false;
+    }
+
+    const dateTxt = texte.date_validation ? ` du ${this.ui.formatDate(texte.date_validation)}` : '';
+    const ok = await this.ui.confirm({
+      title: 'Modifier ce texte réglementaire',
+      message:
+        `Repasser le texte « ${texte.nom_reglementation} » en cours d'intégration ? ` +
+        `Il sera de nouveau modifiable (métadonnées, zones et dispositions) et la validation${dateTxt} devra être renouvelée après vos modifications.`,
+      confirmLabel: "Repasser en cours d'intégration",
+      danger: false,
+    });
+    if (!ok) return false;
+
+    this.validatingTexteId.set(texte.id_texte);
+    try {
+      await this.api.unvalidateTexte(texte.id_texte);
+      await this.refreshAllData();
+      this.ui.showToast(
+        "Texte déverrouillé : vous pouvez de nouveau modifier ses informations, zones et dispositions.",
+      );
+      return true;
+    } catch (err) {
+      this.ui.showToast(
+        err instanceof Error ? err.message : 'Erreur lors du déverrouillage du texte.',
+        true,
+      );
+      return false;
+    } finally {
+      this.validatingTexteId.set(null);
+    }
   }
 
   openDispositionsForZone(zoneId: number | string): void {
-    this.dispFilterZoneId.set(String(zoneId));
-    this.switchTab('dispositions');
+    const zid = Number(zoneId);
+    const currentTid = this.selectedTexteId();
+    if (currentTid !== null) {
+      this.openTexteDetail(currentTid, 'dispositions', { filterZoneId: zid });
+      return;
+    }
+    const zone = this.zones().find((z) => z.id_zone === zid);
+    const linkedTid = zone?.texte_ids?.[0];
+    if (linkedTid) {
+      this.openTexteDetail(linkedTid, 'dispositions', { filterZoneId: zid });
+      return;
+    }
+    this.enterSaisie('textes');
   }
 
   openRoleRequestModal(): void {
@@ -317,7 +628,7 @@ export class ZonagesStoreService {
 
   navigateHome(): void {
     if (this.isEmbeddedInCicada()) {
-      window.parent.postMessage({ type: 'cicada:module:navigate-home' }, window.location.origin);
+      window.parent.postMessage({ type: 'cicada:module:navigate-home' }, getCicadaHostOrigin());
     } else {
       this.goToModuleHome();
     }
@@ -327,14 +638,14 @@ export class ZonagesStoreService {
     if (this.isEmbeddedInCicada()) {
       window.parent.postMessage(
         { type: 'cicada:module:navigate-admin-modules' },
-        window.location.origin,
+        getCicadaHostOrigin(),
       );
     }
   }
 
   navigateMyRequests(): void {
     if (this.isEmbeddedInCicada()) {
-      window.parent.postMessage({ type: 'cicada:module:navigate-requests' }, window.location.origin);
+      window.parent.postMessage({ type: 'cicada:module:navigate-requests' }, getCicadaHostOrigin());
     }
   }
 
@@ -352,7 +663,7 @@ export class ZonagesStoreService {
         resourceId,
         resourceLabel,
       },
-      window.location.origin,
+      getCicadaHostOrigin(),
     );
   }
 }

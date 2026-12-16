@@ -501,6 +501,9 @@
                         @if (t.periode) {
                           · {{ t.periode }}
                         }
+                        @if (t.date_validation) {
+                          · Validé le {{ ui.formatDate(t.date_validation) }}
+                        }
                       </div>
                       @if (t.document || t.url) {
                         <div class="texte-links">

@@ -17,6 +17,7 @@ PORT = int(os.environ.get('PORT', '8080'))
 MODULE_CODE = os.environ.get('CICADA_MODULE_CODE', 'zonages_reglementaires')
 BASE_PATH = os.environ.get('CICADA_BASE_PATH', '/')
 CICADA_CORE_API_URL = os.environ.get('CICADA_CORE_API_URL', '').rstrip('/')
+CICADA_INTERNAL_SECRET = os.environ.get('CICADA_INTERNAL_SECRET', '').strip()
 
 DATA_DIR = Path(os.environ.get('DATA_DIR', '/module/data'))
 DOCS_DIR = DATA_DIR / 'documents'
@@ -33,5 +34,7 @@ RE_SCHEMA = re.compile(r'^[a-z][a-z0-9_]{1,50}$')
 if not RE_SCHEMA.match(DB_SCHEMA):
     raise RuntimeError(f'Nom de schéma PostgreSQL invalide : {DB_SCHEMA}')
 
-MAX_BODY_BYTES = 15 * 1024 * 1024
-MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+DEFAULT_MAX_UPLOAD_MB = 20
+MAX_UPLOAD_MB_CEILING = 1024
+MAX_BODY_BYTES = DEFAULT_MAX_UPLOAD_MB * 1024 * 1024
+MAX_DOCUMENT_BYTES = DEFAULT_MAX_UPLOAD_MB * 1024 * 1024

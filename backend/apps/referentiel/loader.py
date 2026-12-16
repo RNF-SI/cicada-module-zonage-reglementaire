@@ -1,9 +1,11 @@
 """
-Chargement du référentiel des activités humaines ZPF depuis `data/activites_zpf.csv`.
+Chargement du référentiel des activités humaines ZPF depuis `data/activites_zpf.csv`
+et export CSV des référentiels pour la page CICADA « Référentiels de données ».
 """
 from __future__ import annotations
 
 import csv
+import io
 from pathlib import Path
 
 from .nomenclatures import (
@@ -14,6 +16,7 @@ from .nomenclatures import (
 )
 
 ZPF_CSV_PATH = Path(__file__).resolve().parent / 'data' / 'activites_zpf.csv'
+ZPF_VERSION_LIBELLE = "Standard ZPF (LIFE Biodiv'France)"
 
 
 def _charger_activites_zpf(csv_path: Path = ZPF_CSV_PATH) -> list[dict]:
@@ -68,3 +71,138 @@ def get_referentiel_payload() -> dict:
         'pratiques_associees': PRATIQUES_ASSOCIEES,
         'matrice_theme_zpf': MATRICE_THEME_ZPF,
     }
+
+
+def list_cicada_referentiels() -> list[dict]:
+    """Catalogue des 4 jeux de données ZPF exposés à la page /referentiels de CICADA."""
+    nb_nomenclatures = sum(len(items) for items in NOMENCLATURES.values())
+    return [
+        {
+            'code': 'ZPF_ACTIVITES',
+            'libelle': 'Activités humaines (ZPF)',
+            'version': {'code': 'ZPF_ACTIVITES_V1', 'libelle': ZPF_VERSION_LIBELLE},
+            'nombre': len(ACTIVITES_ZPF),
+            'source_url': None,
+        },
+        {
+            'code': 'ZPF_ATTRIBUTS_PRATIQUES',
+            'libelle': 'Attributs transversaux & Pratiques associées (ZPF)',
+            'version': {'code': 'ZPF_ATTRIBUTS_PRATIQUES_V1', 'libelle': ZPF_VERSION_LIBELLE},
+            'nombre': len(ATTRIBUTS_TRANSVERSAUX) + len(PRATIQUES_ASSOCIEES),
+            'source_url': None,
+        },
+        {
+            'code': 'ZPF_NOMENCLATURES',
+            'libelle': 'Nomenclatures & Thèmes réglementaires (ZPF)',
+            'version': {'code': 'ZPF_NOMENCLATURES_V1', 'libelle': ZPF_VERSION_LIBELLE},
+            'nombre': nb_nomenclatures,
+            'source_url': None,
+        },
+        {
+            'code': 'ZPF_MATRICE_THEME',
+            'libelle': 'Matrice Thème ↔ Activités ZPF',
+            'version': {'code': 'ZPF_MATRICE_THEME_V1', 'libelle': ZPF_VERSION_LIBELLE},
+            'nombre': len(MATRICE_THEME_ZPF),
+            'source_url': None,
+        },
+    ]
+
+
+def _render_csv(headers: list[str], rows: list[list[str | int]]) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=';')
+    writer.writerow(headers)
+    for row in rows:
+        writer.writerow(['' if v is None else v for v in row])
+    return ('\ufeff' + buf.getvalue()).encode('utf-8')
+
+
+def export_cicada_referentiel_csv(ref_code: str) -> tuple[bytes, str] | None:
+    """Génère le CSV (séparateur « ; », UTF-8 BOM) d'un référentiel ZPF."""
+    code = (ref_code or '').strip().upper()
+
+    if code == 'ZPF_ACTIVITES':
+        rows = [
+            [
+                a['code'],
+                a['niveau'],
+                a['parent'] or '',
+                a['libelle'],
+                a['definition'],
+                a['exemples'],
+                ' | '.join(a['milieux']),
+            ]
+            for a in ACTIVITES_ZPF
+        ]
+        return (
+            _render_csv(
+                ['code', 'niveau', 'code_parent', 'libelle', 'definition', 'exemples', 'milieux'],
+                rows,
+            ),
+            'zpf_activites_v1.csv',
+        )
+
+    if code == 'ZPF_ATTRIBUTS_PRATIQUES':
+        rows: list[list[str | int]] = [
+            [
+                'Attribut transversal',
+                '',
+                '',
+                a['attribut'],
+                a['code'],
+                a['valeur'],
+                a['description'],
+            ]
+            for a in ATTRIBUTS_TRANSVERSAUX
+        ]
+        rows.extend(
+            [
+                [
+                    'Pratique associée',
+                    p['branche'],
+                    p['branche_label'],
+                    p['attribut'],
+                    p['code'],
+                    p['valeur'],
+                    '',
+                ]
+                for p in PRATIQUES_ASSOCIEES
+            ]
+        )
+        return (
+            _render_csv(
+                ['type', 'branche_code', 'branche_libelle', 'attribut', 'code', 'valeur', 'description'],
+                rows,
+            ),
+            'zpf_attributs_pratiques_v1.csv',
+        )
+
+    if code == 'ZPF_NOMENCLATURES':
+        rows = [
+            [nom_key, it['code'], it['label'], it.get('detail', '')]
+            for nom_key, items in NOMENCLATURES.items()
+            for it in items
+        ]
+        return (
+            _render_csv(['nomenclature', 'code', 'libelle', 'detail'], rows),
+            'zpf_nomenclatures_v1.csv',
+        )
+
+    if code == 'ZPF_MATRICE_THEME':
+        rows = [
+            [
+                theme,
+                ' | '.join(codes),
+                ' | '.join(
+                    f"{c} — {ACTIVITES_BY_CODE[c]['libelle']}" if c in ACTIVITES_BY_CODE else c
+                    for c in codes
+                ),
+            ]
+            for theme, codes in MATRICE_THEME_ZPF.items()
+        ]
+        return (
+            _render_csv(['theme', 'codes_zpf', 'activites_zpf'], rows),
+            'zpf_matrice_theme_v1.csv',
+        )
+
+    return None

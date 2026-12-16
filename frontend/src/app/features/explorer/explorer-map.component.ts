@@ -473,8 +473,8 @@ export class ExplorerMapComponent implements OnDestroy {
 
     const matchesSite = (z: Zone): boolean => {
       if (numericSiteId === null) return true;
-      const linkedViaTexte = (z.texte_ids || []).some(
-        (tid) => textesById[tid]?.id_site === numericSiteId,
+      const linkedViaTexte = (z.texte_ids || []).some((tid) =>
+        this.store.getTexteSiteIds(textesById[tid]).includes(numericSiteId),
       );
       if (linkedViaTexte) return true;
       if (z.geom_json && selectedSite?.geom) {

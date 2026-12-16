@@ -1,0 +1,509 @@
+<div class="form-section">
+  <div class="page-form-header">
+    <div class="page-form-breadcrumb">
+      <button type="button" class="btn-action" (click)="cancelled.emit()">
+        <i class="fi fi-rr-arrow-left" aria-hidden="true"></i>
+        <span>Retour à la liste</span>
+      </button>
+      <div>
+        <h2 class="page-form-title">{{ pageTitle }}</h2>
+        <p class="page-form-subtitle">
+          Décrivez la règle réglementaire ou son exception et rattachez-la à un texte, une portée et des zones géographiques.
+        </p>
+      </div>
+    </div>
+    <div>
+      <app-tag-badge [variant]="store.regimeVariant(regime)" [label]="regime" />
+    </div>
+  </div>
+
+  @if (multiParents.length > 0 || singleParent) {
+    <div class="suggestion-box">
+      @if (multiParents.length > 0) {
+        <div>
+          <strong>Exception répliquée sur {{ multiParents.length }} dispositions mères :</strong>
+          @for (p of multiParents; track p.id_disposition) {
+            <span class="tag tag--info" style="margin-left:4px;">
+              #{{ p.id_disposition }} {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+            </span>
+          }
+        </div>
+      } @else {
+        @if (singleParent; as sp) {
+          <div>
+            <strong>
+              Règle mère #{{ sp.id_disposition }} ({{ sp.article || 'sans article' }}) :
+            </strong>
+            {{ store.porteeLabel(sp.type_portee, sp.code_portee) }} —
+            <app-tag-badge [variant]="store.regimeVariant(sp.regime)" [label]="sp.regime" />
+          </div>
+        }
+      }
+
+      @if (matrixSuggestions.length > 0) {
+        <div style="margin-top:8px;">
+          <strong style="font-size:13px; color:var(--primary);">
+            Suggestions de la matrice Thème ↔ Activités ZPF (aide à la saisie d'exception) :
+          </strong>
+          <div class="suggestion-pills">
+            @for (sug of matrixSuggestions; track sug.code) {
+              <button
+                type="button"
+                class="suggestion-pill"
+                (click)="applyMatrixSuggestion(sug.code)"
+              >
+                + {{ sug.label }}
+              </button>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  }
+
+  <form (ngSubmit)="onSubmit()">
+    <!-- Section 1 : Rattachement, régime & verbatim -->
+    <div class="form-section-card">
+      <div class="form-section-head">
+        <span class="form-section-num">1</span>
+        <div>
+          <h3>Rattachement, régime &amp; verbatim</h3>
+          <p>Texte réglementaire d'origine, régime applicable, éventuelle règle mère et citation source.</p>
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="d-texte">
+            Texte réglementaire <span class="req">*</span>
+          </label>
+          <select
+            id="d-texte"
+            name="id_texte"
+            required
+            [disabled]="texteDisabled"
+            [(ngModel)]="idTexte"
+            (ngModelChange)="onTexteChanged()"
+          >
+            @for (t of selectableTextes; track t.id_texte) {
+              <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="d-article">
+            Article / alinéa d'origine
+          </label>
+          <input
+            type="text"
+            id="d-article"
+            name="article"
+            placeholder="Ex. Article 7, alinéa 2"
+            [(ngModel)]="article"
+          />
+        </div>
+
+        <div class="field">
+          <label for="d-regime">
+            Régime réglementaire <span class="req">*</span>
+          </label>
+          <select id="d-regime" name="regime" required [(ngModel)]="regime">
+            @for (r of store.referentiel()?.nomenclatures?.REGIME ?? []; track r.code) {
+              <option [value]="r.code">{{ r.label }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="d-parent">
+            Disposition parente (si exception)
+          </label>
+          <select
+            id="d-parent"
+            name="id_parent"
+            [disabled]="parentDisabled"
+            [(ngModel)]="idParent"
+          >
+            <option value="">Aucune (règle principale)</option>
+            @for (c of parentCandidates; track c.id_disposition) {
+              <option [value]="'' + c.id_disposition">
+                #{{ c.id_disposition }} ({{ c.article || '—' }}) — {{ store.porteeLabel(c.type_portee, c.code_portee) }} [{{ c.regime }}]
+              </option>
+            }
+          </select>
+        </div>
+
+        <div class="field col-span-full">
+          <label for="d-verbatim">
+            Verbatim — phrase source du texte
+          </label>
+          <textarea
+            id="d-verbatim"
+            name="verbatim"
+            rows="3"
+            placeholder="Copier-coller exact de la phrase source du texte réglementaire…"
+            [(ngModel)]="verbatim"
+          ></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 2 : Portée (Activité ZPF, Thème ou Texte) -->
+    <div class="form-section-card">
+      <div class="form-section-head">
+        <span class="form-section-num">2</span>
+        <div>
+          <h3>Portée de la disposition</h3>
+          <p>
+            @if (isEdit) {
+              Choisissez si la règle porte sur une activité ZPF, un thème transversal ou l'ensemble du texte.
+            } @else {
+              Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et texte général (1 disposition créée par portée).
+            }
+          </p>
+        </div>
+      </div>
+
+      <div class="field" style="margin-bottom:14px;">
+        <label>
+          Type(s) de portée <span class="req">*</span>
+        </label>
+        <div class="choice-cards choice-cards--3" role="tablist" aria-label="Sections de portée">
+          <button
+            type="button"
+            role="tab"
+            class="choice-card choice-card--tab"
+            [class.active]="activePorteeTab === 'Activité'"
+            [class.has-selection]="countForType('Activité') > 0"
+            [attr.aria-selected]="activePorteeTab === 'Activité'"
+            (click)="selectPorteeTab('Activité')"
+          >
+            <div class="choice-card-body">
+              <div class="choice-card-top">
+                <strong>Activité (ZPF)</strong>
+                @if (countForType('Activité') > 0) {
+                  <span class="choice-card-count">{{ countForType('Activité') }}</span>
+                }
+              </div>
+              <span>Code du référentiel des activités ZPF</span>
+            </div>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="choice-card choice-card--tab"
+            [class.active]="activePorteeTab === 'Thème'"
+            [class.has-selection]="countForType('Thème') > 0"
+            [attr.aria-selected]="activePorteeTab === 'Thème'"
+            (click)="selectPorteeTab('Thème')"
+          >
+            <div class="choice-card-body">
+              <div class="choice-card-top">
+                <strong>Thème transversal</strong>
+                @if (countForType('Thème') > 0) {
+                  <span class="choice-card-count">{{ countForType('Thème') }}</span>
+                }
+              </div>
+              <span>Catégorie thématique globale</span>
+            </div>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="choice-card choice-card--tab"
+            [class.active]="activePorteeTab === 'Texte'"
+            [class.has-selection]="countForType('Texte') > 0"
+            [attr.aria-selected]="activePorteeTab === 'Texte'"
+            (click)="selectPorteeTab('Texte')"
+          >
+            <div class="choice-card-body">
+              <div class="choice-card-top">
+                <strong>Texte général</strong>
+                @if (countForType('Texte') > 0) {
+                  <span class="choice-card-count">1</span>
+                }
+              </div>
+              <span>Règle générale sans code spécifique</span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>
+          Code(s) de portée <span class="req">*</span>
+        </label>
+        <div class="picker-box">
+          @if (activePorteeTab !== 'Texte') {
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input
+                type="search"
+                name="portee_search"
+                [placeholder]="
+                  activePorteeTab === 'Thème'
+                    ? 'Filtrer les thèmes transversaux…'
+                    : 'Filtrer les activités ZPF (code, libellé, exemple)…'
+                "
+                [(ngModel)]="porteeSearch"
+                style="flex:1; min-width:220px;"
+              />
+              <span class="hint" style="white-space:nowrap;">
+                {{
+                  isEdit
+                    ? 'Mode modification : 1 portée unique'
+                    : 'Sélection multiple multi-sections autorisée (1 disposition par portée)'
+                }}
+              </span>
+            </div>
+          } @else {
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="hint">
+                Cochez l'option ci-dessous pour inclure une disposition générale portant sur l'ensemble du texte.
+              </span>
+              <span class="hint" style="white-space:nowrap;">
+                {{
+                  isEdit
+                    ? 'Mode modification : 1 portée unique'
+                    : 'Cumulable avec les activités ZPF et thèmes transversaux'
+                }}
+              </span>
+            </div>
+          }
+
+          @if (selectedPortees.length > 0) {
+            <div class="selected-chips">
+              @for (p of selectedPortees; track porteeKey(p)) {
+                <span class="chip-remove">
+                  <span class="chip-portee-type">{{ p.type_portee }}</span>
+                  {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+                  <button
+                    type="button"
+                    [attr.aria-label]="'Retirer ' + store.porteeLabel(p.type_portee, p.code_portee)"
+                    (click)="removePortee(p.type_portee, p.code_portee)"
+                  >
+                    &times;
+                  </button>
+                </span>
+              }
+            </div>
+          }
+
+          <div class="picker-list">
+            @if (activePorteeTab === 'Texte') {
+              <label class="picker-option" [class.checked]="isTexteGeneralSelected">
+                <input
+                  [type]="isEdit ? 'radio' : 'checkbox'"
+                  name="portee_opt"
+                  value="__TEXTE__"
+                  [checked]="isTexteGeneralSelected"
+                  (change)="togglePortee('Texte', '', $any($event.target).checked)"
+                />
+                <div>
+                  <strong>Texte général</strong>
+                  <div class="muted" style="font-size:11.5px;">
+                    Disposition générale portant sur le texte lui-même ou sur l'ensemble du périmètre (sans code spécifique).
+                  </div>
+                </div>
+              </label>
+            } @else if (activePorteeTab === 'Thème') {
+              @for (t of filteredThemes; track t.code) {
+                <label class="picker-option" [class.checked]="isPorteeSelected('Thème', t.code)">
+                  <input
+                    [type]="isEdit ? 'radio' : 'checkbox'"
+                    name="portee_opt"
+                    [value]="t.code"
+                    [checked]="isPorteeSelected('Thème', t.code)"
+                    (change)="togglePortee('Thème', t.code, $any($event.target).checked)"
+                  />
+                  <span>{{ t.label }}</span>
+                </label>
+              }
+            } @else {
+              @for (a of visibleActivites; track a.code) {
+                <label
+                  class="picker-option"
+                  [class]="'picker-option lvl-' + (activiteSearch.trim() ? 0 : a.niveau) + (isPorteeSelected('Activité', a.code) ? ' checked' : '')"
+                >
+                  <input
+                    [type]="isEdit ? 'radio' : 'checkbox'"
+                    name="portee_opt"
+                    [value]="a.code"
+                    [checked]="isPorteeSelected('Activité', a.code)"
+                    (change)="togglePortee('Activité', a.code, $any($event.target).checked)"
+                  />
+                  <div>
+                    <span class="mono" style="color:var(--primary); font-weight:700;">
+                      {{ a.code }}
+                    </span>
+                    <span> {{ a.libelle }}</span>
+                    @if (a.exemples) {
+                      <div class="muted" style="font-size:11.5px;">Ex. {{ a.exemples }}</div>
+                    }
+                  </div>
+                </label>
+              }
+              @if (extraActivitesCount > 0) {
+                <div class="muted" style="padding:6px;">
+                  … {{ extraActivitesCount }} autres résultats : affinez la recherche.
+                </div>
+              }
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 3 : Zones géographiques concernées -->
+    <div class="form-section-card">
+      <div class="form-section-head">
+        <span class="form-section-num">3</span>
+        <div>
+          <h3>Zones géographiques concernées</h3>
+          <p>Périmètres d'application de la disposition.</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <div
+          class="check-row"
+          style="border:1px solid var(--gray-light); padding:10px 12px; border-radius:var(--radius-sm); background:var(--gray-lightest);"
+        >
+          @if (availableZones.length === 0) {
+            <span class="muted">
+              Aucune zone enregistrée (vous pourrez en créer dans l'onglet Zones &amp; Carte).
+            </span>
+          } @else {
+            @for (z of availableZones; track z.id_zone) {
+              <label>
+                <input
+                  type="checkbox"
+                  [checked]="isZoneChecked(z.id_zone)"
+                  (change)="toggleZone(z.id_zone, $any($event.target).checked)"
+                />
+                #{{ z.id_zone }} {{ z.nom_zone }}
+              </label>
+            }
+          }
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 4 : Qualificatifs & conditions d'application -->
+    <div class="form-section-card">
+      <div class="form-section-head">
+        <span class="form-section-num">4</span>
+        <div>
+          <h3>Qualificatifs &amp; conditions d'application</h3>
+          <p>Attributs transversaux, pratiques associées et conditions temporelles, quantitatives ou spécifiques.</p>
+        </div>
+      </div>
+
+      <div class="field" style="margin-bottom:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <label>
+            Qualificatifs — Attributs transversaux &amp; Pratiques associées
+          </label>
+          <label style="font-weight:600; font-size:12px; cursor:pointer;">
+            <input
+              type="checkbox"
+              name="show_all_pratiques"
+              [(ngModel)]="showAllPratiques"
+            />
+            Afficher toutes les pratiques (toutes branches)
+          </label>
+        </div>
+
+        @if (selectedAttrs.length > 0) {
+          <div class="selected-chips">
+            @for (a of selectedAttrs; track a.code) {
+              <span class="chip-remove">
+                {{ a.attribut }} : {{ a.valeur }} <span class="mono">({{ a.code }})</span>
+                <button type="button" (click)="removeAttr(a.code)">&times;</button>
+              </span>
+            }
+          </div>
+        }
+
+        <div class="attr-grid" style="margin-top:6px;">
+          @for (g of attributGroups; track g.title) {
+            <div class="attr-card">
+              <div class="attr-card-title">{{ g.title }}</div>
+              <div class="attr-chip-list">
+                @for (it of g.items; track it.code) {
+                  <button
+                    type="button"
+                    class="attr-toggle"
+                    [class.selected]="isAttrSelected(it.code)"
+                    [attr.title]="it.description || it.valeur"
+                    (click)="toggleAttr(it)"
+                  >
+                    {{ it.valeur }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="d-cond-temp">
+            Condition temporelle
+          </label>
+          <input
+            type="text"
+            id="d-cond-temp"
+            name="condition_temporelle"
+            placeholder="Ex. Du 1er mai au 30 juin ; de nuit"
+            [(ngModel)]="conditionTemporelle"
+          />
+        </div>
+
+        <div class="field">
+          <label for="d-cond-quant">
+            Condition quantitative
+          </label>
+          <input
+            type="text"
+            id="d-cond-quant"
+            name="condition_quantitative"
+            placeholder="Ex. Max 15 personnes, altitude < 300 m, vitesse < 5 nœuds"
+            [(ngModel)]="conditionQuantitative"
+          />
+        </div>
+
+        <div class="field col-span-full">
+          <label for="d-cond-autre">
+            Condition autre / destinataire / finalité
+          </label>
+          <textarea
+            id="d-cond-autre"
+            name="condition_autre"
+            rows="2"
+            placeholder="Destinataire, finalité, précisions non couvertes par un attribut…"
+            [(ngModel)]="conditionAutre"
+          ></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Barre d'actions collante -->
+    <div class="sticky-form-bar">
+      <button type="button" class="btn btn-ghost" (click)="cancelled.emit()">
+        Annuler et revenir à la liste
+      </button>
+      <div class="sticky-form-bar-right">
+        <button
+          type="submit"
+          class="btn btn-primary"
+          [disabled]="saving()"
+        >
+          <span>{{ submitButtonLabel }}</span>
+          <i class="fi fi-rr-check" aria-hidden="true"></i>
+        </button>
+      </div>
+    </div>
+  </form>
+</div>

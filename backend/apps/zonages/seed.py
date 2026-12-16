@@ -18,14 +18,19 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
     # Cherche un vrai id_site Camargue en lecture seule si présent dans CICADA
     default_site_id = 1
     try:
+        conn.execute('SAVEPOINT sp_seed_default_site')
         r = conn.execute(
             "SELECT id_site FROM referentiels.t_espace_protege "
             "WHERE active = TRUE ORDER BY (nom_site ILIKE '%camargue%') DESC, id_site ASC LIMIT 1"
         ).fetchone()
+        conn.execute('RELEASE SAVEPOINT sp_seed_default_site')
         if r:
             default_site_id = r['id_site']
     except Exception:
-        conn.rollback()
+        try:
+            conn.execute('ROLLBACK TO SAVEPOINT sp_seed_default_site')
+        except Exception:
+            pass
 
     t1_id = conn.execute(
         """
@@ -94,6 +99,15 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
             '',
         ),
     ).fetchone()['id_texte']
+    if default_site_id is not None:
+        conn.execute(
+            'INSERT INTO cor_texte_site (id_texte, id_site) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+            (t1_id, default_site_id),
+        )
+        conn.execute(
+            'INSERT INTO cor_texte_site (id_texte, id_site) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+            (t2_id, default_site_id),
+        )
 
     zones = [
         (
@@ -275,7 +289,7 @@ def reset_demo_data() -> None:
     with get_conn() as conn:
         conn.execute(
             f'TRUNCATE "{schema}".cor_disposition_zone, "{schema}".t_disposition, '
-            f'"{schema}".cor_texte_zone, "{schema}".t_zone, "{schema}".t_texte '
+            f'"{schema}".cor_texte_zone, "{schema}".cor_texte_site, "{schema}".t_zone, "{schema}".t_texte '
             'RESTART IDENTITY CASCADE'
         )
         seed_demo_data(conn)

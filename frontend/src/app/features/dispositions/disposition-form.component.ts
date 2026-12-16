@@ -1,9 +1,8 @@
 import {
   Component,
   EventEmitter,
-  HostListener,
   Input,
-  OnInit,
+  OnChanges,
   Output,
   inject,
   signal,
@@ -15,6 +14,7 @@ import {
   Disposition,
   DispositionAttribut,
   DispositionPayload,
+  DispositionPorteeSelection,
   NomenclatureItem,
   TypePortee,
   Zone,
@@ -24,10 +24,11 @@ import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 
-export interface DispositionModalContext {
+export interface DispositionFormContext {
   disposition?: Disposition | null;
   parent?: Disposition | null;
   multiParents?: Disposition[] | null;
+  defaultZoneIds?: number[] | null;
 }
 
 interface AttributOption {
@@ -44,43 +45,47 @@ interface AttributGroup {
 }
 
 @Component({
-  selector: 'app-disposition-modal',
+  selector: 'app-disposition-form',
   standalone: true,
   imports: [FormsModule, TagBadgeComponent],
-  templateUrl: './disposition-modal.component.html',
+  templateUrl: './disposition-form.component.html',
 })
-export class DispositionModalComponent implements OnInit {
+export class DispositionFormComponent implements OnChanges {
   readonly store = inject(ZonagesStoreService);
   private readonly api = inject(ApiService);
   private readonly ui = inject(UiService);
 
-  @Input() context: DispositionModalContext = {};
+  @Input() context: DispositionFormContext = {};
   @Input() defaultTexteId = '';
-  @Output() closed = new EventEmitter<void>();
-  @Output() saved = new EventEmitter<{ clearSelection: boolean }>();
+  @Input() scopedTexteId: number | null = null;
+  @Output() cancelled = new EventEmitter<void>();
+  @Output() saved = new EventEmitter<{ clearSelection: boolean; goToOverview: boolean }>();
 
   readonly saving = signal<boolean>(false);
+  submitGoToOverview = false;
 
   idTexte = '';
   article = '';
   regime = 'Interdit strict';
   idParent = '';
   verbatim = '';
-  typePortee: TypePortee = 'Activité';
-  porteeSearch = '';
+  activePorteeTab: TypePortee = 'Activité';
+  activiteSearch = '';
+  themeSearch = '';
   showAllPratiques = false;
   conditionTemporelle = '';
   conditionQuantitative = '';
   conditionAutre = '';
 
-  selectedCodes: string[] = [];
+  selectedPortees: DispositionPorteeSelection[] = [];
   selectedAttrs: DispositionAttribut[] = [];
   selectedZoneIds = new Set<number>();
 
-  ngOnInit(): void {
-    const { disposition, parent, multiParents } = this.context;
+  ngOnChanges(): void {
+    const { disposition, parent, multiParents, defaultZoneIds } = this.context || {};
+    this.submitGoToOverview = false;
     const editableTextes = this.store.editableTextes();
-    const defaultFilterTid = Number(this.defaultTexteId || 0);
+    const defaultFilterTid = this.scopedTexteId ?? Number(this.defaultTexteId || 0);
     const defaultFilterEditable = editableTextes.some((t) => t.id_texte === defaultFilterTid);
 
     const defaultTid = disposition
@@ -89,9 +94,11 @@ export class DispositionModalComponent implements OnInit {
         ? parent.id_texte
         : multiParents?.length
           ? multiParents[0].id_texte
-          : defaultFilterEditable
-            ? defaultFilterTid
-            : (editableTextes[0]?.id_texte ?? 0);
+          : this.scopedTexteId
+            ? this.scopedTexteId
+            : defaultFilterEditable
+              ? defaultFilterTid
+              : (editableTextes[0]?.id_texte ?? 0);
 
     this.idTexte = defaultTid ? String(defaultTid) : '';
     this.idParent = disposition?.id_disposition_parente
@@ -111,8 +118,17 @@ export class DispositionModalComponent implements OnInit {
     this.conditionTemporelle = disposition ? disposition.condition_temporelle : '';
     this.conditionQuantitative = disposition ? disposition.condition_quantitative : '';
     this.conditionAutre = disposition ? disposition.condition_autre : '';
-    this.typePortee = disposition ? disposition.type_portee : 'Activité';
-    this.selectedCodes = disposition && disposition.code_portee ? [disposition.code_portee] : [];
+    this.activePorteeTab = disposition ? disposition.type_portee : 'Activité';
+    this.activiteSearch = '';
+    this.themeSearch = '';
+    this.showAllPratiques = false;
+    this.selectedPortees = disposition
+      ? disposition.type_portee === 'Texte'
+        ? [{ type_portee: 'Texte', code_portee: '' }]
+        : disposition.code_portee
+          ? [{ type_portee: disposition.type_portee, code_portee: disposition.code_portee }]
+          : []
+      : [];
     this.selectedAttrs = disposition
       ? (disposition.attributs || []).map((a) => ({ ...a }))
       : [];
@@ -123,19 +139,20 @@ export class DispositionModalComponent implements OnInit {
         ? parent.zone_ids
         : multiParents?.length
           ? multiParents[0].zone_ids
-          : [];
+          : defaultZoneIds?.length
+            ? defaultZoneIds
+            : [];
     this.selectedZoneIds = new Set(preZones || []);
-  }
-
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
-    this.closed.emit();
-  }
-
-  onBackdropClick(event: MouseEvent): void {
-    if (event.target === event.currentTarget) {
-      this.closed.emit();
+    if (!this.selectedZoneIds.size && !disposition && this.scopedTexteId !== null) {
+      const linkedZones = this.store
+        .zones()
+        .filter((z) => (z.texte_ids || []).includes(this.scopedTexteId!));
+      if (linkedZones.length === 1) {
+        this.selectedZoneIds.add(linkedZones[0].id_zone);
+      }
     }
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   get isEdit(): boolean {
@@ -158,14 +175,19 @@ export class DispositionModalComponent implements OnInit {
   }
 
   get texteDisabled(): boolean {
-    return Boolean(this.context.disposition || this.context.parent || this.multiParents.length);
+    return Boolean(
+      this.scopedTexteId !== null ||
+        this.context.disposition ||
+        this.context.parent ||
+        this.multiParents.length,
+    );
   }
 
   get parentDisabled(): boolean {
     return this.multiParents.length > 0;
   }
 
-  get modalTitle(): string {
+  get pageTitle(): string {
     if (this.context.disposition) {
       return `Modifier la disposition #${this.context.disposition.id_disposition}`;
     }
@@ -175,7 +197,7 @@ export class DispositionModalComponent implements OnInit {
     if (this.singleParent) {
       return `Nouvelle exception à la règle #${this.singleParent.id_disposition}`;
     }
-    return 'Nouvelle disposition réglementaire (4_Disposition)';
+    return 'Nouvelle disposition réglementaire';
   }
 
   get matrixSuggestions(): Array<{ code: string; label: string }> {
@@ -217,15 +239,37 @@ export class DispositionModalComponent implements OnInit {
     return linked.length ? linked : allZones;
   }
 
+  get porteeSearch(): string {
+    return this.activePorteeTab === 'Thème' ? this.themeSearch : this.activiteSearch;
+  }
+
+  set porteeSearch(value: string) {
+    if (this.activePorteeTab === 'Thème') {
+      this.themeSearch = value;
+    } else if (this.activePorteeTab === 'Activité') {
+      this.activiteSearch = value;
+    }
+  }
+
+  get selectedActiviteCodes(): string[] {
+    return this.selectedPortees
+      .filter((p) => p.type_portee === 'Activité')
+      .map((p) => p.code_portee);
+  }
+
+  get isTexteGeneralSelected(): boolean {
+    return this.selectedPortees.some((p) => p.type_portee === 'Texte');
+  }
+
   get filteredThemes(): NomenclatureItem[] {
-    const q = this.porteeSearch.trim().toLowerCase();
+    const q = this.themeSearch.trim().toLowerCase();
     const themes = this.store.referentiel()?.nomenclatures?.THEME ?? [];
     if (!q) return themes;
     return themes.filter((t) => t.label.toLowerCase().includes(q));
   }
 
   get filteredActivites(): ActiviteZpf[] {
-    const q = this.porteeSearch.trim().toLowerCase();
+    const q = this.activiteSearch.trim().toLowerCase();
     const acts = this.store.referentiel()?.activites_zpf ?? [];
     if (!q) return acts;
     return acts.filter((a) =>
@@ -254,17 +298,17 @@ export class DispositionModalComponent implements OnInit {
       groups.push({ title: `Transversal · ${k}`, items });
     }
 
+    const selectedActs = this.selectedActiviteCodes;
     const pratMap: Record<string, AttributOption[]> = {};
     for (const p of ref.pratiques_associees) {
       const matchBranch =
         this.showAllPratiques ||
-        (this.typePortee === 'Activité' &&
-          this.selectedCodes.some(
-            (c) =>
-              c === p.branche ||
-              c.startsWith(p.branche + '.') ||
-              p.branche.startsWith(c + '.'),
-          ));
+        selectedActs.some(
+          (c) =>
+            c === p.branche ||
+            c.startsWith(p.branche + '.') ||
+            p.branche.startsWith(c + '.'),
+        );
       if (matchBranch) {
         const key = `${p.branche_label} — ${p.attribut}`;
         (pratMap[key] ??= []).push({ ...p, type: 'pratique' });
@@ -279,9 +323,9 @@ export class DispositionModalComponent implements OnInit {
 
   get submitButtonLabel(): string {
     if (this.isEdit) return 'Enregistrer les modifications';
-    const nbCodes = this.typePortee === 'Texte' ? 1 : Math.max(1, this.selectedCodes.length);
+    const nbPortees = Math.max(1, this.selectedPortees.length);
     const nbParents = Math.max(1, this.multiParents.length);
-    const total = nbCodes * nbParents;
+    const total = nbPortees * nbParents;
     return total > 1 ? `Créer ${total} dispositions` : 'Enregistrer la disposition';
   }
 
@@ -289,40 +333,51 @@ export class DispositionModalComponent implements OnInit {
     this.idParent = '';
   }
 
-  onTypePorteeChanged(value: TypePortee): void {
-    this.typePortee = value;
-    this.selectedCodes = [];
+  porteeKey(p: DispositionPorteeSelection): string {
+    return `${p.type_portee}::${p.code_portee}`;
+  }
+
+  countForType(type: TypePortee): number {
+    return this.selectedPortees.filter((p) => p.type_portee === type).length;
+  }
+
+  selectPorteeTab(value: TypePortee): void {
+    this.activePorteeTab = value;
   }
 
   applyMatrixSuggestion(code: string): void {
-    this.typePortee = 'Activité';
-    if (!this.selectedCodes.includes(code)) {
-      if (this.isEdit) {
-        this.selectedCodes = [code];
-      } else {
-        this.selectedCodes = [...this.selectedCodes, code];
-      }
-    }
+    this.activePorteeTab = 'Activité';
+    this.togglePortee('Activité', code, true);
   }
 
-  isCodeSelected(code: string): boolean {
-    return this.selectedCodes.includes(code);
+  isPorteeSelected(type: TypePortee, code: string): boolean {
+    const normCode = type === 'Texte' ? '' : code;
+    return this.selectedPortees.some((p) => p.type_portee === type && p.code_portee === normCode);
   }
 
-  togglePorteeCode(code: string, checked: boolean): void {
+  togglePortee(type: TypePortee, code: string, checked: boolean): void {
+    const normCode = type === 'Texte' ? '' : code;
     if (this.isEdit) {
-      this.selectedCodes = [code];
+      this.selectedPortees = [{ type_portee: type, code_portee: normCode }];
     } else if (checked) {
-      if (!this.selectedCodes.includes(code)) {
-        this.selectedCodes = [...this.selectedCodes, code];
+      if (!this.isPorteeSelected(type, normCode)) {
+        this.selectedPortees = [
+          ...this.selectedPortees,
+          { type_portee: type, code_portee: normCode },
+        ];
       }
     } else {
-      this.selectedCodes = this.selectedCodes.filter((c) => c !== code);
+      this.selectedPortees = this.selectedPortees.filter(
+        (p) => !(p.type_portee === type && p.code_portee === normCode),
+      );
     }
   }
 
-  removePorteeCode(code: string): void {
-    this.selectedCodes = this.selectedCodes.filter((c) => c !== code);
+  removePortee(type: TypePortee, code: string): void {
+    const normCode = type === 'Texte' ? '' : code;
+    this.selectedPortees = this.selectedPortees.filter(
+      (p) => !(p.type_portee === type && p.code_portee === normCode),
+    );
   }
 
   isZoneChecked(zoneId: number): boolean {
@@ -362,16 +417,26 @@ export class DispositionModalComponent implements OnInit {
   }
 
   async onSubmit(): Promise<void> {
-    if (this.typePortee !== 'Texte' && !this.selectedCodes.length) {
-      this.ui.showToast('Sélectionnez au moins un code de portée (activité ZPF ou thème).', true);
+    if (!this.selectedPortees.length) {
+      this.ui.showToast(
+        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou texte général).',
+        true,
+      );
       return;
     }
 
+    const first = this.selectedPortees[0];
     const payload: DispositionPayload = {
       id_texte: Number(this.idTexte),
-      type_portee: this.typePortee,
-      code_portee: this.typePortee === 'Texte' ? '' : this.selectedCodes[0],
-      codes_portee: this.typePortee === 'Texte' ? [''] : [...this.selectedCodes],
+      type_portee: first.type_portee,
+      code_portee: first.type_portee === 'Texte' ? '' : first.code_portee,
+      codes_portee: this.selectedPortees
+        .filter((p) => p.type_portee === first.type_portee)
+        .map((p) => (p.type_portee === 'Texte' ? '' : p.code_portee)),
+      portees: this.selectedPortees.map((p) => ({
+        type_portee: p.type_portee,
+        code_portee: p.type_portee === 'Texte' ? '' : p.code_portee,
+      })),
       regime: this.regime,
       attributs: this.selectedAttrs,
       zone_ids: [...this.selectedZoneIds],
@@ -388,17 +453,32 @@ export class DispositionModalComponent implements OnInit {
 
     this.saving.set(true);
     try {
+      let clearSelection = false;
       if (this.context.disposition) {
         await this.api.updateDisposition(this.context.disposition.id_disposition, payload);
         this.ui.showToast('Disposition mise à jour.');
-        this.saved.emit({ clearSelection: false });
       } else {
         const res = await this.api.createDisposition(payload);
+        clearSelection = true;
         this.ui.showToast(
           res.count > 1 ? `${res.count} dispositions créées.` : 'Disposition enregistrée.',
         );
-        this.saved.emit({ clearSelection: true });
       }
+
+      let goToOverview = false;
+      if (this.scopedTexteId !== null) {
+        goToOverview = await this.ui.confirm({
+          title: this.context.disposition
+            ? 'Disposition mise à jour — Étape suivante'
+            : 'Disposition enregistrée — Étape suivante',
+          message:
+            'La disposition a bien été enregistrée. Souhaitez-vous valider les dispositions et passer à la synthèse finale du texte ?',
+          confirmLabel: 'Passer à la synthèse',
+          cancelLabel: 'Continuer sur les dispositions',
+          danger: false,
+        });
+      }
+      this.saved.emit({ clearSelection, goToOverview });
     } catch (err) {
       this.ui.showToast(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.', true);
     } finally {

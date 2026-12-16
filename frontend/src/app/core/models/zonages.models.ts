@@ -1,7 +1,8 @@
 export type ThemeColor = 'primary' | 'terra-cotta' | 'salmon' | 'yellow';
-export type ModuleViewMode = 'home' | 'explorer' | 'saisie';
-export type TabName = 'textes' | 'zones' | 'dispositions' | 'referentiel';
-export type ReferentielSubtab = 'zpf' | 'attributs' | 'nomenclatures' | 'matrice';
+export type ModuleViewMode = 'home' | 'explorer' | 'saisie' | 'texte-detail';
+export type TabName = 'textes' | 'zones' | 'dispositions';
+export type TexteDetailSection = 'overview' | 'zones' | 'dispositions' | 'edit-texte';
+export type IntegrationStatusFilter = 'all' | 'in_progress' | 'validated';
 export type TypePortee = 'Activité' | 'Thème' | 'Texte';
 export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'none';
 export type EditSource =
@@ -64,6 +65,8 @@ export interface ModuleAccess {
 export interface ModuleContext {
   module_code: string;
   base_path: string;
+  host_origin?: string;
+  max_upload_mb?: number;
   user_id: string;
   user_name: string;
   role_level: string;
@@ -157,10 +160,18 @@ export interface TexteZoneRef {
   nom_zone: string;
 }
 
+export interface TexteSiteRef {
+  id_site: number;
+  nom_site: string;
+}
+
 export interface Texte {
   id_texte: number;
   id_site: number | null;
+  site_ids?: number[];
+  sites?: TexteSiteRef[];
   nom_site?: string;
+  couvre_site_entier?: boolean;
   type_reglementation: string;
   nom_reglementation: string;
   type_texte: string;
@@ -180,6 +191,8 @@ export interface Texte {
   auteur_saisie: string;
   date_validation: string;
   validateur: string;
+  is_validated?: boolean;
+  is_locked?: boolean;
   zones: TexteZoneRef[];
   zone_ids: number[];
   nb_zones: number;
@@ -201,6 +214,9 @@ export interface TextePayload {
   autorite: string;
   statut_texte: string;
   id_site: string | number | null;
+  site_ids: number[];
+  couvre_site_entier: boolean;
+  site_geoms?: Record<number, { nom_site: string; geom: GeoJSONGeometry | null }>;
   ref: string;
   url: string;
   permanent_temporaire: boolean;
@@ -211,8 +227,6 @@ export interface TextePayload {
   date_entree_vigueur: string;
   id_texte_modifie: string | number | null;
   auteur_saisie: string;
-  validateur: string;
-  date_validation: string;
 }
 
 export interface PendingRoleRequestItem {
@@ -279,12 +293,14 @@ export interface Zone {
   geom: string | null;
   geom_json: GeoJSONGeometry | null;
   surface_ha: number | null;
+  source_site_id?: number | null;
   textes: ZoneTexteRef[];
   texte_ids: number[];
   nb_dispositions: number;
   can_edit?: boolean;
   can_delete?: boolean;
   is_referent?: boolean;
+  is_locked?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -294,6 +310,7 @@ export interface ZonePayload {
   description: string;
   geom: string;
   texte_ids: number[];
+  source_site_id?: number | null;
 }
 
 export type SitesDisplayMode = 'reference' | 'zone';
@@ -326,8 +343,14 @@ export interface Disposition {
   verbatim: string;
   id_disposition_parente: number | null;
   can_edit?: boolean;
+  is_locked?: boolean;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface DispositionPorteeSelection {
+  type_portee: TypePortee;
+  code_portee: string;
 }
 
 export interface DispositionPayload {
@@ -335,6 +358,7 @@ export interface DispositionPayload {
   type_portee: TypePortee;
   code_portee: string;
   codes_portee: string[];
+  portees?: DispositionPorteeSelection[];
   regime: string;
   attributs: DispositionAttribut[];
   zone_ids: number[];
@@ -351,6 +375,7 @@ export interface ConfirmDialogOptions {
   title?: string;
   message: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   danger?: boolean;
 }
 

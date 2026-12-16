@@ -21,7 +21,7 @@ ZONE_SELECT_SQL = """
            CASE WHEN z.geom IS NOT NULL
                 THEN ROUND((ST_Area(z.geom::geography) / 10000.0)::numeric, 2)::float
                 ELSE NULL END AS surface_ha,
-           z.created_by_id, z.created_at, z.updated_at
+           z.source_site_id, z.created_by_id, z.created_at, z.updated_at
     FROM t_zone z
 """
 
@@ -41,6 +41,13 @@ def get_stats(
     }
 
 
+def get_locked_texte_ids(conn: psycopg.Connection) -> set[int]:
+    rows = conn.execute(
+        "SELECT id_texte FROM t_texte WHERE COALESCE(TRIM(date_validation), '') <> ''"
+    ).fetchall()
+    return {int(r['id_texte']) for r in rows if clean_int_or_none(r.get('id_texte')) is not None}
+
+
 def _format_texte_row(
     conn: psycopg.Connection,
     row: dict[str, Any],
@@ -48,13 +55,39 @@ def _format_texte_row(
     site_names: dict[int, str] | None = None,
     edit_source: str | None = None,
     user: dict[str, Any] | None = None,
+    site_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     d = dict(row)
     d['permanent_temporaire'] = bool(d['permanent_temporaire'])
+    d['couvre_site_entier'] = bool(d.get('couvre_site_entier', False))
+    is_validated = bool((d.get('date_validation') or '').strip())
+    d['is_validated'] = is_validated
+    d['is_locked'] = is_validated
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
+
+    resolved_sids: list[int] = []
+    if site_ids is not None:
+        for s in site_ids:
+            cs = clean_int_or_none(s)
+            if cs is not None and cs not in resolved_sids:
+                resolved_sids.append(cs)
     sid = clean_int_or_none(d.get('id_site'))
-    d['nom_site'] = (site_names or {}).get(sid, '') if sid is not None else ''
+    if sid is not None and sid not in resolved_sids:
+        resolved_sids.insert(0, sid)
+    d['site_ids'] = resolved_sids
+    d['id_site'] = resolved_sids[0] if resolved_sids else None
+    names_map = site_names or {}
+    d['sites'] = [
+        {'id_site': s, 'nom_site': names_map.get(s) or f'Site #{s}'}
+        for s in resolved_sids
+    ]
+    d['nom_site'] = (
+        ', '.join(names_map.get(s, '') for s in resolved_sids if names_map.get(s))
+        if resolved_sids
+        else ''
+    )
+
     is_creator = access.is_texte_creator(user, d) if user is not None else False
     if edit_source is not None:
         can_edit = bool(edit_source) or is_creator
@@ -70,7 +103,7 @@ def _format_texte_row(
                    CASE WHEN z.geom IS NOT NULL
                         THEN ROUND((ST_Area(z.geom::geography) / 10000.0)::numeric, 2)::float
                         ELSE NULL END AS surface_ha,
-                   z.created_by_id, z.created_at, z.updated_at
+                   z.source_site_id, z.created_by_id, z.created_at, z.updated_at
             FROM t_zone z
             JOIN cor_texte_zone tz ON tz.id_zone = z.id_zone
             WHERE tz.id_texte = %s
@@ -107,12 +140,16 @@ def list_textes(
     user: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     rows = conn.execute('SELECT * FROM t_texte ORDER BY id_texte DESC').fetchall()
-    site_ids = {
-        int(r['id_site'])
-        for r in rows
-        if clean_int_or_none(r.get('id_site')) is not None
-    }
-    site_names = access.get_site_names_map(conn, site_ids)
+    site_ids_map = access.get_texte_site_ids_map(conn)
+    all_site_ids: set[int] = set()
+    for r in rows:
+        tid = int(r['id_texte'])
+        for s in site_ids_map.get(tid, []):
+            all_site_ids.add(s)
+        sid = clean_int_or_none(r.get('id_site'))
+        if sid is not None:
+            all_site_ids.add(sid)
+    site_names = access.get_site_names_map(conn, all_site_ids)
     items = []
     for r in rows:
         tid = int(r['id_texte'])
@@ -122,7 +159,14 @@ def list_textes(
             src = edit_sources.get(tid, '')
         else:
             src = None
-        item = _format_texte_row(conn, r, site_names=site_names, edit_source=src, user=user)
+        item = _format_texte_row(
+            conn,
+            r,
+            site_names=site_names,
+            edit_source=src,
+            user=user,
+            site_ids=site_ids_map.get(tid, []),
+        )
         items.append(item)
     return items
 
@@ -136,8 +180,8 @@ def get_texte(
     row = conn.execute('SELECT * FROM t_texte WHERE id_texte = %s', (id_texte,)).fetchone()
     if not row:
         return None
-    sid = clean_int_or_none(row.get('id_site'))
-    site_names = access.get_site_names_map(conn, {sid}) if sid is not None else {}
+    sids = access.get_texte_site_ids(conn, id_texte, row.get('id_site'))
+    site_names = access.get_site_names_map(conn, set(sids)) if sids else {}
     return _format_texte_row(
         conn,
         row,
@@ -145,6 +189,7 @@ def get_texte(
         site_names=site_names,
         edit_source=edit_source,
         user=user,
+        site_ids=sids,
     )
 
 
@@ -166,7 +211,7 @@ def serialize_zone(
     d['geom'] = geom_str
     t_rows = conn.execute(
         """
-        SELECT t.id_texte, t.nom_reglementation, t.statut_texte
+        SELECT t.id_texte, t.nom_reglementation, t.statut_texte, t.date_validation
         FROM t_texte t
         JOIN cor_texte_zone tz ON tz.id_texte = t.id_texte
         WHERE tz.id_zone = %s
@@ -175,7 +220,15 @@ def serialize_zone(
         (d['id_zone'],),
     ).fetchall()
     d['texte_ids'] = [t['id_texte'] for t in t_rows]
-    d['textes'] = [dict(t) for t in t_rows]
+    d['textes'] = [
+        {
+            'id_texte': t['id_texte'],
+            'nom_reglementation': t['nom_reglementation'],
+            'statut_texte': t.get('statut_texte', ''),
+        }
+        for t in t_rows
+    ]
+    d['is_locked'] = any(bool((t.get('date_validation') or '').strip()) for t in t_rows)
     d['nb_dispositions'] = conn.execute(
         'SELECT COUNT(*) AS n FROM cor_disposition_zone WHERE id_zone = %s',
         (d['id_zone'],),
@@ -241,6 +294,7 @@ def serialize_disposition(
     row: dict[str, Any],
     editable_texte_ids: set[int] | None = None,
     has_global_write: bool | None = None,
+    locked_texte_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     d = dict(row)
     d['created_at'] = iso_dt(d.get('created_at'))
@@ -269,6 +323,14 @@ def serialize_disposition(
         d['can_edit'] = True
     elif editable_texte_ids is not None:
         d['can_edit'] = int(d['id_texte']) in editable_texte_ids
+    if locked_texte_ids is not None:
+        d['is_locked'] = int(d['id_texte']) in locked_texte_ids
+    else:
+        t_row = conn.execute(
+            'SELECT date_validation FROM t_texte WHERE id_texte = %s',
+            (int(d['id_texte']),),
+        ).fetchone()
+        d['is_locked'] = bool(t_row and (t_row.get('date_validation') or '').strip())
     return d
 
 
@@ -318,27 +380,62 @@ def list_dispositions(
     )
 
     rows = conn.execute(sql, params).fetchall()
+    locked_tids = get_locked_texte_ids(conn)
     return [
         serialize_disposition(
             conn,
             r,
             editable_texte_ids=editable_texte_ids,
             has_global_write=has_global_write,
+            locked_texte_ids=locked_tids,
         )
         for r in rows
     ]
 
 
-def export_all_tables(conn: psycopg.Connection) -> dict[str, Any]:
-    texte_rows = conn.execute('SELECT * FROM t_texte ORDER BY id_texte').fetchall()
-    zone_rows = conn.execute(ZONE_SELECT_SQL + ' ORDER BY z.id_zone').fetchall()
-    cor_tz = conn.execute('SELECT * FROM cor_texte_zone ORDER BY id_texte, id_zone').fetchall()
-    disp_rows = conn.execute('SELECT * FROM t_disposition ORDER BY id_disposition').fetchall()
-    cor_dz = conn.execute('SELECT * FROM cor_disposition_zone ORDER BY id_disposition, id_zone').fetchall()
+def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> dict[str, Any]:
+    if id_texte is not None:
+        texte_rows = conn.execute(
+            'SELECT * FROM t_texte WHERE id_texte = %s ORDER BY id_texte',
+            (id_texte,),
+        ).fetchall()
+        zone_rows = conn.execute(
+            ZONE_SELECT_SQL
+            + ' JOIN cor_texte_zone tz ON tz.id_zone = z.id_zone WHERE tz.id_texte = %s ORDER BY z.id_zone',
+            (id_texte,),
+        ).fetchall()
+        cor_tz = conn.execute(
+            'SELECT * FROM cor_texte_zone WHERE id_texte = %s ORDER BY id_texte, id_zone',
+            (id_texte,),
+        ).fetchall()
+        disp_rows = conn.execute(
+            'SELECT * FROM t_disposition WHERE id_texte = %s ORDER BY id_disposition',
+            (id_texte,),
+        ).fetchall()
+        cor_dz = conn.execute(
+            'SELECT dz.* FROM cor_disposition_zone dz '
+            'JOIN t_disposition d ON d.id_disposition = dz.id_disposition '
+            'WHERE d.id_texte = %s ORDER BY dz.id_disposition, dz.id_zone',
+            (id_texte,),
+        ).fetchall()
+    else:
+        texte_rows = conn.execute('SELECT * FROM t_texte ORDER BY id_texte').fetchall()
+        zone_rows = conn.execute(ZONE_SELECT_SQL + ' ORDER BY z.id_zone').fetchall()
+        cor_tz = conn.execute('SELECT * FROM cor_texte_zone ORDER BY id_texte, id_zone').fetchall()
+        disp_rows = conn.execute('SELECT * FROM t_disposition ORDER BY id_disposition').fetchall()
+        cor_dz = conn.execute('SELECT * FROM cor_disposition_zone ORDER BY id_disposition, id_zone').fetchall()
 
+    site_ids_map = access.get_texte_site_ids_map(conn, [int(r['id_texte']) for r in texte_rows])
     textes = []
     for r in texte_rows:
         d = dict(r)
+        tid = int(d['id_texte'])
+        sids = list(site_ids_map.get(tid, []))
+        sid = clean_int_or_none(d.get('id_site'))
+        if sid is not None and sid not in sids:
+            sids.insert(0, sid)
+        d['site_ids'] = sids
+        d['couvre_site_entier'] = bool(d.get('couvre_site_entier', False))
         d['created_at'] = iso_dt(d.get('created_at'))
         d['updated_at'] = iso_dt(d.get('updated_at'))
         textes.append(d)

@@ -16,6 +16,7 @@ import {
   Zone,
   ZonePayload,
 } from '../models/zonages.models';
+import { getCicadaHostOrigin } from '../utils/cicada-host';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -27,7 +28,7 @@ export class ApiService {
         try {
           window.parent.postMessage(
             { type: 'cicada:module:session-expired' },
-            window.location.origin,
+            getCicadaHostOrigin(),
           );
         } catch {
           // Ignore postMessage errors outside host origin
@@ -113,15 +114,43 @@ export class ApiService {
     return this.put<Texte>(`./api/textes/${id}`, payload);
   }
 
+  validateTexte(id: number): Promise<Texte> {
+    return this.post<Texte>(`./api/textes/${id}/validate`, {});
+  }
+
+  unvalidateTexte(id: number): Promise<Texte> {
+    return this.post<Texte>(`./api/textes/${id}/unvalidate`, {});
+  }
+
+  coverTexteSites(
+    id: number,
+    payload: {
+      site_ids?: number[];
+      site_geoms?: Record<number, { nom_site: string; geom: unknown }>;
+    } = {},
+  ): Promise<{ texte: Texte; created_zones_count: number }> {
+    return this.post<{ texte: Texte; created_zones_count: number }>(
+      `./api/textes/${id}/cover-sites`,
+      payload,
+    );
+  }
+
   deleteTexte(id: number): Promise<void> {
     return this.delete(`./api/textes/${id}`);
   }
 
-  uploadTexteDocument(id: number, filename: string, contentBase64: string): Promise<unknown> {
-    return this.post(`./api/textes/${id}/document`, {
-      filename,
-      content_base64: contentBase64,
-    });
+  async uploadTexteDocument(id: number, file: File): Promise<unknown> {
+    try {
+      const qs = `filename=${encodeURIComponent(file.name)}`;
+      return await firstValueFrom(
+        this.http.post(`./api/textes/${id}/document?${qs}`, file, {
+          withCredentials: true,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        }),
+      );
+    } catch (err) {
+      this.handleError(err);
+    }
   }
 
   getAccessCatalog(): Promise<AccessCatalogResponse> {
