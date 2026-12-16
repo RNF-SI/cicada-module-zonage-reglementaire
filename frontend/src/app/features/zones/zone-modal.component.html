@@ -123,7 +123,7 @@
             @if (showAdvancedGeojson()) {
               <div class="field" style="margin-top:8px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                  <label for="z-geom">Géométrie GeoJSON (GEOM — EPSG:4326)</label>
+                  <label for="z-geom">Géométrie GeoJSON (EPSG:4326)</label>
                   <button
                     type="button"
                     class="btn btn-ghost btn-sm"
@@ -155,7 +155,6 @@
               <div class="field">
                 <label for="z-nom">
                   Nom de la zone géographique <span class="req">*</span>
-                  <span class="field-code-tag">NOM_ZONE</span>
                 </label>
                 <input
                   type="text"
@@ -170,7 +169,6 @@
               <div class="field">
                 <label for="z-desc">
                   Définition légale du périmètre
-                  <span class="field-code-tag">DESCRIPTION</span>
                 </label>
                 <textarea
                   id="z-desc"
@@ -251,7 +249,6 @@
               <div class="field">
                 <label>
                   Textes réglementaires associés
-                  <span class="field-code-tag">3_Texte_Zone</span>
                 </label>
                 <div class="picker-list site-modal-textes-picker">
                   @if (store.editableTextes().length === 0) {

@@ -2493,17 +2493,6 @@ i.fi {
   color: var(--gray-dark);
 }
 
-.field-code-tag {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--gray-dark);
-  background-color: var(--gray-lightest);
-  border-radius: 3px;
-  padding: 1px 5px;
-  margin-left: 6px;
-}
-
 input[type="text"],
 input[type="number"],
 input[type="url"],

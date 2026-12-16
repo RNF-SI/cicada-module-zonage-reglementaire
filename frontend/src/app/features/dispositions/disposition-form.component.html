@@ -8,7 +8,7 @@
       <div>
         <h2 class="page-form-title">{{ pageTitle }}</h2>
         <p class="page-form-subtitle">
-          Décrivez la règle réglementaire ou son exception (table <span class="mono">4_Disposition</span>) et rattachez-la à un texte, une portée et des zones géographiques.
+          Décrivez la règle réglementaire ou son exception et rattachez-la à un texte, une portée et des zones géographiques.
         </p>
       </div>
     </div>
@@ -76,7 +76,6 @@
         <div class="field">
           <label for="d-texte">
             Texte réglementaire <span class="req">*</span>
-            <span class="field-code-tag">ID_TEXTE</span>
           </label>
           <select
             id="d-texte"
@@ -95,7 +94,6 @@
         <div class="field">
           <label for="d-article">
             Article / alinéa d'origine
-            <span class="field-code-tag">ARTICLE</span>
           </label>
           <input
             type="text"
@@ -109,7 +107,6 @@
         <div class="field">
           <label for="d-regime">
             Régime réglementaire <span class="req">*</span>
-            <span class="field-code-tag">REGIME</span>
           </label>
           <select id="d-regime" name="regime" required [(ngModel)]="regime">
             @for (r of store.referentiel()?.nomenclatures?.REGIME ?? []; track r.code) {
@@ -121,7 +118,6 @@
         <div class="field">
           <label for="d-parent">
             Disposition parente (si exception)
-            <span class="field-code-tag">ID_DISPOSITION_PARENTE</span>
           </label>
           <select
             id="d-parent"
@@ -141,7 +137,6 @@
         <div class="field col-span-full">
           <label for="d-verbatim">
             Verbatim — phrase source du texte
-            <span class="field-code-tag">VERBATIM</span>
           </label>
           <textarea
             id="d-verbatim"
@@ -173,7 +168,6 @@
       <div class="field" style="margin-bottom:14px;">
         <label>
           Type(s) de portée <span class="req">*</span>
-          <span class="field-code-tag">TYPE_PORTEE</span>
         </label>
         <div class="choice-cards choice-cards--3" role="tablist" aria-label="Sections de portée">
           <button
@@ -239,7 +233,6 @@
       <div class="field">
         <label>
           Code(s) de portée <span class="req">*</span>
-          <span class="field-code-tag">CODE_PORTEE</span>
         </label>
         <div class="picker-box">
           @if (activePorteeTab !== 'Texte') {
@@ -367,7 +360,7 @@
         <span class="form-section-num">3</span>
         <div>
           <h3>Zones géographiques concernées</h3>
-          <p>Périmètres d'application de la disposition (table de liaison <span class="mono">5_Disposition_Zone</span>).</p>
+          <p>Périmètres d'application de la disposition.</p>
         </div>
       </div>
 
@@ -410,7 +403,6 @@
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
           <label>
             Qualificatifs — Attributs transversaux &amp; Pratiques associées
-            <span class="field-code-tag">ATTRIBUTS</span>
           </label>
           <label style="font-weight:600; font-size:12px; cursor:pointer;">
             <input
@@ -459,7 +451,6 @@
         <div class="field">
           <label for="d-cond-temp">
             Condition temporelle
-            <span class="field-code-tag">CONDITION_TEMPORELLE</span>
           </label>
           <input
             type="text"
@@ -473,7 +464,6 @@
         <div class="field">
           <label for="d-cond-quant">
             Condition quantitative
-            <span class="field-code-tag">CONDITION_QUANTITATIVE</span>
           </label>
           <input
             type="text"
@@ -487,7 +477,6 @@
         <div class="field col-span-full">
           <label for="d-cond-autre">
             Condition autre / destinataire / finalité
-            <span class="field-code-tag">CONDITION_AUTRE</span>
           </label>
           <textarea
             id="d-cond-autre"

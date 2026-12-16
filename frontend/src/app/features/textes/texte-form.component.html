@@ -8,7 +8,7 @@
       <div>
         <h2 class="page-form-title">{{ pageTitle }}</h2>
         <p class="page-form-subtitle">
-          Renseignez le socle juridique de la réglementation (table <span class="mono">1_Texte</span>). Vous pourrez ensuite définir ses zones et ses dispositions.
+          Renseignez le socle juridique de la réglementation. Vous pourrez ensuite définir ses zones et ses dispositions.
         </p>
       </div>
     </div>
@@ -33,7 +33,6 @@
         <div class="field col-span-full">
           <label for="t-nom">
             Nom usuel de la réglementation ou de l'espace protégé <span class="req">*</span>
-            <span class="field-code-tag">NOM_REGLEMENTATION</span>
           </label>
           <input
             #nomInput
@@ -49,7 +48,6 @@
         <div class="field col-span-full">
           <label for="t-titre">
             Titre complet tel que publié <span class="req">*</span>
-            <span class="field-code-tag">TITRE_TEXTE</span>
           </label>
           <textarea
             id="t-titre"
@@ -69,7 +67,6 @@
                 <span class="req">*</span>
               }
               <span class="badge">{{ effectiveSelectedSiteIds.length }}</span>
-              <span class="field-code-tag">ID_SITE</span>
             </label>
             @if (useCicadaSiteSelect && selectedSiteIds.length > 0) {
               <button
@@ -193,7 +190,6 @@
         <div class="field">
           <label for="t-type-regl">
             Objet principal du texte
-            <span class="field-code-tag">TYPE_REGLEMENTATION</span>
           </label>
           <select id="t-type-regl" name="type_reglementation" [(ngModel)]="form.type_reglementation">
             <option value="">— Choisir —</option>
@@ -206,7 +202,6 @@
         <div class="field">
           <label for="t-modifie">
             Texte antérieur modifié ou abrogé (si applicable)
-            <span class="field-code-tag">ID_TEXTE_MODIFIE</span>
           </label>
           <select id="t-modifie" name="id_texte_modifie" [(ngModel)]="form.id_texte_modifie">
             <option value="">Aucun</option>
@@ -234,7 +229,6 @@
         <div class="field">
           <label for="t-type-texte">
             Forme juridique
-            <span class="field-code-tag">TYPE_TEXTE</span>
           </label>
           <select id="t-type-texte" name="type_texte" [(ngModel)]="form.type_texte">
             <option value="">— Choisir —</option>
@@ -247,7 +241,6 @@
         <div class="field">
           <label for="t-autorite">
             Autorité émettrice
-            <span class="field-code-tag">AUTORITE</span>
           </label>
           <select id="t-autorite" name="autorite" [(ngModel)]="form.autorite">
             <option value="">— Choisir —</option>
@@ -260,7 +253,6 @@
         <div class="field">
           <label for="t-statut">
             Statut juridique actuel
-            <span class="field-code-tag">STATUT_TEXTE</span>
           </label>
           <select id="t-statut" name="statut_texte" [(ngModel)]="form.statut_texte">
             @for (item of store.referentiel()?.nomenclatures?.STATUT_TEXTE ?? []; track item.code) {
@@ -276,7 +268,6 @@
         <div class="field">
           <label>
             Durée d'application
-            <span class="field-code-tag">PERMANENT_TEMPORAIRE</span>
           </label>
           <div class="choice-cards">
             <label class="choice-card">
@@ -309,7 +300,6 @@
         <div class="field">
           <label for="t-periode">
             Période d'application (si périodique)
-            <span class="field-code-tag">PERIODE</span>
           </label>
           <input
             type="text"
@@ -326,21 +316,18 @@
         <div class="field">
           <label for="t-date-sig">
             Date de signature
-            <span class="field-code-tag">DATE_SIGNATURE</span>
           </label>
           <input type="date" id="t-date-sig" name="date_signature" [(ngModel)]="form.date_signature" />
         </div>
         <div class="field">
           <label for="t-date-pub">
             Date de publication
-            <span class="field-code-tag">DATE_PUBLICATION</span>
           </label>
           <input type="date" id="t-date-pub" name="date_publication" [(ngModel)]="form.date_publication" />
         </div>
         <div class="field">
           <label for="t-date-vig">
             Entrée en vigueur
-            <span class="field-code-tag">DATE_ENTREE_VIGUEUR</span>
           </label>
           <input type="date" id="t-date-vig" name="date_entree_vigueur" [(ngModel)]="form.date_entree_vigueur" />
         </div>
@@ -348,7 +335,6 @@
           <div class="field temp-highlight">
             <label for="t-date-fin">
               Date de fin de validité
-              <span class="field-code-tag">DATE_FIN</span>
             </label>
             <input type="date" id="t-date-fin" name="date_fin" [(ngModel)]="form.date_fin" />
           </div>
@@ -370,7 +356,6 @@
         <div class="field">
           <label for="t-ref">
             Numéro NOR ou référence
-            <span class="field-code-tag">REF</span>
           </label>
           <input
             type="text"
@@ -383,7 +368,6 @@
         <div class="field">
           <label for="t-url">
             Lien vers le texte en ligne
-            <span class="field-code-tag">URL</span>
           </label>
           <input
             type="url"
@@ -398,7 +382,6 @@
       <div class="field">
         <label>
           Pièce jointe du texte (PDF, DOCX, ODT — max {{ store.maxUploadMb() }} Mo)
-          <span class="field-code-tag">DOCUMENT</span>
         </label>
         <div
           class="file-dropzone"
@@ -448,7 +431,6 @@
         <div class="field">
           <label for="t-auteur">
             Auteur de la saisie
-            <span class="field-code-tag">AUTEUR_SAISIE</span>
           </label>
           <input type="text" id="t-auteur" name="auteur_saisie" [(ngModel)]="form.auteur_saisie" />
         </div>
@@ -456,8 +438,6 @@
         <div class="field">
           <label>
             Validation de l'intégration dans CICADA
-            <span class="field-code-tag">DATE_VALIDATION</span>
-            <span class="field-code-tag">VALIDATEUR</span>
           </label>
           @if (texte?.date_validation) {
             <div class="validation-readonly-box validation-readonly-box--done">
