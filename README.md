@@ -1,4 +1,4 @@
-# Module Docker CICADA : Zonages réglementaires (Standard ZPF)
+# Module Docker CICADA : Zonage réglementaire (Standard ZPF)
 
 Module externe autonome pour la bancarisation des zonages réglementaires (standard ZPF / LIFE Biodiv'France) dans CICADA.
 
@@ -47,7 +47,7 @@ cicada-module-zonages-reglementaires/
         │   ├── app.config.ts
         │   ├── core/                     # models/, services/ (api, ui, zonages-store)
         │   ├── shared/                   # components/ (confirm-dialog, toast, tag-badge), map-layers.ts
-        │   └── features/                 # textes/, zones/, dispositions/, referentiel/, access/
+        │   └── features/                 # home/, explorer/, textes/, zones/, dispositions/, access/
         └── assets/
             └── vendor/                   # leaflet/, leaflet-draw/ embarqués
 ```
@@ -62,7 +62,7 @@ cicada-module-zonages-reglementaires/
 - **Durcissement HTTP & iframe CICADA** :
   - Toute requête vers le module (hors `GET /health`) exige le secret partagé `X-Cicada-Internal-Secret` injecté par le proxy CICADA (variable `CICADA_INTERNAL_SECRET`, comparaison en temps constant).
   - L'origine parente certifiée `X-Cicada-Host-Origin` est injectée côté serveur dans `<meta name="cicada-host-origin">` et exposée par `GET /api/context` : le frontend cible et vérifie strictement `event.origin` et `event.source === window.parent` pour tous les échanges `postMessage` cross-origin (et rafraîchit ses données sur `cicada:host:session-refreshed`).
-  - Les fonds de carte Leaflet utilisent uniquement des sources autorisées par la CSP stricte du proxy CICADA : **Plan IGN v2** et **Photo aérienne IGN** (`https://data.geopf.fr`) ainsi que **CARTO Voyager** (`https://*.basemaps.cartocdn.com`).
+  - Les fonds de carte Leaflet utilisent uniquement des sources autorisées par la CSP stricte du proxy CICADA : **OpenStreetMap** (`https://*.tile.openstreetmap.org`, fond par défaut), **Plan IGN v2** et **Photo aérienne IGN** (`https://data.geopf.fr`) ainsi que **CARTO Voyager** (`https://*.basemaps.cartocdn.com`).
 - En complément, le pont HTTP interne lecture seule (`/api/modules/bridge/sites/`, `plans/`, `organismes/`) filtre les données CICADA selon les droits réels de l'utilisateur connecté pour :
   - proposer la liste des **espaces protégés CICADA** (`ID_SITE`) à l'Étape 1 ;
   - afficher leurs **périmètres en fond de référence** sur la carte Leaflet à l'Étape 2 ;

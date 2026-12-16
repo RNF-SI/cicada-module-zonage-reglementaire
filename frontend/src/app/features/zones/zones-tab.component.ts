@@ -2,6 +2,7 @@ import {
   Component,
   ElementRef,
   HostListener,
+  Input,
   NgZone,
   OnDestroy,
   ViewChild,
@@ -25,7 +26,7 @@ import { ZONE_COLORS, ZonagesStoreService } from '../../core/services/zonages-st
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 import { zoneInsideOrIntersectsSite } from '../../shared/geo-spatial';
 import { attachBaseLayers, escapeHtml, getLeaflet } from '../../shared/map-layers';
-import { ZoneModalComponent } from './zone-modal.component';
+import { ZoneModalComponent, ZoneSavedEvent } from './zone-modal.component';
 
 const GEOMETRY_TYPE_LABELS: Record<string, string> = {
   Polygon: 'Polygone',
@@ -51,6 +52,20 @@ export class ZonesTabComponent implements OnDestroy {
 
   @ViewChild('zonesMapContainer') zonesMapContainer?: ElementRef<HTMLDivElement>;
 
+  readonly scopedTexteIdSig = signal<number | null>(null);
+  readonly lockedSig = signal<boolean>(false);
+
+  @Input() set scopedTexteId(val: number | null) {
+    this.scopedTexteIdSig.set(val);
+    if (val !== null) {
+      this.store.zoneFilterTexteId.set(String(val));
+    }
+  }
+
+  @Input() set locked(val: boolean) {
+    this.lockedSig.set(Boolean(val));
+  }
+
   readonly showCicadaSitesLayer = signal<boolean>(true);
   readonly sitesDisplayMode = signal<SitesDisplayMode>('reference');
   readonly mapExpanded = signal<boolean>(false);
@@ -68,6 +83,7 @@ export class ZonesTabComponent implements OnDestroy {
   readonly modalOpen = signal<boolean>(false);
   readonly editingZone = signal<Zone | null>(null);
   readonly prefillSite = signal<CicadaSite | null>(null);
+  readonly coveringSites = signal<boolean>(false);
 
   private zonesMap: LeafletNS.Map | null = null;
   private zonesLayerGroup: LeafletNS.FeatureGroup | null = null;
@@ -78,14 +94,28 @@ export class ZonesTabComponent implements OnDestroy {
   private lastFilterTexteId = '';
   private suppressMoveTracking = false;
 
+  readonly effectiveTexteFilterId = computed<string>(() => {
+    const scoped = this.scopedTexteIdSig();
+    return scoped !== null ? String(scoped) : this.store.zoneFilterTexteId();
+  });
+
   readonly activeFilteredTexte = computed<Texte | null>(() => {
-    const tid = this.store.zoneFilterTexteId();
+    const tid = this.effectiveTexteFilterId();
     if (!tid) return null;
     return this.store.textesById()[Number(tid)] ?? null;
   });
 
+  readonly canEditScoped = computed<boolean>(() => {
+    if (this.lockedSig()) return false;
+    const t = this.activeFilteredTexte();
+    if (this.scopedTexteIdSig() !== null) {
+      return Boolean(t?.can_edit && !this.store.isTexteLocked(t));
+    }
+    return this.store.canWriteAny();
+  });
+
   readonly filteredZones = computed<Zone[]>(() => {
-    const tid = this.store.zoneFilterTexteId();
+    const tid = this.effectiveTexteFilterId();
     const list = this.store.zones();
     if (!tid) return list;
     const numericTid = Number(tid);
@@ -96,6 +126,22 @@ export class ZonesTabComponent implements OnDestroy {
     const sid = this.selectedSiteId();
     if (sid === null) return null;
     return this.store.cicadaSitesById()[sid] ?? null;
+  });
+
+  readonly activeTexteSites = computed<CicadaSite[]>(() => {
+    const t = this.activeFilteredTexte();
+    return t ? this.store.getTexteSites(t) : [];
+  });
+
+  readonly uncoveredAssociatedSites = computed<CicadaSite[]>(() => {
+    const sites = this.activeTexteSites();
+    if (!sites.length) return [];
+    const coveredIds = new Set(
+      this.filteredZones()
+        .map((z) => z.source_site_id)
+        .filter((sid): sid is number => typeof sid === 'number'),
+    );
+    return sites.filter((s) => !coveredIds.has(s.id_site));
   });
 
   readonly highlightedZoneIds = computed<Set<number>>(() => {
@@ -110,8 +156,8 @@ export class ZonesTabComponent implements OnDestroy {
           ids.add(z.id_zone);
         }
       } else {
-        const linkedToSite = (z.texte_ids || []).some(
-          (tid) => textesById[tid]?.id_site === site.id_site,
+        const linkedToSite = (z.texte_ids || []).some((tid) =>
+          this.store.getTexteSiteIds(textesById[tid]).includes(site.id_site),
         );
         if (linkedToSite) {
           ids.add(z.id_zone);
@@ -240,23 +286,41 @@ export class ZonesTabComponent implements OnDestroy {
     });
 
     effect(() => {
-      const isZonesTab =
-        this.store.viewMode() === 'saisie' && this.store.activeTab() === 'zones';
+      const pendingSeq = this.store.pendingZoneCreateSeq();
+      const scoped = this.scopedTexteIdSig();
+      const canEdit = this.canEditScoped();
+      if (pendingSeq > 0 && scoped !== null && canEdit) {
+        this.store.clearPendingZoneCreate();
+        setTimeout(() => this.openZoneModal(null), 80);
+      }
+    });
+
+    effect(() => {
+      const isZonesVisible =
+        (this.store.viewMode() === 'saisie' && this.store.activeTab() === 'zones') ||
+        (this.store.viewMode() === 'texte-detail' && this.store.texteDetailSection() === 'zones');
       const _zones = this.filteredZones();
       const _sites = this.store.cicadaSites();
       const _showSites = this.showCicadaSitesLayer();
-      const currentFilterTid = this.store.zoneFilterTexteId();
+      const currentFilterTid = this.effectiveTexteFilterId();
+      const focusedZid = this.store.focusedZoneId();
       void _zones;
       void _sites;
       void _showSites;
 
-      if (isZonesTab) {
+      if (isZonesVisible) {
         const shouldFit = !this.hasInitialFit || currentFilterTid !== this.lastFilterTexteId;
         this.lastFilterTexteId = currentFilterTid;
         setTimeout(() => {
           this.ensureZonesMap();
           this.zonesMap?.invalidateSize();
           this.renderMapLayers(shouldFit);
+          if (focusedZid !== null) {
+            const target = this.filteredZones().find((z) => z.id_zone === focusedZid);
+            if (target) {
+              this.selectZone(target);
+            }
+          }
         }, 60);
       }
     });
@@ -448,11 +512,18 @@ export class ZonesTabComponent implements OnDestroy {
   }
 
   openZoneModal(zone: Zone | null, siteToPrefill: CicadaSite | null = null): void {
+    if (this.lockedSig() || zone?.is_locked) {
+      this.ui.showToast(
+        "Ce texte est validé et verrouillé en lecture seule. Cliquez sur « Modifier ce texte » pour le déverrouiller.",
+        true,
+      );
+      return;
+    }
     if (zone && !zone.can_edit) {
       this.ui.showToast("Vous n'avez pas les droits de modification sur cette zone.", true);
       return;
     }
-    if (!zone && !this.store.canWriteAny()) {
+    if (!zone && !this.canEditScoped()) {
       this.ui.showToast(
         "Vous êtes en lecture seule. Demandez un rôle Référent OG ou site réglementaire pour créer une zone.",
         true,
@@ -470,9 +541,87 @@ export class ZonesTabComponent implements OnDestroy {
     this.prefillSite.set(null);
   }
 
-  async onZoneSaved(): Promise<void> {
+  async onZoneSaved(ev: ZoneSavedEvent): Promise<void> {
     this.closeZoneModal();
     await this.store.refreshAllData();
+    const scopedTid = this.scopedTexteIdSig();
+    if (scopedTid !== null) {
+      const nbZones = this.filteredZones().length;
+      const goToDisps = await this.ui.confirm({
+        title: ev.isEdit ? 'Zone mise à jour — Étape suivante' : 'Zone enregistrée — Étape suivante',
+        message:
+          `La zone « ${ev.zone.nom_zone} » a été enregistrée (${nbZones} zone${nbZones > 1 ? 's' : ''} au total pour ce texte). ` +
+          `Souhaitez-vous valider les zones et passer à la saisie des dispositions ?`,
+        confirmLabel: 'Valider les zones et passer aux dispositions',
+        cancelLabel: 'Rester sur les zones',
+        danger: false,
+      });
+      if (goToDisps) {
+        this.store.openTexteDetail(scopedTid, 'dispositions', {
+          autoCreateDispZoneId: ev.zone.id_zone,
+        });
+      }
+    }
+  }
+
+  async coverAssociatedSites(): Promise<void> {
+    const t = this.activeFilteredTexte();
+    const missing = this.uncoveredAssociatedSites();
+    if (!t || !missing.length || !this.canEditScoped()) return;
+
+    const siteNames = missing.map((s) => `« ${s.nom_site} »`).join(', ');
+    const ok = await this.ui.confirm({
+      title: 'Couvrir le périmètre complet du site',
+      message:
+        missing.length === 1
+          ? `Créer automatiquement une zone reprenant l'intégralité du périmètre du site ${siteNames} pour ce texte ?`
+          : `Créer automatiquement ${missing.length} zones reprenant l'intégralité du périmètre des sites associés (${siteNames}) pour ce texte ?`,
+      confirmLabel: 'Créer la / les zone(s)',
+      cancelLabel: 'Annuler',
+      danger: false,
+    });
+    if (!ok) return;
+
+    this.coveringSites.set(true);
+    try {
+      const sids = missing.map((s) => s.id_site);
+      const res = await this.api.coverTexteSites(t.id_texte, {
+        site_ids: sids,
+        site_geoms: this.store.buildSiteGeomsFallback(sids),
+      });
+      await this.store.refreshAllData();
+      this.ui.showToast(
+        res.created_zones_count > 1
+          ? `${res.created_zones_count} zones de périmètre complet créées.`
+          : 'Zone de périmètre complet créée.',
+      );
+    } catch (err) {
+      this.ui.showToast(
+        err instanceof Error ? err.message : 'Erreur lors de la création du périmètre complet.',
+        true,
+      );
+    } finally {
+      this.coveringSites.set(false);
+    }
+  }
+
+  async validateZonesAndContinue(texte: Texte): Promise<void> {
+    const nbZones = this.filteredZones().length;
+    const warning =
+      nbZones === 0
+        ? " Attention : aucune zone géographique n'est encore définie pour ce texte."
+        : ` (${nbZones} zone${nbZones > 1 ? 's' : ''} géographique${nbZones > 1 ? 's' : ''} définie${nbZones > 1 ? 's' : ''}).`;
+
+    const ok = await this.ui.confirm({
+      title: 'Valider les zones géographiques',
+      message:
+        `Confirmez-vous la validation des zones du texte « ${texte.nom_reglementation} »${warning} pour passer à l'étape suivante (saisie des dispositions) ?`,
+      confirmLabel: 'Valider et passer aux dispositions',
+      cancelLabel: 'Rester sur les zones',
+      danger: false,
+    });
+    if (!ok) return;
+    this.store.openDispositionsForTexte(texte.id_texte);
   }
 
   async deleteZone(zone: Zone, event: MouseEvent): Promise<void> {
@@ -729,7 +878,7 @@ export class ZonesTabComponent implements OnDestroy {
           `<span style="font-size:12px; color:#025359;"><b>${z.nb_dispositions}</b> disposition(s) · <b>${z.textes.length}</b> texte(s)` +
           (z.surface_ha ? ` · <b>${z.surface_ha}</b> ha` : '') +
           `</span>` +
-          (z.can_edit
+          (z.can_edit && !this.lockedSig() && !z.is_locked
             ? `<div class="map-popup-actions">` +
               `<button type="button" class="map-popup-btn" data-zone-action="edit" data-zone-id="${z.id_zone}">Modifier</button>` +
               `</div>`

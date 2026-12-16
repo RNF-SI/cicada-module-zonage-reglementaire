@@ -19,8 +19,8 @@ from config import settings
 from . import repository
 
 
-def build_json_export(conn: psycopg.Connection) -> dict[str, Any]:
-    tables = repository.export_all_tables(conn)
+def build_json_export(conn: psycopg.Connection, id_texte: int | None = None) -> dict[str, Any]:
+    tables = repository.export_all_tables(conn, id_texte=id_texte)
     return {
         'standard': 'zonages_reglementaires_zpf_2026',
         'schema': settings.DB_SCHEMA,

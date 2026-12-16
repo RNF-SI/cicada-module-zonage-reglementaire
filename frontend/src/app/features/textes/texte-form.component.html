@@ -3,7 +3,7 @@
     <div class="page-form-breadcrumb">
       <button type="button" class="btn-action" (click)="cancelled.emit()">
         <i class="fi fi-rr-arrow-left" aria-hidden="true"></i>
-        <span>Retour à la liste</span>
+        <span>{{ embeddedInDetail ? "Retour à la vue d'ensemble" : 'Retour à la liste' }}</span>
       </button>
       <div>
         <h2 class="page-form-title">{{ pageTitle }}</h2>
@@ -61,40 +61,133 @@
           ></textarea>
         </div>
 
-        <div class="field">
-          <label [attr.for]="useCicadaSiteSelect ? 't-site-select' : 't-id-site'">
-            Site / aire protégée CICADA
-            @if (siteRequired) {
-              <span class="req">*</span>
-            }
-            <span class="field-code-tag">ID_SITE</span>
-          </label>
-          @if (useCicadaSiteSelect) {
-            <select
-              id="t-site-select"
-              name="id_site"
-              [required]="siteRequired"
-              [(ngModel)]="form.id_site"
-            >
-              <option value="">
-                {{ siteRequired ? '— Choisir un site de votre périmètre —' : '— Aucun site lié —' }}
-              </option>
-              @for (s of selectableSites; track s.id_site) {
-                <option [value]="'' + s.id_site">{{ formatSiteOption(s) }}</option>
+        <div class="field col-span-full">
+          <div class="multisite-label-row">
+            <label [attr.for]="useCicadaSiteSelect ? 't-site-search' : 't-id-site'">
+              Site(s) / aire(s) protégée(s) CICADA
+              @if (siteRequired) {
+                <span class="req">*</span>
               }
-            </select>
+              <span class="badge">{{ effectiveSelectedSiteIds.length }}</span>
+              <span class="field-code-tag">ID_SITE</span>
+            </label>
+            @if (useCicadaSiteSelect && selectedSiteIds.length > 0) {
+              <button
+                type="button"
+                class="btn-link-inline"
+                (click)="clearSiteSelections()"
+              >
+                Tout désélectionner
+              </button>
+            }
+          </div>
+
+          @if (useCicadaSiteSelect) {
+            <div class="multisite-picker">
+              <div class="multisite-search-wrap">
+                <i class="fi fi-rr-search" aria-hidden="true"></i>
+                <input
+                  type="search"
+                  id="t-site-search"
+                  name="site_search"
+                  placeholder="Rechercher un site ou une réserve (nom, type, code INPN)…"
+                  [(ngModel)]="siteSearch"
+                />
+                @if (siteSearch) {
+                  <button
+                    type="button"
+                    class="multisite-search-clear"
+                    aria-label="Effacer la recherche de site"
+                    (click)="siteSearch = ''"
+                  >
+                    <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+                  </button>
+                }
+              </div>
+
+              @if (selectedSitesObjects.length > 0) {
+                <div class="selected-chips" style="margin-bottom:8px;">
+                  @for (s of selectedSitesObjects; track s.id_site) {
+                    <span class="chip-remove">
+                      <i class="fi fi-rr-marker" aria-hidden="true"></i>
+                      <span>{{ s.nom_site }}</span>
+                      <button
+                        type="button"
+                        [attr.aria-label]="'Retirer ' + s.nom_site"
+                        (click)="removeSiteSelection(s.id_site)"
+                      >
+                        &times;
+                      </button>
+                    </span>
+                  }
+                </div>
+              }
+
+              <div class="multisite-list">
+                @if (filteredSelectableSites.length === 0) {
+                  <div class="muted" style="padding:10px 12px; font-size:13px;">
+                    Aucun site ne correspond à « {{ siteSearch }} ».
+                  </div>
+                } @else {
+                  @for (s of filteredSelectableSites; track s.id_site) {
+                    <label
+                      class="multisite-item"
+                      [class.selected]="isSiteSelected(s.id_site)"
+                    >
+                      <input
+                        type="checkbox"
+                        [checked]="isSiteSelected(s.id_site)"
+                        (change)="toggleSiteSelection(s.id_site, $any($event.target).checked)"
+                      />
+                      <span class="multisite-item__name">{{ s.nom_site }}</span>
+                      @if (s.type_site) {
+                        <span class="multisite-item__type">{{ s.type_site }}</span>
+                      }
+                      @if (s.id_inpn) {
+                        <span class="multisite-item__inpn mono">{{ s.id_inpn }}</span>
+                      }
+                    </label>
+                  }
+                }
+              </div>
+            </div>
           } @else {
             <input
-              type="number"
+              type="text"
               id="t-id-site"
-              name="id_site"
-              min="1"
+              name="id_site_list"
               [required]="siteRequired"
-              [placeholder]="siteRequired ? 'Identifiant numérique du site (obligatoire)' : 'Identifiant numérique du site (optionnel)'"
-              [(ngModel)]="form.id_site"
+              [placeholder]="siteRequired ? 'Identifiant(s) numérique(s) séparés par des virgules (ex. 101, 202)' : 'Identifiant(s) numérique(s) séparés par des virgules (optionnel)'"
+              [(ngModel)]="manualSiteIdsText"
             />
           }
           <span class="hint">{{ siteHint }}</span>
+
+          <!-- Option couvrant le périmètre complet du/des site(s) -->
+          <label
+            class="full-site-coverage-box"
+            [class.checked]="form.couvre_site_entier"
+            [class.disabled]="effectiveSelectedSiteIds.length === 0"
+          >
+            <input
+              type="checkbox"
+              name="couvre_site_entier"
+              [disabled]="effectiveSelectedSiteIds.length === 0"
+              [(ngModel)]="form.couvre_site_entier"
+            />
+            <div class="full-site-coverage-box__body">
+              <strong>
+                Ce texte couvre le périmètre complet du / des site(s) associé(s)
+              </strong>
+              <span>
+                @if (effectiveSelectedSiteIds.length === 0) {
+                  Sélectionnez au moins un site ci-dessus pour activer la couverture automatique de son périmètre.
+                } @else {
+                  Crée automatiquement une zone reprenant le périmètre intégral de chaque site sélectionné (depuis CICADA). Vous pourrez tout de même ajouter des sous-zones par la suite.
+                }
+              </span>
+            </div>
+          </label>
         </div>
 
         <div class="field">
@@ -110,7 +203,7 @@
           </select>
         </div>
 
-        <div class="field col-span-full">
+        <div class="field">
           <label for="t-modifie">
             Texte antérieur modifié ou abrogé (si applicable)
             <span class="field-code-tag">ID_TEXTE_MODIFIE</span>
@@ -392,24 +485,16 @@
     <!-- Barre d'actions collante -->
     <div class="sticky-form-bar">
       <button type="button" class="btn btn-ghost" (click)="cancelled.emit()">
-        Annuler et revenir à la liste
+        {{ embeddedInDetail ? "Annuler et revenir à la vue d'ensemble" : 'Annuler et revenir à la liste' }}
       </button>
       <div class="sticky-form-bar-right">
         <button
           type="submit"
-          class="btn btn-secondary"
-          [disabled]="saving()"
-          (click)="submitMode = 'list'"
-        >
-          Enregistrer
-        </button>
-        <button
-          type="submit"
           class="btn btn-primary"
           [disabled]="saving()"
-          (click)="submitMode = 'zones'"
         >
-          Enregistrer et gérer les zones →
+          <span>{{ texte ? 'Enregistrer les modifications' : 'Enregistrer le texte' }}</span>
+          <i class="fi fi-rr-check" aria-hidden="true"></i>
         </button>
       </div>
     </div>

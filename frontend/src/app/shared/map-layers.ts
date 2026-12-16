@@ -128,6 +128,13 @@ export function attachBaseLayers(
   layersPosition: LeafletNS.ControlPosition = 'bottomleft',
 ): void {
   const L = getLeaflet();
+  const osm = L.tileLayer(
+    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    },
+  );
   const planIgn = L.tileLayer(
     'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
     { maxZoom: 18, attribution: '&copy; IGN — Géoplateforme (Plan IGN v2)' },
@@ -140,10 +147,11 @@ export function attachBaseLayers(
     'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
     { maxZoom: 19, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO' },
   );
-  planIgn.addTo(map);
+  osm.addTo(map);
   L.control
     .layers(
       {
+        OpenStreetMap: osm,
         'Plan IGN v2': planIgn,
         'Photo aérienne IGN': orthoIgn,
         'CARTO Voyager': cartoVoyager,

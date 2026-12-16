@@ -99,6 +99,15 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
             '',
         ),
     ).fetchone()['id_texte']
+    if default_site_id is not None:
+        conn.execute(
+            'INSERT INTO cor_texte_site (id_texte, id_site) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+            (t1_id, default_site_id),
+        )
+        conn.execute(
+            'INSERT INTO cor_texte_site (id_texte, id_site) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+            (t2_id, default_site_id),
+        )
 
     zones = [
         (
@@ -280,7 +289,7 @@ def reset_demo_data() -> None:
     with get_conn() as conn:
         conn.execute(
             f'TRUNCATE "{schema}".cor_disposition_zone, "{schema}".t_disposition, '
-            f'"{schema}".cor_texte_zone, "{schema}".t_zone, "{schema}".t_texte '
+            f'"{schema}".cor_texte_zone, "{schema}".cor_texte_site, "{schema}".t_zone, "{schema}".t_texte '
             'RESTART IDENTITY CASCADE'
         )
         seed_demo_data(conn)

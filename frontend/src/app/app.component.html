@@ -1,216 +1,214 @@
-<main class="zonages-page">
-  <!-- Hero Section CICADA (identique à Plans / Sites / Inventaires) -->
-  <section class="hero-section">
-    <div class="hero-background">
-      <div class="hero-pattern"></div>
-    </div>
+<main class="zonages-page" [class.zonages-page--detail]="store.viewMode() === 'texte-detail'">
+  <!-- ================= MODE FICHE TEXTE (STYLE PLANS DE GESTION) ================= -->
+  @if (store.viewMode() === 'texte-detail') {
+    <app-texte-detail [moduleTitle]="moduleTitle()" />
+  } @else {
+    <!-- Hero Section CICADA (identique à Plans / Sites / Inventaires) -->
+    <section class="hero-section">
+      <div class="hero-background">
+        <div class="hero-pattern"></div>
+      </div>
 
-    <div class="hero-content">
-      <!-- Fil d'Ariane (bouton home rond + lignes horizontales) -->
-      <nav class="breadcrumb" aria-label="Fil d'Ariane">
-        <button type="button" class="breadcrumb-home" title="Retour à l'accueil" (click)="store.navigateHome()">
-          <i class="fi fi-rr-home" aria-hidden="true"></i>
-        </button>
-        <div class="breadcrumb-lines"></div>
-        <div class="breadcrumb-text">
-          <span id="breadcrumb-root-label" [class]="store.viewMode() !== 'home' ? 'breadcrumb-link' : 'breadcrumb-current'"
-            [attr.role]="store.viewMode() !== 'home' ? 'button' : null"
-            [attr.tabindex]="store.viewMode() !== 'home' ? 0 : null"
-            (click)="onBreadcrumbRootClick()" (keydown)="onBreadcrumbRootKeydown($event)">
-            {{ moduleTitle() }}
-          </span>
+      <div class="hero-content">
+        <!-- Fil d'Ariane (bouton home rond + lignes horizontales) -->
+        <nav class="breadcrumb" aria-label="Fil d'Ariane">
+          <button type="button" class="breadcrumb-home" title="Retour à l'accueil" (click)="store.navigateHome()">
+            <i class="fi fi-rr-home" aria-hidden="true"></i>
+          </button>
+          <div class="breadcrumb-lines"></div>
+          <div class="breadcrumb-text">
+            <span
+              id="breadcrumb-root-label"
+              [class]="store.viewMode() !== 'home' ? 'breadcrumb-link' : 'breadcrumb-current'"
+              [attr.role]="store.viewMode() !== 'home' ? 'button' : null"
+              [attr.tabindex]="store.viewMode() !== 'home' ? 0 : null"
+              (click)="onBreadcrumbRootClick()"
+              (keydown)="onBreadcrumbRootKeydown($event)"
+            >
+              {{ moduleTitle() }}
+            </span>
 
-          @if (store.viewMode() === 'explorer') {
-          <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
-          <span class="breadcrumb-current">Explorer sur la carte</span>
-          }
+            @if (store.viewMode() === 'explorer') {
+              <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
+              <span class="breadcrumb-current">Explorer sur la carte</span>
+            }
 
-          @if (store.viewMode() === 'saisie') {
-          <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
-          <span [class]="store.heroFormTitle() ? 'breadcrumb-link' : 'breadcrumb-current'"
-            [attr.role]="store.heroFormTitle() ? 'button' : null"
-            [attr.tabindex]="store.heroFormTitle() ? 0 : null"
-            (click)="onBreadcrumbSaisieClick()" (keydown)="onBreadcrumbSaisieKeydown($event)">
-            Saisie &amp; gestion
-          </span>
-          @if (store.heroFormTitle(); as formTitle) {
-          <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
-          <span class="breadcrumb-current">{{ formTitle }}</span>
-          }
-          }
-        </div>
-      </nav>
-
-      <!-- Section titre -->
-      <div class="title-section">
-        <div class="title-left">
-          <div class="subtitle">
-            <i id="hero-subtitle-icon" class="fi" [class]="'fi ' + heroSubtitleIcon()" aria-hidden="true"></i>
-            <span>Standard ZPF · Réglementations</span>
+            @if (store.viewMode() === 'saisie') {
+              <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
+              <span
+                [class]="store.heroFormTitle() ? 'breadcrumb-link' : 'breadcrumb-current'"
+                [attr.role]="store.heroFormTitle() ? 'button' : null"
+                [attr.tabindex]="store.heroFormTitle() ? 0 : null"
+                (click)="onBreadcrumbSaisieClick()"
+                (keydown)="onBreadcrumbSaisieKeydown($event)"
+              >
+                Textes réglementaires
+              </span>
+              @if (store.heroFormTitle(); as formTitle) {
+                <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
+                <span class="breadcrumb-current">{{ formTitle }}</span>
+              }
+            }
           </div>
-          <h1 id="hero-title">{{ heroTitle() }}</h1>
-        </div>
+        </nav>
 
-        <div class="title-right">
-          @if (store.viewMode() === 'explorer') {
-          <button type="button" class="btn-create" (click)="store.enterSaisie('textes')">
-            <i class="fi fi-rr-edit" aria-hidden="true"></i>
-            <span>Saisir / gérer les données</span>
-          </button>
-          }
+        <!-- Section titre -->
+        <div class="title-section">
+          <div class="title-left">
+            <div class="subtitle">
+              <i id="hero-subtitle-icon" class="fi" [class]="'fi ' + heroSubtitleIcon()" aria-hidden="true"></i>
+              <span>Standard ZPF · Réglementations</span>
+            </div>
+            <h1 id="hero-title">{{ heroTitle() }}</h1>
+          </div>
 
-          @if (store.viewMode() === 'saisie' && !store.heroFormTitle()) {
-          @if (store.activeTab() === 'textes' && store.canWriteAny()) {
-          <button type="button" class="btn-create" (click)="store.triggerCreateForTab('textes')">
-            <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
-            <span>Enregistrer un texte</span>
-          </button>
-          }
-          @if (store.activeTab() === 'zones' && store.canWriteAny()) {
-          <button type="button" class="btn-create" (click)="store.triggerCreateForTab('zones')">
-            <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
-            <span>Nouvelle zone</span>
-          </button>
-          }
-          @if (store.activeTab() === 'dispositions' && store.canCreateDisposition()) {
-          <button type="button" class="btn-create" (click)="store.triggerCreateForTab('dispositions')">
-            <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
-            <span>Nouvelle disposition</span>
-          </button>
-          }
-          @if (!store.canWriteAny() && !store.hasGlobalWrite()) {
-          <button type="button" class="btn-create" (click)="store.goToAccessRequests()">
-            <i class="fi fi-rr-shield-check" aria-hidden="true"></i>
-            <span>Demander un rôle d'édition</span>
-          </button>
-          }
-          }
+          <div class="title-right">
+            @if (store.viewMode() === 'explorer') {
+              <button type="button" class="btn-create" (click)="store.enterSaisie('textes')">
+                <i class="fi fi-rr-document" aria-hidden="true"></i>
+                <span>Voir les textes réglementaires</span>
+              </button>
+            }
+
+            @if (store.viewMode() === 'saisie' && !store.heroFormTitle()) {
+              @if (store.canWriteAny()) {
+                <button type="button" class="btn-create" (click)="store.triggerCreateForTab('textes')">
+                  <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                  <span>Enregistrer un texte</span>
+                </button>
+              } @else if (!store.hasGlobalWrite()) {
+                <button type="button" class="btn-create" (click)="store.goToAccessRequests()">
+                  <i class="fi fi-rr-shield-check" aria-hidden="true"></i>
+                  <span>Demander un rôle d'édition</span>
+                </button>
+              }
+            }
+          </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- ================= PAGE D'ACCUEIL (CHOIX DU MODE) ================= -->
-  @if (store.viewMode() === 'home') {
-  <app-module-home />
-  }
+    <!-- ================= PAGE D'ACCUEIL (CHOIX DU MODE) ================= -->
+    @if (store.viewMode() === 'home') {
+      <app-module-home />
+    }
 
-  <!-- ================= MODE EXPLORATION CARTOGRAPHIQUE ================= -->
-  @if (store.viewMode() === 'explorer') {
-  <app-explorer-map />
-  }
+    <!-- ================= MODE EXPLORATION CARTOGRAPHIQUE ================= -->
+    @if (store.viewMode() === 'explorer') {
+      <app-explorer-map />
+    }
 
-  <!-- ================= MODE SAISIE & GESTION (EXISTANT) ================= -->
-  @if (store.viewMode() === 'saisie') {
-  <!-- Onglets & actions secondaires (sous la bannière, style CICADA) -->
-  @if (!store.heroFormTitle()) {
-  <div class="tabs-container" id="module-tabs-bar">
-    <nav class="status-filters" role="tablist" aria-label="Vues du module">
-      <button type="button" class="status-chip tab-btn" [class.active]="store.activeTab() === 'textes'" role="tab"
-        [attr.aria-selected]="store.activeTab() === 'textes'" (click)="store.switchTab('textes')">
-        <i class="fi fi-rr-document" aria-hidden="true"></i>
-        <span>Textes réglementaires</span>
-        <span class="tab-pill-count">{{ store.context()?.stats?.nb_textes ?? 0 }}</span>
-      </button>
+    <!-- ================= MODE SAISIE : LISTE DES TEXTES (STYLE /PLANS) ================= -->
+    @if (store.viewMode() === 'saisie') {
+      @if (!store.heroFormTitle()) {
+        <div class="tabs-container" id="module-tabs-bar">
+          <!-- Filtres par statut d'intégration (alignés sur Plans de gestion) -->
+          <div class="status-filters" role="group" aria-label="Filtrer par statut d'intégration">
+            <span class="status-filters-label">Intégration :</span>
+            @let counts = store.textesCountByIntegrationStatus();
+            <button
+              type="button"
+              class="status-chip tab-btn"
+              [class.active]="store.integrationStatusFilter() === 'all'"
+              (click)="store.integrationStatusFilter.set('all')"
+            >
+              <span>Tous</span>
+              <span class="tab-pill-count">{{ counts.all }}</span>
+            </button>
+            <button
+              type="button"
+              class="status-chip tab-btn"
+              [class.active]="store.integrationStatusFilter() === 'in_progress'"
+              (click)="store.integrationStatusFilter.set('in_progress')"
+            >
+              <i class="fi fi-rr-clock" aria-hidden="true"></i>
+              <span>En cours</span>
+              <span class="tab-pill-count">{{ counts.in_progress }}</span>
+            </button>
+            <button
+              type="button"
+              class="status-chip tab-btn"
+              [class.active]="store.integrationStatusFilter() === 'validated'"
+              (click)="store.integrationStatusFilter.set('validated')"
+            >
+              <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+              <span>Validés</span>
+              <span class="tab-pill-count">{{ counts.validated }}</span>
+            </button>
+          </div>
 
-      <button type="button" class="status-chip tab-btn" [class.active]="store.activeTab() === 'zones'" role="tab"
-        [attr.aria-selected]="store.activeTab() === 'zones'" (click)="store.switchTab('zones')">
-        <i class="fi fi-rr-map" aria-hidden="true"></i>
-        <span>Zones &amp; Carte</span>
-        <span class="tab-pill-count">{{ store.context()?.stats?.nb_zones ?? 0 }}</span>
-      </button>
+          <div class="tabs-actions">
+            <button
+              type="button"
+              class="btn-pill-outline"
+              title="Explorer toutes les données sur la carte filtrable"
+              (click)="store.enterExplorer()"
+            >
+              <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+              <span>Explorer sur la carte</span>
+            </button>
 
-      <button type="button" class="status-chip tab-btn" [class.active]="store.activeTab() === 'dispositions'" role="tab"
-        [attr.aria-selected]="store.activeTab() === 'dispositions'" (click)="store.switchTab('dispositions')">
-        <i class="fi fi-rr-list-check" aria-hidden="true"></i>
-        <span>Dispositions &amp; Exceptions</span>
-        <span class="tab-pill-count">{{ store.context()?.stats?.nb_dispositions ?? 0 }}</span>
-      </button>
+            <div #exportDropdown class="export-dropdown" [class.open]="exportMenuOpen()">
+              <button
+                type="button"
+                class="btn-pill-outline"
+                [attr.aria-expanded]="exportMenuOpen()"
+                aria-haspopup="true"
+                (click)="toggleExportMenu($event)"
+              >
+                <i class="fi fi-rr-download" aria-hidden="true"></i>
+                <span>Exporter</span>
+                <i class="fi fi-rr-angle-small-down" aria-hidden="true"></i>
+              </button>
+              <div class="dropdown-menu" role="menu">
+                <a class="dropdown-item" href="./api/export/json" download role="menuitem">
+                  <i class="fi fi-rr-file-code" aria-hidden="true"></i>
+                  <span>
+                    <strong>Standard JSON</strong>
+                    <small>Export complet conforme ZPF</small>
+                  </span>
+                </a>
+                <a class="dropdown-item" href="./api/export/csv" download role="menuitem">
+                  <i class="fi fi-rr-file-spreadsheet" aria-hidden="true"></i>
+                  <span>
+                    <strong>Tableau CSV</strong>
+                    <small>Tableur des dispositions</small>
+                  </span>
+                </a>
+                <a class="dropdown-item" href="./api/export/geojson" download role="menuitem">
+                  <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                  <span>
+                    <strong>Couche GeoJSON (QGIS)</strong>
+                    <small>Géométries en WGS84 (EPSG:4326)</small>
+                  </span>
+                </a>
+              </div>
+            </div>
 
-      <button type="button" class="status-chip tab-btn" [class.active]="store.activeTab() === 'referentiel'" role="tab"
-        [attr.aria-selected]="store.activeTab() === 'referentiel'" (click)="store.switchTab('referentiel')">
-        <i class="fi fi-rr-book-alt" aria-hidden="true"></i>
-        <span>Référentiel ZPF</span>
-        <span class="tab-pill-count">{{ store.context()?.stats?.nb_activites_zpf ?? 0 }}</span>
-      </button>
-    </nav>
+            @if (store.access().is_super_admin && store.isEmbeddedInCicada()) {
+              <button
+                type="button"
+                class="btn-pill-ghost"
+                title="Administration des modules"
+                (click)="store.navigateAdminModules()"
+              >
+                <i class="fi fi-rr-settings" aria-hidden="true"></i>
+                <span>Gérer les modules</span>
+              </button>
+            }
 
-    <div class="tabs-actions">
-      <button type="button" class="btn-pill-outline" title="Explorer toutes les données sur la carte filtrable"
-        (click)="store.enterExplorer()">
-        <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
-        <span>Explorer sur la carte</span>
-      </button>
-
-      <div #exportDropdown class="export-dropdown" [class.open]="exportMenuOpen()">
-        <button type="button" class="btn-pill-outline" [attr.aria-expanded]="exportMenuOpen()" aria-haspopup="true"
-          (click)="toggleExportMenu($event)">
-          <i class="fi fi-rr-download" aria-hidden="true"></i>
-          <span>Exporter</span>
-          <i class="fi fi-rr-angle-small-down" aria-hidden="true"></i>
-        </button>
-        <div class="dropdown-menu" role="menu">
-          <a class="dropdown-item" href="./api/export/json" download role="menuitem">
-            <i class="fi fi-rr-file-code" aria-hidden="true"></i>
-            <span>
-              <strong>Standard JSON</strong>
-              <small>Export complet conforme ZPF</small>
-            </span>
-          </a>
-          <a class="dropdown-item" href="./api/export/csv" download role="menuitem">
-            <i class="fi fi-rr-file-spreadsheet" aria-hidden="true"></i>
-            <span>
-              <strong>Tableau CSV</strong>
-              <small>Tableur des dispositions</small>
-            </span>
-          </a>
-          <a class="dropdown-item" href="./api/export/geojson" download role="menuitem">
-            <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
-            <span>
-              <strong>Couche GeoJSON (QGIS)</strong>
-              <small>Géométries en WGS84 (EPSG:4326)</small>
-            </span>
-          </a>
+            @if (store.access().is_super_admin) {
+              <button type="button" class="btn-pill-ghost" (click)="resetDemo()">
+                <i class="fi fi-rr-refresh" aria-hidden="true"></i>
+                <span>Réinitialiser démo</span>
+              </button>
+            }
+          </div>
         </div>
-      </div>
-
-      @if (store.access().is_super_admin && store.isEmbeddedInCicada()) {
-      <button type="button" class="btn-pill-ghost" title="Administration des modules"
-        (click)="store.navigateAdminModules()">
-        <i class="fi fi-rr-settings" aria-hidden="true"></i>
-        <span>Gérer les modules</span>
-      </button>
       }
 
-      @if (store.access().is_super_admin) {
-      <button type="button" class="btn-pill-ghost" (click)="resetDemo()">
-        <i class="fi fi-rr-refresh" aria-hidden="true"></i>
-        <span>Réinitialiser démo</span>
-      </button>
-      }
-    </div>
-  </div>
-  }
-
-  <!-- ================= TAB 1 : TEXTES ================= -->
-  <section class="tab-panel" [class.active]="store.activeTab() === 'textes'">
-    <app-textes-tab />
-  </section>
-
-  <!-- ================= TAB 2 : ZONES ================= -->
-  <section class="tab-panel" [class.active]="store.activeTab() === 'zones'">
-    <app-zones-tab />
-  </section>
-
-  <!-- ================= TAB 3 : DISPOSITIONS ================= -->
-  <section class="tab-panel" [class.active]="store.activeTab() === 'dispositions'">
-    <app-dispositions-tab />
-  </section>
-
-  <!-- ================= TAB 4 : REFERENTIEL ================= -->
-  <section class="tab-panel" [class.active]="store.activeTab() === 'referentiel'">
-    <app-referentiel-tab />
-  </section>
+      <app-textes-tab />
+    }
   }
 
   <!-- Pied de page discret (métadonnées session & pont CICADA) -->
@@ -220,22 +218,22 @@
         Session : <strong>{{ store.context()?.user_name || 'Chargement…' }}</strong>
       </span>
       @if (store.context()) {
-      @if (store.cicadaBridgeAvailable()) {
-      <span class="tag tag--success">
-        Noyau CICADA connecté · {{ store.cicadaSites().length }} site(s) · {{ store.cicadaPlans().length }} plan(s)
-      </span>
+        @if (store.cicadaBridgeAvailable()) {
+          <span class="tag tag--success">
+            Noyau CICADA connecté · {{ store.cicadaSites().length }} site(s) · {{ store.cicadaPlans().length }} plan(s)
+          </span>
+        } @else {
+          <span class="tag tag--info">Base module autonome</span>
+        }
       } @else {
-      <span class="tag tag--info">Base module autonome</span>
-      }
-      } @else {
-      <span class="tag tag--info">Connexion CICADA…</span>
+        <span class="tag tag--info">Connexion CICADA…</span>
       }
     </div>
     <div class="muted module-footer__meta">
       @if (store.context(); as ctx) {
-      {{ ctx.stats.nb_exceptions }} exception(s) · PostgreSQL / PostGIS · Standard ZPF
+        {{ ctx.stats.nb_exceptions }} exception(s) · PostgreSQL / PostGIS · Standard ZPF
       } @else {
-      Module Zonages réglementaires · Standard ZPF
+        Module Zonages réglementaires · Standard ZPF
       }
     </div>
   </footer>

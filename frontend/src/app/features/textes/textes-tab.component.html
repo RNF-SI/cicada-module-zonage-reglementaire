@@ -69,7 +69,7 @@
             </tr>
           } @else {
             @for (t of filteredTextes(); track t.id_texte) {
-              <tr>
+              <tr class="texte-row-clickable" (click)="openTexte(t)">
                 <td class="col-texte-name">
                   <div>
                     <span class="texte-id-meta">#{{ t.id_texte }}</span>
@@ -81,15 +81,18 @@
                     @if (t.ref) {
                       · Réf. <span class="mono">{{ t.ref }}</span>
                     }
-                    @if (t.id_site) {
-                      · Site {{ siteLabel(t) }}
+                    @if (siteCount(t) > 0) {
+                      · {{ siteCount(t) > 1 ? 'Sites' : 'Site' }} {{ siteLabel(t) }}
+                    }
+                    @if (t.couvre_site_entier) {
+                      · <span class="tag tag--primary tag--xs">Périmètre complet</span>
                     }
                     @if (t.id_texte_modifie) {
                       · Modifie texte #{{ t.id_texte_modifie }}
                     }
                   </div>
                   @if (t.document || t.url) {
-                    <div class="texte-links">
+                    <div class="texte-links" (click)="$event.stopPropagation()">
                       @if (t.document) {
                         <a [href]="documentUrl(t.document)" download>
                           <i class="fi fi-rr-clip" aria-hidden="true"></i> Pièce jointe
@@ -168,57 +171,35 @@
                   />
                 </td>
 
-                <td class="col-actions">
+                <td class="col-actions" (click)="$event.stopPropagation()">
                   <div class="actions-content">
                     <button
                       type="button"
                       class="btn-action"
-                      title="Voir les zones géographiques"
-                      (click)="store.openZonesForTexte(t.id_texte)"
+                      title="Voir le texte réglementaire"
+                      (click)="openTexte(t)"
                     >
-                      <span>Zones</span>
-                      <i class="fi fi-rr-map" aria-hidden="true"></i>
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-action"
-                      title="Voir les dispositions"
-                      (click)="store.openDispositionsForTexte(t.id_texte)"
-                    >
-                      <span>Dispositions</span>
+                      <span>Voir</span>
                       <i class="fi fi-rr-eye" aria-hidden="true"></i>
                     </button>
-                    @if (t.can_edit) {
-                      @if (!t.date_validation) {
-                        <button
-                          type="button"
-                          class="btn-action btn-action--validate"
-                          title="Valider l'intégration du texte dans CICADA"
-                          [disabled]="store.validatingTexteId() === t.id_texte"
-                          (click)="store.validateTexteIntegration(t)"
-                        >
-                          <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-                          <span>Valider l'intégration</span>
-                        </button>
-                      }
-                      <button
-                        type="button"
-                        class="btn-icon-only"
-                        title="Modifier le texte"
-                        aria-label="Modifier le texte"
-                        (click)="openForm(t)"
-                      >
-                        <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-                      </button>
+                    @if (t.can_edit && !store.isTexteLocked(t)) {
                       <button
                         type="button"
                         class="btn-icon-only btn-icon-only--danger"
                         title="Supprimer le texte"
                         aria-label="Supprimer le texte"
-                        (click)="deleteTexte(t)"
+                        (click)="deleteTexte(t, $event)"
                       >
                         <i class="fi fi-rr-trash" aria-hidden="true"></i>
                       </button>
+                    } @else if (store.isTexteLocked(t)) {
+                      <span
+                        class="texte-locked-icon"
+                        title="Texte validé — verrouillé en lecture seule"
+                        aria-label="Texte validé — verrouillé en lecture seule"
+                      >
+                        <i class="fi fi-rr-lock" aria-hidden="true"></i>
+                      </span>
                     }
                   </div>
                 </td>

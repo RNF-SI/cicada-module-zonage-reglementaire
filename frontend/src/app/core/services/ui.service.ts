@@ -11,6 +11,7 @@ export interface ActiveConfirmDialog {
   title: string;
   message: string;
   confirmLabel: string;
+  cancelLabel: string;
   danger: boolean;
   resolve: (result: boolean) => void;
 }
@@ -67,6 +68,7 @@ export class UiService {
         title: options.title ?? 'Confirmation',
         message: options.message,
         confirmLabel: options.confirmLabel ?? 'Confirmer',
+        cancelLabel: options.cancelLabel ?? 'Annuler',
         danger: options.danger ?? true,
         resolve,
       });

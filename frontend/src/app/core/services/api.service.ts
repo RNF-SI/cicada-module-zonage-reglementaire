@@ -118,6 +118,23 @@ export class ApiService {
     return this.post<Texte>(`./api/textes/${id}/validate`, {});
   }
 
+  unvalidateTexte(id: number): Promise<Texte> {
+    return this.post<Texte>(`./api/textes/${id}/unvalidate`, {});
+  }
+
+  coverTexteSites(
+    id: number,
+    payload: {
+      site_ids?: number[];
+      site_geoms?: Record<number, { nom_site: string; geom: unknown }>;
+    } = {},
+  ): Promise<{ texte: Texte; created_zones_count: number }> {
+    return this.post<{ texte: Texte; created_zones_count: number }>(
+      `./api/textes/${id}/cover-sites`,
+      payload,
+    );
+  }
+
   deleteTexte(id: number): Promise<void> {
     return this.delete(`./api/textes/${id}`);
   }
