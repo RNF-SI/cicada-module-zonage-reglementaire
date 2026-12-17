@@ -67,7 +67,11 @@ export class DispositionFormComponent implements OnChanges {
   idTexte = '';
   article = '';
   regime = 'Interdit strict';
+  regimeTouched = false;
   idParent = '';
+  selectedParentIds: number[] = [];
+  parentSearch = '';
+  showParentPicker = false;
   verbatim = '';
   activePorteeTab: TypePortee = 'Activité';
   activiteSearch = '';
@@ -106,12 +110,24 @@ export class DispositionFormComponent implements OnChanges {
       : parent
         ? String(parent.id_disposition)
         : '';
+    this.selectedParentIds = disposition
+      ? disposition.id_disposition_parente
+        ? [disposition.id_disposition_parente]
+        : []
+      : multiParents?.length
+        ? [...new Set(multiParents.map((p) => p.id_disposition))]
+        : parent
+          ? [parent.id_disposition]
+          : [];
+    this.parentSearch = '';
+    this.showParentPicker = this.selectedParentIds.length > 0;
+    this.regimeTouched = false;
     this.article = disposition
       ? disposition.article
       : (parent?.article || multiParents?.[0]?.article || '');
     this.regime = disposition
       ? disposition.regime
-      : parent || multiParents?.length
+      : this.selectedParentIds.length > 0
         ? 'Autorisé conformément au droit commun'
         : 'Interdit strict';
     this.verbatim = disposition ? disposition.verbatim : '';
@@ -138,7 +154,7 @@ export class DispositionFormComponent implements OnChanges {
       : parent
         ? parent.zone_ids
         : multiParents?.length
-          ? multiParents[0].zone_ids
+          ? multiParents.flatMap((p) => p.zone_ids || [])
           : defaultZoneIds?.length
             ? defaultZoneIds
             : [];
@@ -163,10 +179,6 @@ export class DispositionFormComponent implements OnChanges {
     return this.context.multiParents ?? [];
   }
 
-  get singleParent(): Disposition | null {
-    return this.context.parent ?? null;
-  }
-
   get selectableTextes() {
     if (this.texteDisabled) {
       return this.store.textes();
@@ -183,29 +195,51 @@ export class DispositionFormComponent implements OnChanges {
     );
   }
 
-  get parentDisabled(): boolean {
-    return this.multiParents.length > 0;
+  get selectedParents(): Disposition[] {
+    if (this.isEdit) {
+      const pid = Number(this.idParent || 0);
+      if (!pid) return [];
+      const found = this.parentCandidates.find((d) => d.id_disposition === pid);
+      return found ? [found] : [];
+    }
+    const byId = new Map(this.parentCandidates.map((d) => [d.id_disposition, d]));
+    return this.selectedParentIds
+      .map((id) => byId.get(id))
+      .filter((d): d is Disposition => Boolean(d));
+  }
+
+  get filteredParentCandidates(): Disposition[] {
+    const q = this.parentSearch.trim().toLowerCase();
+    const candidates = this.parentCandidates;
+    if (!q) return candidates;
+    return candidates.filter((c) => {
+      const hay =
+        `${c.article} ${c.code_portee} ${this.store.porteeLabel(c.type_portee, c.code_portee)} ${c.regime} ${c.verbatim}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  get allFilteredParentsSelected(): boolean {
+    const filtered = this.filteredParentCandidates;
+    if (!filtered.length) return false;
+    return filtered.every((c) => this.selectedParentIds.includes(c.id_disposition));
   }
 
   get pageTitle(): string {
     if (this.context.disposition) {
-      return `Modifier la disposition #${this.context.disposition.id_disposition}`;
+      return 'Modifier la disposition';
     }
-    if (this.multiParents.length) {
-      return `Créer une exception commune (${this.multiParents.length} règles mères)`;
+    if (this.selectedParents.length > 1) {
+      return `Nouvelle exception commune (${this.selectedParents.length} dispositions mères)`;
     }
-    if (this.singleParent) {
-      return `Nouvelle exception à la règle #${this.singleParent.id_disposition}`;
+    if (this.selectedParents.length === 1) {
+      return 'Nouvelle exception';
     }
     return 'Nouvelle disposition réglementaire';
   }
 
   get matrixSuggestions(): Array<{ code: string; label: string }> {
-    const parents = this.multiParents.length
-      ? this.multiParents
-      : this.singleParent
-        ? [this.singleParent]
-        : [];
+    const parents = this.selectedParents;
     if (!parents.length) return [];
 
     const matrice = this.store.referentiel()?.matrice_theme_zpf || {};
@@ -324,13 +358,62 @@ export class DispositionFormComponent implements OnChanges {
   get submitButtonLabel(): string {
     if (this.isEdit) return 'Enregistrer les modifications';
     const nbPortees = Math.max(1, this.selectedPortees.length);
-    const nbParents = Math.max(1, this.multiParents.length);
+    const nbParents = Math.max(1, this.selectedParents.length);
     const total = nbPortees * nbParents;
+    if (this.selectedParents.length > 0) {
+      return total > 1 ? `Créer ${total} exceptions` : "Enregistrer l'exception";
+    }
     return total > 1 ? `Créer ${total} dispositions` : 'Enregistrer la disposition';
   }
 
   onTexteChanged(): void {
     this.idParent = '';
+    this.selectedParentIds = [];
+    this.parentSearch = '';
+    this.showParentPicker = false;
+  }
+
+  isParentSelected(id: number): boolean {
+    return this.selectedParentIds.includes(id);
+  }
+
+  toggleParent(id: number, checked: boolean): void {
+    const wasEmpty = this.selectedParentIds.length === 0;
+    if (checked) {
+      if (!this.selectedParentIds.includes(id)) {
+        this.selectedParentIds = [...this.selectedParentIds, id];
+      }
+      if (wasEmpty && !this.regimeTouched && this.regime === 'Interdit strict') {
+        this.regime = 'Autorisé conformément au droit commun';
+      }
+    } else {
+      this.selectedParentIds = this.selectedParentIds.filter((pid) => pid !== id);
+    }
+  }
+
+  removeParent(id: number): void {
+    this.selectedParentIds = this.selectedParentIds.filter((pid) => pid !== id);
+  }
+
+  selectAllFilteredParents(): void {
+    const wasEmpty = this.selectedParentIds.length === 0;
+    const next = new Set(this.selectedParentIds);
+    for (const c of this.filteredParentCandidates) {
+      next.add(c.id_disposition);
+    }
+    this.selectedParentIds = [...next];
+    if (
+      wasEmpty &&
+      this.selectedParentIds.length > 0 &&
+      !this.regimeTouched &&
+      this.regime === 'Interdit strict'
+    ) {
+      this.regime = 'Autorisé conformément au droit commun';
+    }
+  }
+
+  clearSelectedParents(): void {
+    this.selectedParentIds = [];
   }
 
   porteeKey(p: DispositionPorteeSelection): string {
@@ -425,6 +508,10 @@ export class DispositionFormComponent implements OnChanges {
       return;
     }
 
+    const activeParentIds = this.isEdit
+      ? []
+      : this.selectedParents.map((p) => p.id_disposition);
+
     const first = this.selectedPortees[0];
     const payload: DispositionPayload = {
       id_texte: Number(this.idTexte),
@@ -445,10 +532,12 @@ export class DispositionFormComponent implements OnChanges {
       condition_autre: this.conditionAutre.trim(),
       article: this.article.trim(),
       verbatim: this.verbatim.trim(),
-      id_disposition_parente: this.idParent || null,
-      parent_ids: this.multiParents.length
-        ? this.multiParents.map((p) => p.id_disposition)
-        : undefined,
+      id_disposition_parente: this.isEdit
+        ? this.idParent || null
+        : activeParentIds.length === 1
+          ? activeParentIds[0]
+          : null,
+      parent_ids: activeParentIds.length > 0 ? activeParentIds : undefined,
     };
 
     this.saving.set(true);
@@ -460,9 +549,19 @@ export class DispositionFormComponent implements OnChanges {
       } else {
         const res = await this.api.createDisposition(payload);
         clearSelection = true;
-        this.ui.showToast(
-          res.count > 1 ? `${res.count} dispositions créées.` : 'Disposition enregistrée.',
-        );
+        if (activeParentIds.length > 1) {
+          this.ui.showToast(
+            `${res.count} exceptions créées (rattachées à ${activeParentIds.length} dispositions).`,
+          );
+        } else if (activeParentIds.length === 1) {
+          this.ui.showToast(
+            res.count > 1 ? `${res.count} exceptions créées.` : 'Exception enregistrée.',
+          );
+        } else {
+          this.ui.showToast(
+            res.count > 1 ? `${res.count} dispositions créées.` : 'Disposition enregistrée.',
+          );
+        }
       }
 
       let goToOverview = false;

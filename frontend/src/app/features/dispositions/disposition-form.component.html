@@ -17,27 +17,29 @@
     </div>
   </div>
 
-  @if (multiParents.length > 0 || singleParent) {
+  @if (selectedParents.length > 0) {
     <div class="suggestion-box">
-      @if (multiParents.length > 0) {
+      @if (selectedParents.length > 1) {
         <div>
-          <strong>Exception répliquée sur {{ multiParents.length }} dispositions mères :</strong>
-          @for (p of multiParents; track p.id_disposition) {
+          <strong>Exception répliquée sur {{ selectedParents.length }} dispositions mères :</strong>
+          @for (p of selectedParents; track p.id_disposition) {
             <span class="tag tag--info" style="margin-left:4px;">
-              #{{ p.id_disposition }} {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+              @if (p.article) {
+                {{ p.article }} ·
+              }
+              {{ store.porteeLabel(p.type_portee, p.code_portee) }}
             </span>
           }
         </div>
       } @else {
-        @if (singleParent; as sp) {
-          <div>
-            <strong>
-              Règle mère #{{ sp.id_disposition }} ({{ sp.article || 'sans article' }}) :
-            </strong>
-            {{ store.porteeLabel(sp.type_portee, sp.code_portee) }} —
-            <app-tag-badge [variant]="store.regimeVariant(sp.regime)" [label]="sp.regime" />
-          </div>
-        }
+        @let sp = selectedParents[0];
+        <div>
+          <strong>
+            Règle mère@if (sp.article) { ({{ sp.article }})} :
+          </strong>
+          {{ store.porteeLabel(sp.type_portee, sp.code_portee) }} —
+          <app-tag-badge [variant]="store.regimeVariant(sp.regime)" [label]="sp.regime" />
+        </div>
       }
 
       @if (matrixSuggestions.length > 0) {
@@ -72,7 +74,7 @@
         </div>
       </div>
 
-      <div class="form-grid-2">
+      <div class="form-grid-3">
         <div class="field">
           <label for="d-texte">
             Texte réglementaire <span class="req">*</span>
@@ -108,44 +110,179 @@
           <label for="d-regime">
             Régime réglementaire <span class="req">*</span>
           </label>
-          <select id="d-regime" name="regime" required [(ngModel)]="regime">
+          <select
+            id="d-regime"
+            name="regime"
+            required
+            [(ngModel)]="regime"
+            (ngModelChange)="regimeTouched = true"
+          >
             @for (r of store.referentiel()?.nomenclatures?.REGIME ?? []; track r.code) {
               <option [value]="r.code">{{ r.label }}</option>
             }
           </select>
         </div>
+      </div>
 
-        <div class="field">
+      <div class="field" style="margin-top:14px;">
+        @if (isEdit) {
           <label for="d-parent">
             Disposition parente (si exception)
           </label>
           <select
             id="d-parent"
             name="id_parent"
-            [disabled]="parentDisabled"
             [(ngModel)]="idParent"
           >
             <option value="">Aucune (règle principale)</option>
             @for (c of parentCandidates; track c.id_disposition) {
               <option [value]="'' + c.id_disposition">
-                #{{ c.id_disposition }} ({{ c.article || '—' }}) — {{ store.porteeLabel(c.type_portee, c.code_portee) }} [{{ c.regime }}]
+                {{ c.article ? c.article + ' — ' : '' }}{{ store.porteeLabel(c.type_portee, c.code_portee) }} [{{ c.regime }}]
               </option>
             }
           </select>
-        </div>
+        } @else {
+          <div class="parent-picker-header">
+            <label>
+              Disposition(s) parente(s) (si exception)
+            </label>
+            @if (parentCandidates.length > 0 && !showParentPicker) {
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                (click)="showParentPicker = true"
+              >
+                <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                <span>Rattacher à une ou plusieurs dispositions ({{ parentCandidates.length }})</span>
+              </button>
+            } @else if (showParentPicker && selectedParents.length === 0) {
+              <button
+                type="button"
+                class="btn-link-inline"
+                (click)="showParentPicker = false"
+              >
+                Masquer (règle principale)
+              </button>
+            }
+          </div>
 
-        <div class="field col-span-full">
-          <label for="d-verbatim">
-            Verbatim — phrase source du texte
-          </label>
-          <textarea
-            id="d-verbatim"
-            name="verbatim"
-            rows="3"
-            placeholder="Copier-coller exact de la phrase source du texte réglementaire…"
-            [(ngModel)]="verbatim"
-          ></textarea>
-        </div>
+          @if (parentCandidates.length === 0) {
+            <p class="hint" style="margin:4px 0 0;">
+              Aucune règle principale existante pour ce texte — cette saisie sera enregistrée comme règle principale.
+            </p>
+          } @else if (!showParentPicker) {
+            <p class="hint" style="margin:4px 0 0;">
+              Aucune disposition parente sélectionnée (règle principale). Cliquez sur le bouton ci-dessus pour créer une exception liée à une ou plusieurs dispositions existantes.
+            </p>
+          } @else {
+            <div class="picker-box">
+              <div class="parent-picker-toolbar">
+                <input
+                  type="search"
+                  name="parent_search"
+                  placeholder="Filtrer les dispositions mères (article, portée, régime, verbatim)…"
+                  [(ngModel)]="parentSearch"
+                  style="flex:1; min-width:220px;"
+                />
+                <div class="parent-picker-toolbar__actions">
+                  <span class="hint" style="white-space:nowrap;">
+                    {{ selectedParents.length }} sélectionnée{{ selectedParents.length > 1 ? 's' : '' }}
+                  </span>
+                  @if (filteredParentCandidates.length > 1 && !allFilteredParentsSelected) {
+                    <button
+                      type="button"
+                      class="btn-link-inline"
+                      (click)="selectAllFilteredParents()"
+                    >
+                      Tout sélectionner
+                    </button>
+                  }
+                  @if (selectedParents.length > 0) {
+                    <button
+                      type="button"
+                      class="btn-link-inline"
+                      (click)="clearSelectedParents()"
+                    >
+                      Tout effacer
+                    </button>
+                  }
+                </div>
+              </div>
+
+              @if (selectedParents.length > 0) {
+                <div class="selected-chips">
+                  @for (p of selectedParents; track p.id_disposition) {
+                    <span class="chip-remove chip-remove--parent">
+                      @if (p.article) {
+                        <span class="chip-portee-type">{{ p.article }}</span>
+                      }
+                      {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+                      <button
+                        type="button"
+                        [attr.aria-label]="'Retirer ' + store.porteeLabel(p.type_portee, p.code_portee)"
+                        (click)="removeParent(p.id_disposition)"
+                      >
+                        &times;
+                      </button>
+                    </span>
+                  }
+                </div>
+              }
+
+              <div class="picker-list">
+                @if (filteredParentCandidates.length === 0) {
+                  <div class="muted" style="padding:6px;">
+                    Aucune disposition mère ne correspond à « {{ parentSearch }} ».
+                  </div>
+                } @else {
+                  @for (c of filteredParentCandidates; track c.id_disposition) {
+                    <label
+                      class="picker-option parent-picker-option"
+                      [class.checked]="isParentSelected(c.id_disposition)"
+                    >
+                      <input
+                        type="checkbox"
+                        name="parent_opt"
+                        [value]="c.id_disposition"
+                        [checked]="isParentSelected(c.id_disposition)"
+                        (change)="toggleParent(c.id_disposition, $any($event.target).checked)"
+                      />
+                      <div class="parent-picker-option__body">
+                        <div class="parent-picker-option__head">
+                          @if (c.article) {
+                            <span class="tag tag--primary tag--xs">{{ c.article }}</span>
+                          }
+                          <strong>{{ store.porteeLabel(c.type_portee, c.code_portee) }}</strong>
+                          <app-tag-badge [variant]="store.regimeVariant(c.regime)" [label]="c.regime" />
+                        </div>
+                        @if (c.verbatim) {
+                          <div class="parent-picker-option__verbatim">« {{ c.verbatim }} »</div>
+                        }
+                      </div>
+                    </label>
+                  }
+                }
+              </div>
+
+              <div class="hint" style="margin-top:8px;">
+                Sélectionnez une ou plusieurs dispositions mères : l'exception sera créée automatiquement sur chacune d'elles sans avoir à tout ressaisir.
+              </div>
+            </div>
+          }
+        }
+      </div>
+
+      <div class="field" style="margin-top:14px;">
+        <label for="d-verbatim">
+          Verbatim — phrase source du texte
+        </label>
+        <textarea
+          id="d-verbatim"
+          name="verbatim"
+          rows="3"
+          placeholder="Copier-coller exact de la phrase source du texte réglementaire…"
+          [(ngModel)]="verbatim"
+        ></textarea>
       </div>
     </div>
 
