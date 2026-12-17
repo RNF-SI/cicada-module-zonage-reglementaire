@@ -29,16 +29,6 @@ interface SyntheseDispositionGroup {
   kids: Disposition[];
 }
 
-const GEOMETRY_TYPE_LABELS: Record<string, string> = {
-  Polygon: 'Polygone',
-  MultiPolygon: 'Multi-polygone',
-  LineString: 'Ligne',
-  MultiLineString: 'Multi-ligne',
-  Point: 'Point',
-  MultiPoint: 'Multi-point',
-  GeometryCollection: 'Collection',
-};
-
 @Component({
   selector: 'app-texte-detail',
   standalone: true,
@@ -209,11 +199,6 @@ export class TexteDetailComponent implements OnDestroy {
 
   zoneColorAt(index: number): string {
     return ZONE_COLORS[index % ZONE_COLORS.length];
-  }
-
-  formatGeometryType(zone: Zone): string {
-    if (!zone.geom_json?.type) return 'Sans géom.';
-    return GEOMETRY_TYPE_LABELS[zone.geom_json.type] || zone.geom_json.type;
   }
 
   formatSurface(surface: number | null | undefined): string {

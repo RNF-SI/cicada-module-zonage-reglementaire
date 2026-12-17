@@ -585,6 +585,12 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   async onSubmit(): Promise<void> {
+    const trimmedVerbatim = this.verbatim.trim();
+    if (!trimmedVerbatim) {
+      this.ui.showToast('Veuillez renseigner le verbatim (phrase source du texte).', true);
+      return;
+    }
+
     if (!this.selectedPortees.length) {
       this.ui.showToast(
         'Sélectionnez au moins une portée (activité ZPF, thème transversal ou texte général).',
@@ -619,7 +625,7 @@ export class DispositionFormComponent implements OnChanges {
       condition_quantitative: this.conditionQuantitative.trim(),
       condition_autre: this.conditionAutre.trim(),
       article: this.article.trim(),
-      verbatim: this.verbatim.trim(),
+      verbatim: trimmedVerbatim,
       id_disposition_parente: this.isEdit
         ? this.idParent || null
         : activeParentIds.length === 1

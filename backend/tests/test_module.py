@@ -1397,6 +1397,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'type_portee': 'Texte',
                     'code_portee': '',
                     'regime': 'Interdit strict',
+                    'verbatim': 'Disposition générale interdite.',
                 },
                 headers=site_ref_hdrs,
             )
@@ -1420,6 +1421,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'type_portee': 'Texte',
                     'code_portee': '',
                     'regime': 'Interdit strict',
+                    'verbatim': 'Interdiction générale sur la zone.',
                     'zone_ids': [zid],
                 },
                 headers=site_ref_hdrs,
@@ -1474,6 +1476,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'type_portee': 'Texte',
                     'code_portee': '',
                     'regime': 'Interdit strict',
+                    'verbatim': 'Tentative sur texte verrouillé.',
                 },
                 headers=site_ref_hdrs,
             )
@@ -1675,6 +1678,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'regime': 'Interdit strict',
                     'zone_ids': [11, 12],
                     'article': 'Art. 4',
+                    'verbatim': 'Les activités A.1 ou A.5 et le feu sont strictement interdits.',
                     'portees': [
                         {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'ET'},
                         {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU'},
@@ -1723,6 +1727,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'regime': 'Autorisé sous conditions',
                     'zone_ids': [11],
                     'article': 'Art. 4 bis',
+                    'verbatim': 'Le feu et le bivouac sont autorisés sous conditions.',
                     'portees': [
                         {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': None},
                         {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': 'ET'},
@@ -1753,7 +1758,13 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 'POST',
                 '/api/dispositions',
                 headers=admin_hdrs,
-                body={'id_texte': 1, 'type_portee': 'Thème', 'code_portee': 'Navigation motorisée', 'regime': 'Interdit strict'},
+                body={
+                    'id_texte': 1,
+                    'type_portee': 'Thème',
+                    'code_portee': 'Navigation motorisée',
+                    'regime': 'Interdit strict',
+                    'verbatim': 'La navigation motorisée est interdite.',
+                },
             )
             self.assertEqual(code, 201)
             parent_ids = [disp['id_disposition'], parent2_res['created'][0]['id_disposition']]
@@ -1764,6 +1775,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body={
                     'id_texte': 1,
                     'regime': 'Autorisé sous conditions',
+                    'verbatim': 'Sauf pour les activités encadrées sans déchets.',
                     'parent_ids': parent_ids,
                     'portees': [
                         {'type_portee': 'Activité', 'code_portee': 'L.1.1', 'connecteur': None},
@@ -1794,12 +1806,38 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     [('ATCHIEN.1', None), ('ATCAD.2', 'OU')],
                 )
 
-            # 4. Validation : portees vide, type_portee inconnu, ou connecteur invalide -> 400
+            # 4. Validation : verbatim manquant/vide, portees vide, type_portee inconnu, ou connecteur invalide -> 400
+            code, err_no_verbatim = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
+                },
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('verbatim', err_no_verbatim['detail'].lower())
+
+            code, err_blank_verbatim = self._req(
+                'PUT',
+                f"/api/dispositions/{disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Interdit strict',
+                    'verbatim': '   ',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
+                },
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('verbatim', err_blank_verbatim['detail'].lower())
+
             code, _ = self._req(
                 'POST',
                 '/api/dispositions',
                 headers=admin_hdrs,
-                body={'id_texte': 1, 'regime': 'Interdit strict', 'portees': []},
+                body={'id_texte': 1, 'regime': 'Interdit strict', 'verbatim': 'Test', 'portees': []},
             )
             self.assertEqual(code, 400)
 
@@ -1810,6 +1848,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body={
                     'id_texte': 1,
                     'regime': 'Interdit strict',
+                    'verbatim': 'Test',
                     'portees': [{'type_portee': 'Inconnu', 'code_portee': 'X'}],
                 },
             )
@@ -1822,6 +1861,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body={
                     'id_texte': 1,
                     'regime': 'Interdit strict',
+                    'verbatim': 'Test',
                     'portees': [
                         {'type_portee': 'Activité', 'code_portee': 'A.1'},
                         {'type_portee': 'Activité', 'code_portee': 'A.2', 'connecteur': 'XOR'},
@@ -1837,6 +1877,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body={
                     'id_texte': 1,
                     'regime': 'Interdit strict',
+                    'verbatim': 'Test',
                     'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
                     'attributs': [
                         {'attribut': 'Feu', 'code': 'ATFEU.1', 'valeur': 'Avec'},
@@ -1857,6 +1898,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'code_portee': '',
                     'codes_portee': [''],
                     'regime': 'Réglementé',
+                    'verbatim': 'Disposition générale réglementée.',
                 },
             )
             self.assertEqual(code, 201)
@@ -1878,6 +1920,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'code_portee': 'A.1',
                     'codes_portee': ['A.1', 'A.2'],
                     'regime': 'Interdit strict',
+                    'verbatim': 'Les activités A.1 et A.2 sont interdites.',
                 },
             )
             self.assertEqual(code, 201)
