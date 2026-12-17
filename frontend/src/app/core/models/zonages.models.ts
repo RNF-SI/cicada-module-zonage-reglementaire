@@ -5,6 +5,7 @@ export type TexteDetailSection = 'overview' | 'zones' | 'dispositions' | 'edit-t
 export type ExportFormat = 'geojson' | 'kml' | 'zones-csv' | 'docx' | 'csv' | 'json';
 export type IntegrationStatusFilter = 'all' | 'in_progress' | 'validated';
 export type TypePortee = 'Activité' | 'Thème' | 'Texte';
+export type LogicalConnector = 'ET' | 'OU';
 export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'none';
 export type EditSource =
   | 'super_admin'
@@ -321,6 +322,7 @@ export interface DispositionAttribut {
   code: string;
   valeur: string;
   type: 'transversal' | 'pratique' | string;
+  connecteur?: LogicalConnector | null;
 }
 
 export interface DispositionZoneRef {
@@ -333,6 +335,7 @@ export interface Disposition {
   id_texte: number;
   type_portee: TypePortee;
   code_portee: string;
+  portees?: DispositionPorteeSelection[];
   regime: string;
   attributs: DispositionAttribut[];
   zones: DispositionZoneRef[];
@@ -352,6 +355,7 @@ export interface Disposition {
 export interface DispositionPorteeSelection {
   type_portee: TypePortee;
   code_portee: string;
+  connecteur?: LogicalConnector | null;
 }
 
 export interface DispositionPayload {

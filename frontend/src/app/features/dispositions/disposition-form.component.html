@@ -27,7 +27,7 @@
               @if (p.article) {
                 {{ p.article }} ·
               }
-              {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+              {{ store.dispositionPorteeSummary(p) }}
             </span>
           }
         </div>
@@ -37,7 +37,7 @@
           <strong>
             Règle mère@if (sp.article) { ({{ sp.article }})} :
           </strong>
-          {{ store.porteeLabel(sp.type_portee, sp.code_portee) }} —
+          <app-portees-display [disposition]="sp" [compact]="true" /> —
           <app-tag-badge [variant]="store.regimeVariant(sp.regime)" [label]="sp.regime" />
         </div>
       }
@@ -137,7 +137,7 @@
             <option value="">Aucune (règle principale)</option>
             @for (c of parentCandidates; track c.id_disposition) {
               <option [value]="'' + c.id_disposition">
-                {{ c.article ? c.article + ' — ' : '' }}{{ store.porteeLabel(c.type_portee, c.code_portee) }} [{{ c.regime }}]
+                {{ c.article ? c.article + ' — ' : '' }}{{ store.dispositionPorteeSummary(c) }} [{{ c.regime }}]
               </option>
             }
           </select>
@@ -216,10 +216,10 @@
                       @if (p.article) {
                         <span class="chip-portee-type">{{ p.article }}</span>
                       }
-                      {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+                      {{ store.dispositionPorteeSummary(p) }}
                       <button
                         type="button"
-                        [attr.aria-label]="'Retirer ' + store.porteeLabel(p.type_portee, p.code_portee)"
+                        [attr.aria-label]="'Retirer ' + store.dispositionPorteeSummary(p)"
                         (click)="removeParent(p.id_disposition)"
                       >
                         &times;
@@ -252,7 +252,7 @@
                           @if (c.article) {
                             <span class="tag tag--primary tag--xs">{{ c.article }}</span>
                           }
-                          <strong>{{ store.porteeLabel(c.type_portee, c.code_portee) }}</strong>
+                          <strong><app-portees-display [disposition]="c" [compact]="true" /></strong>
                           <app-tag-badge [variant]="store.regimeVariant(c.regime)" [label]="c.regime" />
                         </div>
                         @if (c.verbatim) {
@@ -293,11 +293,7 @@
         <div>
           <h3>Portée de la disposition</h3>
           <p>
-            @if (isEdit) {
-              Choisissez si la règle porte sur une activité ZPF, un thème transversal ou l'ensemble du texte.
-            } @else {
-              Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et texte général (1 disposition créée par portée).
-            }
+            Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et texte général, puis reliez-les avec les connecteurs logiques <strong>ET</strong> / <strong>OU</strong>.
           </p>
         </div>
       </div>
@@ -386,42 +382,77 @@
                 style="flex:1; min-width:220px;"
               />
               <span class="hint" style="white-space:nowrap;">
-                {{
-                  isEdit
-                    ? 'Mode modification : 1 portée unique'
-                    : 'Sélection multiple multi-sections autorisée (1 disposition par portée)'
-                }}
+                Sélection multiple multi-sections avec connecteurs ET / OU
               </span>
             </div>
           } @else {
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="hint">
-                Cochez l'option ci-dessous pour inclure une disposition générale portant sur l'ensemble du texte.
+                Cochez l'option ci-dessous pour inclure une portée générale portant sur l'ensemble du texte.
               </span>
               <span class="hint" style="white-space:nowrap;">
-                {{
-                  isEdit
-                    ? 'Mode modification : 1 portée unique'
-                    : 'Cumulable avec les activités ZPF et thèmes transversaux'
-                }}
+                Cumulable avec les activités ZPF et thèmes transversaux (ET / OU)
               </span>
             </div>
           }
 
           @if (selectedPortees.length > 0) {
-            <div class="selected-chips">
-              @for (p of selectedPortees; track porteeKey(p)) {
-                <span class="chip-remove">
-                  <span class="chip-portee-type">{{ p.type_portee }}</span>
-                  {{ store.porteeLabel(p.type_portee, p.code_portee) }}
-                  <button
-                    type="button"
-                    [attr.aria-label]="'Retirer ' + store.porteeLabel(p.type_portee, p.code_portee)"
-                    (click)="removePortee(p.type_portee, p.code_portee)"
-                  >
-                    &times;
-                  </button>
-                </span>
+            <div class="logic-chips-bar">
+              <div class="selected-chips selected-chips--logic">
+                @for (p of selectedPortees; track porteeKey(p); let idx = $index) {
+                  @if (idx > 0) {
+                    @let op = porteeConnector(p);
+                    <button
+                      type="button"
+                      class="logic-toggle"
+                      [class.logic-toggle--et]="op === 'ET'"
+                      [class.logic-toggle--ou]="op === 'OU'"
+                      [attr.title]="'Cliquer pour basculer entre ET et OU (actuellement : ' + op + ')'"
+                      [attr.aria-label]="'Connecteur logique : ' + op + '. Cliquer pour inverser.'"
+                      (click)="togglePorteeConnector(idx)"
+                    >
+                      <span>{{ op }}</span>
+                      <span class="logic-toggle__arrows" aria-hidden="true">⇄</span>
+                    </button>
+                  }
+                  <span class="chip-remove">
+                    <span class="chip-portee-type">{{ p.type_portee }}</span>
+                    {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+                    <button
+                      type="button"
+                      [attr.aria-label]="'Retirer ' + store.porteeLabel(p.type_portee, p.code_portee)"
+                      (click)="removePortee(p.type_portee, p.code_portee)"
+                    >
+                      &times;
+                    </button>
+                  </span>
+                }
+              </div>
+              @if (selectedPortees.length > 1) {
+                <div class="logic-chips-helper">
+                  <span class="hint">
+                    Cliquez sur un connecteur <strong>ET</strong> / <strong>OU</strong> pour l'inverser.
+                  </span>
+                  @if (selectedPortees.length > 2) {
+                    <div class="logic-bulk-actions">
+                      <button
+                        type="button"
+                        class="btn-link-inline"
+                        (click)="setAllPorteesConnector('ET')"
+                      >
+                        Tout en ET
+                      </button>
+                      <span class="muted">·</span>
+                      <button
+                        type="button"
+                        class="btn-link-inline"
+                        (click)="setAllPorteesConnector('OU')"
+                      >
+                        Tout en OU
+                      </button>
+                    </div>
+                  }
+                </div>
               }
             </div>
           }
@@ -430,7 +461,7 @@
             @if (activePorteeTab === 'Texte') {
               <label class="picker-option" [class.checked]="isTexteGeneralSelected">
                 <input
-                  [type]="isEdit ? 'radio' : 'checkbox'"
+                  type="checkbox"
                   name="portee_opt"
                   value="__TEXTE__"
                   [checked]="isTexteGeneralSelected"
@@ -447,7 +478,7 @@
               @for (t of filteredThemes; track t.code) {
                 <label class="picker-option" [class.checked]="isPorteeSelected('Thème', t.code)">
                   <input
-                    [type]="isEdit ? 'radio' : 'checkbox'"
+                    type="checkbox"
                     name="portee_opt"
                     [value]="t.code"
                     [checked]="isPorteeSelected('Thème', t.code)"
@@ -463,7 +494,7 @@
                   [class]="'picker-option lvl-' + (activiteSearch.trim() ? 0 : a.niveau) + (isPorteeSelected('Activité', a.code) ? ' checked' : '')"
                 >
                   <input
-                    [type]="isEdit ? 'radio' : 'checkbox'"
+                    type="checkbox"
                     name="portee_opt"
                     [value]="a.code"
                     [checked]="isPorteeSelected('Activité', a.code)"
@@ -552,12 +583,61 @@
         </div>
 
         @if (selectedAttrs.length > 0) {
-          <div class="selected-chips">
-            @for (a of selectedAttrs; track a.code) {
-              <span class="chip-remove">
-                {{ a.attribut }} : {{ a.valeur }} <span class="mono">({{ a.code }})</span>
-                <button type="button" (click)="removeAttr(a.code)">&times;</button>
-              </span>
+          <div class="logic-chips-bar">
+            <div class="selected-chips selected-chips--logic">
+              @for (a of selectedAttrs; track a.code; let idx = $index) {
+                @if (idx > 0) {
+                  @let op = attrConnector(a);
+                  <button
+                    type="button"
+                    class="logic-toggle"
+                    [class.logic-toggle--et]="op === 'ET'"
+                    [class.logic-toggle--ou]="op === 'OU'"
+                    [attr.title]="'Cliquer pour basculer entre ET et OU (actuellement : ' + op + ')'"
+                    [attr.aria-label]="'Connecteur logique : ' + op + '. Cliquer pour inverser.'"
+                    (click)="toggleAttrConnector(idx)"
+                  >
+                    <span>{{ op }}</span>
+                    <span class="logic-toggle__arrows" aria-hidden="true">⇄</span>
+                  </button>
+                }
+                <span class="chip-remove">
+                  {{ a.attribut }} : {{ a.valeur }} <span class="mono">({{ a.code }})</span>
+                  <button
+                    type="button"
+                    [attr.aria-label]="'Retirer ' + a.attribut + ' : ' + a.valeur"
+                    (click)="removeAttr(a.code)"
+                  >
+                    &times;
+                  </button>
+                </span>
+              }
+            </div>
+            @if (selectedAttrs.length > 1) {
+              <div class="logic-chips-helper">
+                <span class="hint">
+                  Cliquez sur un connecteur <strong>ET</strong> / <strong>OU</strong> pour l'inverser.
+                </span>
+                @if (selectedAttrs.length > 2) {
+                  <div class="logic-bulk-actions">
+                    <button
+                      type="button"
+                      class="btn-link-inline"
+                      (click)="setAllAttrsConnector('ET')"
+                    >
+                      Tout en ET
+                    </button>
+                    <span class="muted">·</span>
+                    <button
+                      type="button"
+                      class="btn-link-inline"
+                      (click)="setAllAttrsConnector('OU')"
+                    >
+                      Tout en OU
+                    </button>
+                  </div>
+                }
+              </div>
             }
           </div>
         }

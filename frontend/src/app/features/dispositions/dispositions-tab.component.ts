@@ -5,6 +5,8 @@ import { Disposition, Texte, Zone } from '../../core/models/zonages.models';
 import { ApiService } from '../../core/services/api.service';
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
+import { AttributsDisplayComponent } from '../../shared/components/disposition-logic/attributs-display.component';
+import { PorteesDisplayComponent } from '../../shared/components/disposition-logic/portees-display.component';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 import {
   DispositionFormComponent,
@@ -19,7 +21,13 @@ interface DispositionGroup {
 @Component({
   selector: 'app-dispositions-tab',
   standalone: true,
-  imports: [FormsModule, TagBadgeComponent, DispositionFormComponent],
+  imports: [
+    FormsModule,
+    TagBadgeComponent,
+    PorteesDisplayComponent,
+    AttributsDisplayComponent,
+    DispositionFormComponent,
+  ],
   templateUrl: './dispositions-tab.component.html',
 })
 export class DispositionsTabComponent {
@@ -160,11 +168,16 @@ export class DispositionsTabComponent {
     const matches = (d: Disposition): boolean => {
       if (tid && d.id_texte !== Number(tid)) return false;
       if (zid && !(d.zone_ids || []).includes(Number(zid))) return false;
-      if (tp && d.type_portee !== tp) return false;
+      if (tp && !this.store.dispositionPortees(d).some((p) => p.type_portee === tp)) return false;
       if (reg && d.regime !== reg) return false;
       if (q) {
+        const porteesCodes = this.store
+          .dispositionPortees(d)
+          .map((p) => p.code_portee)
+          .join(' ');
+        const attrsStr = (d.attributs || []).map((a) => `${a.attribut} ${a.valeur} ${a.code}`).join(' ');
         const hay =
-          `${d.article} ${d.verbatim} ${d.code_portee} ${this.store.porteeLabel(d.type_portee, d.code_portee)} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre}`.toLowerCase();
+          `${d.article} ${d.verbatim} ${porteesCodes} ${this.store.dispositionPorteeSummary(d)} ${attrsStr} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

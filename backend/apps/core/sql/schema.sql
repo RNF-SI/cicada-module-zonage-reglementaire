@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_disposition (
     id_texte INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_texte(id_texte) ON DELETE CASCADE,
     type_portee TEXT NOT NULL,
     code_portee TEXT NOT NULL DEFAULT '',
+    portees JSONB NOT NULL DEFAULT '[]'::jsonb,
     regime TEXT NOT NULL,
     attributs JSONB NOT NULL DEFAULT '[]'::jsonb,
     condition_temporelle TEXT NOT NULL DEFAULT '',
@@ -83,6 +84,8 @@ CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_disposition (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE "{{SCHEMA}}".t_disposition ADD COLUMN IF NOT EXISTS portees JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_mod_disp_texte ON "{{SCHEMA}}".t_disposition(id_texte);
 CREATE INDEX IF NOT EXISTS idx_mod_disp_parent ON "{{SCHEMA}}".t_disposition(id_disposition_parente);

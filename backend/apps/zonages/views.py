@@ -38,7 +38,8 @@ from . import geo_utils, repository, seed, services_export
 
 LOCK = threading.Lock()
 VALID_THEMES = frozenset({'primary', 'terra-cotta', 'salmon', 'yellow'})
-VALID_TYPES_PORTEE = frozenset({'Activité', 'Thème', 'Texte'})
+VALID_TYPES_PORTEE = repository.VALID_TYPES_PORTEE
+VALID_CONNECTORS = repository.VALID_CONNECTORS
 RE_SAFE_ICON = re.compile(r'^fi-rr-[a-z0-9-]+$')
 RE_SAFE_ORIGIN_HOST = re.compile(r'^[a-z0-9.\[\]:-]+$')
 
@@ -1638,54 +1639,46 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             )
         self._send_json(updated)
 
-    def _create_dispositions(self, data: dict[str, Any], user: dict[str, Any]) -> None:
-        id_texte = clean_int_or_none(data.get('id_texte'))
-        regime = clean_str(data.get('regime'), 150)
-        if id_texte is None or not regime:
-            self._send_json(
-                {'detail': 'Les champs texte, portée et régime réglementaire sont obligatoires.'},
-                code=400,
-            )
-            return
-
-        portees: list[tuple[str, str]] = []
+    @staticmethod
+    def _parse_disposition_portees(
+        data: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        portees: list[dict[str, Any]] = []
         seen_portees: set[tuple[str, str]] = set()
         portees_raw = data.get('portees')
         if isinstance(portees_raw, list):
             for item in portees_raw:
                 if not isinstance(item, dict):
-                    self._send_json({'detail': 'Format de portée invalide.'}, code=400)
-                    return
+                    return [], 'Format de portée invalide.'
                 tp = clean_str(item.get('type_portee'), 50)
                 if tp not in VALID_TYPES_PORTEE:
-                    self._send_json(
-                        {'detail': f'Type de portée invalide : {tp or "(vide)"}.'},
-                        code=400,
-                    )
-                    return
+                    return [], f'Type de portée invalide : {tp or "(vide)"}.'
                 cp = '' if tp == 'Texte' else clean_str(item.get('code_portee'), 250)
                 if tp != 'Texte' and not cp:
                     continue
+                raw_conn = item.get('connecteur')
+                norm_conn: str | None = None
+                if raw_conn is not None and str(raw_conn).strip() != '':
+                    up = str(raw_conn).strip().upper()
+                    if up not in VALID_CONNECTORS:
+                        return [], f'Connecteur logique invalide : {raw_conn} (attendu : ET ou OU).'
+                    norm_conn = up
                 pair = (tp, cp)
                 if pair not in seen_portees:
                     seen_portees.add(pair)
-                    portees.append(pair)
+                    portees.append({
+                        'type_portee': tp,
+                        'code_portee': cp,
+                        'connecteur': None if len(portees) == 0 else (norm_conn or 'OU'),
+                    })
         else:
             type_portee = clean_str(data.get('type_portee'), 50)
             if not type_portee:
-                self._send_json(
-                    {'detail': 'Les champs texte, type de portée et régime réglementaire sont obligatoires.'},
-                    code=400,
-                )
-                return
+                return [], 'Les champs texte, type de portée et régime réglementaire sont obligatoires.'
             if type_portee not in VALID_TYPES_PORTEE:
-                self._send_json(
-                    {'detail': f'Type de portée invalide : {type_portee}.'},
-                    code=400,
-                )
-                return
+                return [], f'Type de portée invalide : {type_portee}.'
             if type_portee == 'Texte':
-                portees = [('Texte', '')]
+                portees = [{'type_portee': 'Texte', 'code_portee': '', 'connecteur': None}]
             else:
                 codes_portee_raw = data.get('codes_portee')
                 if isinstance(codes_portee_raw, list) and codes_portee_raw:
@@ -1697,13 +1690,70 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     pair = (type_portee, cp)
                     if pair not in seen_portees:
                         seen_portees.add(pair)
-                        portees.append(pair)
+                        portees.append({
+                            'type_portee': type_portee,
+                            'code_portee': cp,
+                            'connecteur': None if len(portees) == 0 else 'OU',
+                        })
 
         if not portees:
+            return [], 'Sélectionnez au moins une portée (activité ZPF, thème transversal ou texte général).'
+        return portees, None
+
+    @staticmethod
+    def _parse_disposition_attributs(
+        data: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        raw = data.get('attributs')
+        if raw is None:
+            return [], None
+        if not isinstance(raw, list):
+            return [], 'Format des attributs invalide.'
+
+        attributs: list[dict[str, Any]] = []
+        seen_codes: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                return [], 'Format des attributs invalide.'
+            raw_conn = item.get('connecteur')
+            norm_conn: str | None = None
+            if raw_conn is not None and str(raw_conn).strip() != '':
+                up = str(raw_conn).strip().upper()
+                if up not in VALID_CONNECTORS:
+                    return [], f'Connecteur logique invalide sur un attribut : {raw_conn} (attendu : ET ou OU).'
+                norm_conn = up
+            code = clean_str(item.get('code'), 100)
+            if code and code in seen_codes:
+                continue
+            if code:
+                seen_codes.add(code)
+            attributs.append({
+                'attribut': clean_str(item.get('attribut'), 150),
+                'code': code,
+                'valeur': clean_str(item.get('valeur'), 250),
+                'type': clean_str(item.get('type'), 50) or 'transversal',
+                'connecteur': None if len(attributs) == 0 else (norm_conn or 'ET'),
+            })
+        return attributs, None
+
+    def _create_dispositions(self, data: dict[str, Any], user: dict[str, Any]) -> None:
+        id_texte = clean_int_or_none(data.get('id_texte'))
+        regime = clean_str(data.get('regime'), 150)
+        if id_texte is None or not regime:
             self._send_json(
-                {'detail': 'Sélectionnez au moins une portée (activité ZPF, thème transversal ou texte général).'},
+                {'detail': 'Les champs texte, portée et régime réglementaire sont obligatoires.'},
                 code=400,
             )
+            return
+
+        portees, portees_err = self._parse_disposition_portees(data)
+        if portees_err:
+            self._send_json({'detail': portees_err}, code=400)
+            return
+
+        attributs, attrs_err = self._parse_disposition_attributs(data)
+        if attrs_err:
+            self._send_json({'detail': attrs_err}, code=400)
             return
 
         parent_ids_raw = data.get('parent_ids')
@@ -1712,8 +1762,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         else:
             parent_ids = [clean_int_or_none(data.get('id_disposition_parente'))]
 
-        attributs = data.get('attributs') if isinstance(data.get('attributs'), list) else []
         zone_ids = parse_int_list(data.get('zone_ids'))
+        primary_tp = portees[0]['type_portee']
+        primary_cp = portees[0]['code_portee']
+        portees_json = json.dumps(portees, ensure_ascii=False)
+        attributs_json = json.dumps(attributs, ensure_ascii=False)
 
         created_items: list[dict[str, Any]] = []
         with LOCK, db.get_conn() as conn:
@@ -1724,54 +1777,56 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 return
 
             for parent_id in parent_ids:
-                for tp, code_p in portees:
-                    row = conn.execute(
-                        """
-                        INSERT INTO t_disposition (
-                            id_texte, type_portee, code_portee, regime, attributs,
-                            condition_temporelle, condition_quantitative, condition_autre,
-                            article, verbatim, id_disposition_parente
-                        ) VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
-                        RETURNING *
-                        """,
-                        (
-                            id_texte,
-                            tp,
-                            code_p,
-                            regime,
-                            json.dumps(attributs, ensure_ascii=False),
-                            clean_str(data.get('condition_temporelle'), 500),
-                            clean_str(data.get('condition_quantitative'), 500),
-                            clean_str(data.get('condition_autre'), 2000),
-                            clean_str(data.get('article'), 150),
-                            clean_str(data.get('verbatim'), 5000),
-                            parent_id,
-                        ),
-                    ).fetchone()
-                    did = row['id_disposition']
-                    for zid in zone_ids:
-                        conn.execute(
-                            'INSERT INTO cor_disposition_zone (id_disposition, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
-                            (did, zid),
-                        )
-                    created_items.append(
-                        repository.serialize_disposition(conn, row, has_global_write=True)
+                row = conn.execute(
+                    """
+                    INSERT INTO t_disposition (
+                        id_texte, type_portee, code_portee, portees, regime, attributs,
+                        condition_temporelle, condition_quantitative, condition_autre,
+                        article, verbatim, id_disposition_parente
+                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
+                    RETURNING *
+                    """,
+                    (
+                        id_texte,
+                        primary_tp,
+                        primary_cp,
+                        portees_json,
+                        regime,
+                        attributs_json,
+                        clean_str(data.get('condition_temporelle'), 500),
+                        clean_str(data.get('condition_quantitative'), 500),
+                        clean_str(data.get('condition_autre'), 2000),
+                        clean_str(data.get('article'), 150),
+                        clean_str(data.get('verbatim'), 5000),
+                        parent_id,
+                    ),
+                ).fetchone()
+                did = row['id_disposition']
+                for zid in zone_ids:
+                    conn.execute(
+                        'INSERT INTO cor_disposition_zone (id_disposition, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                        (did, zid),
                     )
+                created_items.append(
+                    repository.serialize_disposition(conn, row, has_global_write=True)
+                )
 
         self._send_json({'created': created_items, 'count': len(created_items)}, code=201)
 
     def _update_disposition(self, did: int, data: dict[str, Any], user: dict[str, Any]) -> None:
-        type_portee = clean_str(data.get('type_portee'), 50)
         regime = clean_str(data.get('regime'), 150)
-        code_portee = '' if type_portee == 'Texte' else clean_str(data.get('code_portee'), 250)
-        if not type_portee or not regime:
+        if not regime:
             self._send_json({'detail': 'Type de portée et régime obligatoires.'}, code=400)
             return
-        if type_portee not in VALID_TYPES_PORTEE:
-            self._send_json({'detail': f'Type de portée invalide : {type_portee}.'}, code=400)
+
+        portees, portees_err = self._parse_disposition_portees(data)
+        if portees_err:
+            self._send_json({'detail': portees_err}, code=400)
             return
-        if type_portee != 'Texte' and not code_portee:
-            self._send_json({'detail': 'Code de portée obligatoire.'}, code=400)
+
+        attributs, attrs_err = self._parse_disposition_attributs(data)
+        if attrs_err:
+            self._send_json({'detail': attrs_err}, code=400)
             return
 
         parent_id = clean_int_or_none(data.get('id_disposition_parente'))
@@ -1779,7 +1834,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'detail': 'Une disposition ne peut pas être sa propre parente.'}, code=400)
             return
 
-        attributs = data.get('attributs') if isinstance(data.get('attributs'), list) else []
+        primary_tp = portees[0]['type_portee']
+        primary_cp = portees[0]['code_portee']
+        portees_json = json.dumps(portees, ensure_ascii=False)
+        attributs_json = json.dumps(attributs, ensure_ascii=False)
+
         with LOCK, db.get_conn() as conn:
             existing = conn.execute(
                 'SELECT id_texte FROM t_disposition WHERE id_disposition = %s',
@@ -1797,17 +1856,18 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             row = conn.execute(
                 """
                 UPDATE t_disposition SET
-                    type_portee = %s, code_portee = %s, regime = %s, attributs = %s::jsonb,
+                    type_portee = %s, code_portee = %s, portees = %s::jsonb, regime = %s, attributs = %s::jsonb,
                     condition_temporelle = %s, condition_quantitative = %s, condition_autre = %s,
                     article = %s, verbatim = %s, id_disposition_parente = %s, updated_at = NOW()
                 WHERE id_disposition = %s
                 RETURNING *
                 """,
                 (
-                    type_portee,
-                    code_portee,
+                    primary_tp,
+                    primary_cp,
+                    portees_json,
                     regime,
-                    json.dumps(attributs, ensure_ascii=False),
+                    attributs_json,
                     clean_str(data.get('condition_temporelle'), 500),
                     clean_str(data.get('condition_quantitative'), 500),
                     clean_str(data.get('condition_autre'), 2000),

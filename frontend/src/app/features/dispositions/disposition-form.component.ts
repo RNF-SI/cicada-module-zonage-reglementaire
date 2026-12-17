@@ -15,6 +15,7 @@ import {
   DispositionAttribut,
   DispositionPayload,
   DispositionPorteeSelection,
+  LogicalConnector,
   NomenclatureItem,
   TypePortee,
   Zone,
@@ -22,6 +23,7 @@ import {
 import { ApiService } from '../../core/services/api.service';
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
+import { PorteesDisplayComponent } from '../../shared/components/disposition-logic/portees-display.component';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 
 export interface DispositionFormContext {
@@ -47,7 +49,7 @@ interface AttributGroup {
 @Component({
   selector: 'app-disposition-form',
   standalone: true,
-  imports: [FormsModule, TagBadgeComponent],
+  imports: [FormsModule, TagBadgeComponent, PorteesDisplayComponent],
   templateUrl: './disposition-form.component.html',
 })
 export class DispositionFormComponent implements OnChanges {
@@ -139,14 +141,17 @@ export class DispositionFormComponent implements OnChanges {
     this.themeSearch = '';
     this.showAllPratiques = false;
     this.selectedPortees = disposition
-      ? disposition.type_portee === 'Texte'
-        ? [{ type_portee: 'Texte', code_portee: '' }]
-        : disposition.code_portee
-          ? [{ type_portee: disposition.type_portee, code_portee: disposition.code_portee }]
-          : []
+      ? this.store.dispositionPortees(disposition).map((p, idx) => ({
+          type_portee: p.type_portee,
+          code_portee: p.type_portee === 'Texte' ? '' : p.code_portee,
+          connecteur: idx === 0 ? null : this.store.effectiveConnector(p.connecteur, 'OU'),
+        }))
       : [];
     this.selectedAttrs = disposition
-      ? (disposition.attributs || []).map((a) => ({ ...a }))
+      ? (disposition.attributs || []).map((a, idx) => ({
+          ...a,
+          connecteur: idx === 0 ? null : this.store.effectiveConnector(a.connecteur, 'ET'),
+        }))
       : [];
 
     const preZones = disposition
@@ -213,8 +218,12 @@ export class DispositionFormComponent implements OnChanges {
     const candidates = this.parentCandidates;
     if (!q) return candidates;
     return candidates.filter((c) => {
+      const porteesCodes = this.store
+        .dispositionPortees(c)
+        .map((p) => p.code_portee)
+        .join(' ');
       const hay =
-        `${c.article} ${c.code_portee} ${this.store.porteeLabel(c.type_portee, c.code_portee)} ${c.regime} ${c.verbatim}`.toLowerCase();
+        `${c.article} ${porteesCodes} ${this.store.dispositionPorteeSummary(c)} ${c.regime} ${c.verbatim}`.toLowerCase();
       return hay.includes(q);
     });
   }
@@ -245,9 +254,11 @@ export class DispositionFormComponent implements OnChanges {
     const matrice = this.store.referentiel()?.matrice_theme_zpf || {};
     const codes = new Set<string>();
     for (const p of parents) {
-      if (p.type_portee === 'Thème' && matrice[p.code_portee]) {
-        for (const c of matrice[p.code_portee]) {
-          codes.add(c);
+      for (const portee of this.store.dispositionPortees(p)) {
+        if (portee.type_portee === 'Thème' && matrice[portee.code_portee]) {
+          for (const c of matrice[portee.code_portee]) {
+            codes.add(c);
+          }
         }
       }
     }
@@ -357,13 +368,14 @@ export class DispositionFormComponent implements OnChanges {
 
   get submitButtonLabel(): string {
     if (this.isEdit) return 'Enregistrer les modifications';
-    const nbPortees = Math.max(1, this.selectedPortees.length);
-    const nbParents = Math.max(1, this.selectedParents.length);
-    const total = nbPortees * nbParents;
-    if (this.selectedParents.length > 0) {
-      return total > 1 ? `Créer ${total} exceptions` : "Enregistrer l'exception";
+    const nbParents = this.selectedParents.length;
+    if (nbParents > 1) {
+      return `Créer ${nbParents} exceptions`;
     }
-    return total > 1 ? `Créer ${total} dispositions` : 'Enregistrer la disposition';
+    if (nbParents === 1) {
+      return "Enregistrer l'exception";
+    }
+    return 'Enregistrer la disposition';
   }
 
   onTexteChanged(): void {
@@ -438,29 +450,75 @@ export class DispositionFormComponent implements OnChanges {
     return this.selectedPortees.some((p) => p.type_portee === type && p.code_portee === normCode);
   }
 
+  private normalizePorteesConnectors(
+    list: DispositionPorteeSelection[],
+  ): DispositionPorteeSelection[] {
+    return list.map((p, idx) => ({
+      ...p,
+      connecteur: idx === 0 ? null : this.store.effectiveConnector(p.connecteur, 'OU'),
+    }));
+  }
+
+  private normalizeAttrsConnectors(list: DispositionAttribut[]): DispositionAttribut[] {
+    return list.map((a, idx) => ({
+      ...a,
+      connecteur: idx === 0 ? null : this.store.effectiveConnector(a.connecteur, 'ET'),
+    }));
+  }
+
+  porteeConnector(p: DispositionPorteeSelection): LogicalConnector {
+    return this.store.effectiveConnector(p.connecteur, 'OU');
+  }
+
+  attrConnector(a: DispositionAttribut): LogicalConnector {
+    return this.store.effectiveConnector(a.connecteur, 'ET');
+  }
+
   togglePortee(type: TypePortee, code: string, checked: boolean): void {
     const normCode = type === 'Texte' ? '' : code;
-    if (this.isEdit) {
-      this.selectedPortees = [{ type_portee: type, code_portee: normCode }];
-    } else if (checked) {
+    if (checked) {
       if (!this.isPorteeSelected(type, normCode)) {
-        this.selectedPortees = [
+        this.selectedPortees = this.normalizePorteesConnectors([
           ...this.selectedPortees,
-          { type_portee: type, code_portee: normCode },
-        ];
+          {
+            type_portee: type,
+            code_portee: normCode,
+            connecteur: this.selectedPortees.length === 0 ? null : 'OU',
+          },
+        ]);
       }
     } else {
-      this.selectedPortees = this.selectedPortees.filter(
-        (p) => !(p.type_portee === type && p.code_portee === normCode),
+      this.selectedPortees = this.normalizePorteesConnectors(
+        this.selectedPortees.filter(
+          (p) => !(p.type_portee === type && p.code_portee === normCode),
+        ),
       );
     }
   }
 
   removePortee(type: TypePortee, code: string): void {
     const normCode = type === 'Texte' ? '' : code;
-    this.selectedPortees = this.selectedPortees.filter(
-      (p) => !(p.type_portee === type && p.code_portee === normCode),
+    this.selectedPortees = this.normalizePorteesConnectors(
+      this.selectedPortees.filter(
+        (p) => !(p.type_portee === type && p.code_portee === normCode),
+      ),
     );
+  }
+
+  togglePorteeConnector(index: number): void {
+    if (index <= 0 || index >= this.selectedPortees.length) return;
+    const current = this.porteeConnector(this.selectedPortees[index]);
+    const next: LogicalConnector = current === 'ET' ? 'OU' : 'ET';
+    this.selectedPortees = this.selectedPortees.map((p, idx) =>
+      idx === index ? { ...p, connecteur: next } : p,
+    );
+  }
+
+  setAllPorteesConnector(conn: LogicalConnector): void {
+    this.selectedPortees = this.selectedPortees.map((p, idx) => ({
+      ...p,
+      connecteur: idx === 0 ? null : conn,
+    }));
   }
 
   isZoneChecked(zoneId: number): boolean {
@@ -481,22 +539,49 @@ export class DispositionFormComponent implements OnChanges {
 
   toggleAttr(opt: AttributOption): void {
     if (this.isAttrSelected(opt.code)) {
-      this.selectedAttrs = this.selectedAttrs.filter((a) => a.code !== opt.code);
+      this.selectedAttrs = this.normalizeAttrsConnectors(
+        this.selectedAttrs.filter((a) => a.code !== opt.code),
+      );
     } else {
-      this.selectedAttrs = [
+      const prev = this.selectedAttrs[this.selectedAttrs.length - 1];
+      const defaultConn: LogicalConnector | null = !prev
+        ? null
+        : prev.attribut === opt.attribut
+          ? 'OU'
+          : 'ET';
+      this.selectedAttrs = this.normalizeAttrsConnectors([
         ...this.selectedAttrs,
         {
           attribut: opt.attribut,
           code: opt.code,
           valeur: opt.valeur,
           type: opt.type,
+          connecteur: defaultConn,
         },
-      ];
+      ]);
     }
   }
 
   removeAttr(code: string): void {
-    this.selectedAttrs = this.selectedAttrs.filter((a) => a.code !== code);
+    this.selectedAttrs = this.normalizeAttrsConnectors(
+      this.selectedAttrs.filter((a) => a.code !== code),
+    );
+  }
+
+  toggleAttrConnector(index: number): void {
+    if (index <= 0 || index >= this.selectedAttrs.length) return;
+    const current = this.attrConnector(this.selectedAttrs[index]);
+    const next: LogicalConnector = current === 'ET' ? 'OU' : 'ET';
+    this.selectedAttrs = this.selectedAttrs.map((a, idx) =>
+      idx === index ? { ...a, connecteur: next } : a,
+    );
+  }
+
+  setAllAttrsConnector(conn: LogicalConnector): void {
+    this.selectedAttrs = this.selectedAttrs.map((a, idx) => ({
+      ...a,
+      connecteur: idx === 0 ? null : conn,
+    }));
   }
 
   async onSubmit(): Promise<void> {
@@ -512,20 +597,23 @@ export class DispositionFormComponent implements OnChanges {
       ? []
       : this.selectedParents.map((p) => p.id_disposition);
 
-    const first = this.selectedPortees[0];
+    const normalizedPortees = this.normalizePorteesConnectors(this.selectedPortees).map((p) => ({
+      type_portee: p.type_portee,
+      code_portee: p.type_portee === 'Texte' ? '' : p.code_portee,
+      connecteur: p.connecteur ?? null,
+    }));
+    const normalizedAttrs = this.normalizeAttrsConnectors(this.selectedAttrs);
+    const first = normalizedPortees[0];
     const payload: DispositionPayload = {
       id_texte: Number(this.idTexte),
       type_portee: first.type_portee,
       code_portee: first.type_portee === 'Texte' ? '' : first.code_portee,
-      codes_portee: this.selectedPortees
+      codes_portee: normalizedPortees
         .filter((p) => p.type_portee === first.type_portee)
         .map((p) => (p.type_portee === 'Texte' ? '' : p.code_portee)),
-      portees: this.selectedPortees.map((p) => ({
-        type_portee: p.type_portee,
-        code_portee: p.type_portee === 'Texte' ? '' : p.code_portee,
-      })),
+      portees: normalizedPortees,
       regime: this.regime,
-      attributs: this.selectedAttrs,
+      attributs: normalizedAttrs,
       zone_ids: [...this.selectedZoneIds],
       condition_temporelle: this.conditionTemporelle.trim(),
       condition_quantitative: this.conditionQuantitative.trim(),
