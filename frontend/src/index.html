@@ -3,22 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="referrer" content="origin" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="cicada-host-origin" content="" />
   <base href="./" />
-  <title>Zonages réglementaires — CICADA</title>
+  <title>Zonage réglementaire · CICADA</title>
   <!-- Police Nunito & Uicons (alignés sur CICADA) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn-uicons.flaticon.com/2.6.0/uicons-regular-rounded/css/uicons-regular-rounded.css" />
-  <script>
-    (function () {
-      var c = new URLSearchParams(window.location.search).get('color');
-      if (c === 'primary' || c === 'terra-cotta' || c === 'salmon' || c === 'yellow') {
-        document.documentElement.setAttribute('data-theme', c);
-      }
-    })();
-  </script>
 </head>
 <body data-theme="primary">
   <app-root></app-root>

@@ -55,11 +55,18 @@ _ID_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _ID_CACHE_TTL_S = 30.0
 _ID_CACHE_MAX = 64
 
+# Micro-cache mémoire très court (5 s) pour absorber les rafales parallèles au chargement
+# de la page sans relâcher la fraîcheur des révocations/validations de droits.
+_ACCESS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_ACCESS_CACHE_TTL_S = 5.0
+_ACCESS_CACHE_MAX = 64
+
 
 def clear_user_cache() -> None:
-    """Vide le cache mémoire d'identité/sites résolus via le pont CICADA."""
+    """Vide les caches mémoire (identité/sites + micro-cache droits) résolus via le pont CICADA."""
     with _ID_CACHE_LOCK:
         _ID_CACHE.clear()
+        _ACCESS_CACHE.clear()
 
 
 def _header(headers: Mapping[str, Any], name: str) -> str:
@@ -176,6 +183,31 @@ def _fetch_bridge_identity_cached(token: str) -> dict[str, Any]:
     return bundle
 
 
+def _fetch_bridge_access_cached(token: str) -> dict[str, Any]:
+    """Interroge `/api/modules/bridge/access/` avec un micro-cache mémoire de 5 s (réponses valides uniquement)."""
+    if not token:
+        return {'available': False}
+    now = time.monotonic()
+    with _ID_CACHE_LOCK:
+        cached = _ACCESS_CACHE.get(token)
+        if cached and (now - cached[0]) < _ACCESS_CACHE_TTL_S:
+            return cached[1]
+
+    res = bridge.fetch_cicada_bridge(token, 'access')
+    if not (res.get('available') and isinstance(res.get('raw'), dict)):
+        return res
+
+    with _ID_CACHE_LOCK:
+        if len(_ACCESS_CACHE) >= _ACCESS_CACHE_MAX:
+            expired = [k for k, (ts, _) in _ACCESS_CACHE.items() if (now - ts) >= _ACCESS_CACHE_TTL_S]
+            for k in expired:
+                _ACCESS_CACHE.pop(k, None)
+            if len(_ACCESS_CACHE) >= _ACCESS_CACHE_MAX:
+                _ACCESS_CACHE.clear()
+        _ACCESS_CACHE[token] = (now, res)
+    return res
+
+
 def _index_cicada_role_requests(
     items: list[dict[str, Any]],
 ) -> tuple[set[int], set[int], dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
@@ -220,7 +252,7 @@ def resolve_user(headers: Mapping[str, Any]) -> dict[str, Any]:
 
     if settings.CICADA_CORE_API_URL:
         bundle = _fetch_bridge_identity_cached(token) if token else {}
-        access_res = bridge.fetch_cicada_bridge(token, 'access') if token else {'available': False}
+        access_res = _fetch_bridge_access_cached(token) if token else {'available': False}
         access_raw = (
             access_res.get('raw')
             if access_res.get('available') and isinstance(access_res.get('raw'), dict)
@@ -607,6 +639,74 @@ def list_public_cicada_sites_ro(
     return items
 
 
+def get_cicada_sites_by_ids_ro(
+    conn: Any,
+    site_ids: list[int] | set[int],
+    include_geom: bool = True,
+) -> dict[int, dict[str, Any]]:
+    """Lit en lecture seule une sélection de sites CICADA (nom et géométrie PostGIS WGS84)."""
+    clean_ids = sorted({int(sid) for sid in site_ids if clean_int_or_none(sid) is not None})
+    if not clean_ids:
+        return {}
+    all_sites = list_public_cicada_sites_ro(conn, include_geom=include_geom)
+    if all_sites is None:
+        return {}
+    id_set = set(clean_ids)
+    return {int(s['id_site']): s for s in all_sites if int(s['id_site']) in id_set}
+
+
+def get_texte_site_ids_map(
+    conn: Any,
+    texte_ids: list[int] | set[int] | None = None,
+) -> dict[int, list[int]]:
+    """Lit la table de liaison `cor_texte_site` et retourne `{id_texte: [id_site, ...]}`."""
+    result: dict[int, list[int]] = {}
+    try:
+        conn.execute('SAVEPOINT sp_texte_sites_map')
+        if texte_ids is not None:
+            clean_tids = sorted({int(t) for t in texte_ids if clean_int_or_none(t) is not None})
+            if not clean_tids:
+                conn.execute('RELEASE SAVEPOINT sp_texte_sites_map')
+                return {}
+            rows = conn.execute(
+                'SELECT id_texte, id_site FROM cor_texte_site '
+                'WHERE id_texte = ANY(%s) ORDER BY id_texte, id_site',
+                (clean_tids,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                'SELECT id_texte, id_site FROM cor_texte_site ORDER BY id_texte, id_site',
+            ).fetchall()
+        conn.execute('RELEASE SAVEPOINT sp_texte_sites_map')
+        for r in rows:
+            tid = clean_int_or_none(r.get('id_texte'))
+            sid = clean_int_or_none(r.get('id_site'))
+            if tid is not None and sid is not None:
+                lst = result.setdefault(tid, [])
+                if sid not in lst:
+                    lst.append(sid)
+    except Exception:
+        try:
+            conn.execute('ROLLBACK TO SAVEPOINT sp_texte_sites_map')
+        except Exception:
+            pass
+    return result
+
+
+def get_texte_site_ids(
+    conn: Any,
+    id_texte: int,
+    fallback_id_site: Any = None,
+) -> list[int]:
+    """Retourne les `id_site` rattachés au texte (table `cor_texte_site` + repli `t_texte.id_site`)."""
+    mapping = get_texte_site_ids_map(conn, {int(id_texte)})
+    sids = list(mapping.get(int(id_texte), []))
+    fb = clean_int_or_none(fallback_id_site)
+    if fb is not None and fb not in sids:
+        sids.insert(0, fb)
+    return sids
+
+
 def get_site_names_map(conn: Any, site_ids: set[int]) -> dict[int, str]:
     """Expose la lecture des noms de sites CICADA pour enrichir les textes publics."""
     return _site_names_map(conn, site_ids)
@@ -773,25 +873,61 @@ def get_site_edit_source(scope: dict[str, Any], id_site: int | None) -> str:
     return ''
 
 
+_EDIT_SOURCE_PRIORITY = {
+    'super_admin': 5,
+    'owner': 4,
+    'referent_og': 3,
+    'referent_og_reg': 2,
+    'referent_site_cicada': 1,
+    'referent_site_reg': 1,
+}
+
+
 def get_texte_edit_source(
     scope: dict[str, Any],
     user: dict[str, Any],
     texte_row: Mapping[str, Any],
+    site_ids: list[int] | set[int] | None = None,
 ) -> str:
     """
     Retourne la source du droit d'édition (statut référent) sur un texte réglementaire,
     ou `''` si lecture seule.
     Le créateur d'un texte (`created_by_id`) en est automatiquement référent,
     comme dans le module « Mes sites ».
+    Pour un texte multisite, l'utilisateur peut éditer s'il dispose d'un droit
+    d'édition sur au moins un des sites rattachés.
     """
     if scope.get('has_global_write'):
         return 'super_admin'
     if is_texte_creator(user, texte_row):
         return 'owner'
+
+    candidate_sids: list[int] = []
+    if site_ids is not None:
+        for s in site_ids:
+            cs = clean_int_or_none(s)
+            if cs is not None and cs not in candidate_sids:
+                candidate_sids.append(cs)
+    row_sids = texte_row.get('site_ids')
+    if isinstance(row_sids, (list, tuple, set)):
+        for s in row_sids:
+            cs = clean_int_or_none(s)
+            if cs is not None and cs not in candidate_sids:
+                candidate_sids.append(cs)
     sid = clean_int_or_none(texte_row.get('id_site'))
-    if sid is not None:
-        return get_site_edit_source(scope, sid)
-    return ''
+    if sid is not None and sid not in candidate_sids:
+        candidate_sids.append(sid)
+
+    best_src = ''
+    best_prio = -1
+    for csid in candidate_sids:
+        src = get_site_edit_source(scope, csid)
+        if src:
+            prio = _EDIT_SOURCE_PRIORITY.get(src, 0)
+            if prio > best_prio:
+                best_src = src
+                best_prio = prio
+    return best_src
 
 
 def user_can_create_texte_for_site(scope: dict[str, Any], id_site: int | None) -> bool:
@@ -811,11 +947,13 @@ def get_editable_texte_sources(
     """Retourne `{id_texte: edit_source}` pour tous les textes modifiables par l'utilisateur."""
     sc = scope if scope is not None else compute_write_scope(conn, user)
     rows = conn.execute('SELECT id_texte, id_site, created_by_id FROM t_texte').fetchall()
+    site_ids_map = get_texte_site_ids_map(conn)
     sources: dict[int, str] = {}
     for r in rows:
-        src = get_texte_edit_source(sc, user, r)
+        tid = int(r['id_texte'])
+        src = get_texte_edit_source(sc, user, r, site_ids=site_ids_map.get(tid))
         if src:
-            sources[int(r['id_texte'])] = src
+            sources[tid] = src
     return sources
 
 
@@ -834,7 +972,8 @@ def user_can_edit_texte(
     ).fetchone()
     if not row:
         return False
-    return bool(get_texte_edit_source(sc, user, row))
+    sids = get_texte_site_ids(conn, id_texte, row.get('id_site'))
+    return bool(get_texte_edit_source(sc, user, row, site_ids=sids))
 
 
 def user_can_edit_zone(
@@ -868,7 +1007,12 @@ def user_can_edit_zone(
         (id_zone,),
     ).fetchall()
     if linked:
-        checks = [bool(get_texte_edit_source(sc, user, row)) for row in linked]
+        linked_tids = [int(row['id_texte']) for row in linked]
+        site_ids_map = get_texte_site_ids_map(conn, linked_tids)
+        checks = [
+            bool(get_texte_edit_source(sc, user, row, site_ids=site_ids_map.get(int(row['id_texte']))))
+            for row in linked
+        ]
         return all(checks) if require_all_textes else any(checks)
 
     id_role = clean_int_or_none(user.get('id_role'))
@@ -955,11 +1099,19 @@ def list_access_catalog(
     user_org_site_ids = set(sites_by_og.get(user_org_id, set())) if user_org_id is not None else set()
     user_org_site_ids |= set(user.get('accessible_site_ids') or set())
 
-    # Comptage des textes par site pour enrichir la liste des sites demandables
+    # Comptage des textes par site (multisite `cor_texte_site` + colonne `id_site`)
     texte_counts_rows = conn.execute(
         'SELECT id_site, COUNT(*) AS n FROM t_texte WHERE id_site IS NOT NULL GROUP BY id_site',
     ).fetchall()
-    textes_by_site = {int(r['id_site']): int(r['n']) for r in texte_counts_rows}
+    textes_by_site_sets: dict[int, set[int]] = {}
+    cor_map = get_texte_site_ids_map(conn)
+    for tid, sids in cor_map.items():
+        for sid in sids:
+            textes_by_site_sets.setdefault(sid, set()).add(tid)
+    textes_by_site: dict[int, int] = {sid: len(tids) for sid, tids in textes_by_site_sets.items()}
+    for r in texte_counts_rows:
+        sid = int(r['id_site'])
+        textes_by_site[sid] = max(textes_by_site.get(sid, 0), int(r['n']))
 
     all_orgs = _all_cicada_organismes_ro(conn)
     org_name_by_id = {o['id_organisme']: o['nom_organisme'] for o in all_orgs}

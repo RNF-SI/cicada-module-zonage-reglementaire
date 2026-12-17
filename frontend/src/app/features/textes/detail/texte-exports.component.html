@@ -1,0 +1,81 @@
+<div class="texte-exports">
+  <section class="exports-header">
+    <button
+      type="button"
+      class="exports-back-link"
+      (click)="store.switchTexteSection('overview')"
+    >
+      <i class="fi fi-rr-arrow-left" aria-hidden="true"></i>
+      <span>Retour au texte</span>
+    </button>
+
+    <h1>
+      <i class="fi fi-rr-download" aria-hidden="true"></i>
+      <span>Exports du zonage réglementaire</span>
+    </h1>
+
+    <p class="exports-texte-name">{{ texte().nom_reglementation }}</p>
+    <p class="exports-subtitle">
+      Téléchargez les zones et le contenu de ce texte réglementaire.
+    </p>
+    <p class="exports-intro">
+      {{ scopedZones().length }} zone{{ scopedZones().length > 1 ? 's' : '' }} géographique{{ scopedZones().length > 1 ? 's' : '' }}
+      · {{ scopedDispositionsCount() }} disposition{{ scopedDispositionsCount() > 1 ? 's' : '' }}
+      dans le périmètre sélectionné.
+    </p>
+
+    @if (zones().length > 0) {
+      <label class="exports-scope-inline" for="export-zone-select">
+        <span class="exports-scope-label">Zone exportée :</span>
+        <select
+          id="export-zone-select"
+          class="exports-scope-select"
+          data-testid="zonages-export-zone-select"
+          [value]="activeSelectedZoneId() ?? ''"
+          (change)="setSelectedZone($any($event.target).value)"
+        >
+          <option value="">
+            Toutes les zones du texte ({{ zones().length }})
+          </option>
+          @for (z of zones(); track z.id_zone) {
+            <option [value]="z.id_zone">
+              {{ z.nom_zone }}{{ formatSurface(z.surface_ha) ? ' · ' + formatSurface(z.surface_ha) : '' }} ({{ z.nb_dispositions }} disp.)
+            </option>
+          }
+        </select>
+      </label>
+    }
+  </section>
+
+  @for (group of groups; track group.id) {
+    <section class="exports-section">
+      <h2 class="exports-section-title">{{ group.title }}</h2>
+      <div class="exports-list">
+        @for (item of group.items; track item.key) {
+          <div class="export-item">
+            <button
+              type="button"
+              class="export-btn"
+              [attr.data-testid]="item.testId"
+              [disabled]="isDisabled(item)"
+              (click)="download(item)"
+            >
+              <i [class]="'fi ' + item.icon" aria-hidden="true"></i>
+              <span>{{ item.label }}</span>
+              @if (isDownloading(item.key)) {
+                <span class="export-spinner" aria-label="Téléchargement en cours"></span>
+              }
+            </button>
+
+            <span class="export-hint">
+              {{ item.hint }}
+              @if (item.requiresGeometry && !hasGeometryInScope()) {
+                <em class="export-hint-warn">Aucune géométrie disponible dans le périmètre sélectionné.</em>
+              }
+            </span>
+          </div>
+        }
+      </div>
+    </section>
+  }
+</div>

@@ -11,6 +11,7 @@ export interface ActiveConfirmDialog {
   title: string;
   message: string;
   confirmLabel: string;
+  cancelLabel: string;
   danger: boolean;
   resolve: (result: boolean) => void;
 }
@@ -67,6 +68,7 @@ export class UiService {
         title: options.title ?? 'Confirmation',
         message: options.message,
         confirmLabel: options.confirmLabel ?? 'Confirmer',
+        cancelLabel: options.cancelLabel ?? 'Annuler',
         danger: options.danger ?? true,
         resolve,
       });
@@ -126,6 +128,21 @@ export class UiService {
       label: 'Accès',
       title: 'Accès en lecture seule',
     };
+  }
+
+  formatDate(isoDate?: string): string {
+    if (!isoDate) return '—';
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
+    if (match) {
+      return `${match[3]}/${match[2]}/${match[1]}`;
+    }
+    const d = new Date(isoDate);
+    if (Number.isNaN(d.getTime())) return isoDate;
+    return d.toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
   }
 
   formatDateTime(iso?: string): string {

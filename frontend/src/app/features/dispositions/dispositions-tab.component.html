@@ -1,4 +1,517 @@
-<div class="content-section">
+@if (formContext(); as ctx) {
+  <app-disposition-form
+    [context]="ctx"
+    [defaultTexteId]="effectiveTexteFilterId()"
+    [scopedTexteId]="scopedTexteIdSig()"
+    (cancelled)="closeForm()"
+    (saved)="onFormSaved($event)"
+  />
+} @else {
+<div class="content-section" [class.content-section--scoped]="scopedTexteIdSig() !== null">
+  @if (scopedTexteIdSig() !== null && activeTexte(); as activeT) {
+    <div class="scoped-section-bar">
+      <div class="scoped-section-bar__left">
+        <h2 class="scoped-section-bar__title">
+          <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+          <span>Dispositions &amp; Exceptions</span>
+          @if (focusedDisposition()) {
+            <span class="badge">1 / {{ totalScopedDispositionsCount() }}</span>
+          } @else {
+            <span class="badge">{{ visibleGroups().length }}</span>
+          }
+        </h2>
+      </div>
+      <div class="scoped-section-bar__actions">
+        @if (canEditScoped()) {
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            (click)="openForm({})"
+          >
+            <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+            <span>Nouvelle disposition</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-terra btn-sm"
+            (click)="validateDispositionsAndContinue()"
+          >
+            <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+            <span>Valider les dispositions et voir la synthèse</span>
+            <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="store.switchTexteSection('overview')"
+          >
+            <i class="fi fi-rr-comment-info" aria-hidden="true"></i>
+            <span>Retour à la vue d'ensemble</span>
+          </button>
+        }
+      </div>
+    </div>
+  }
+
+  @if (focusedDisposition(); as focused) {
+    <!-- ================= VUE FOCALISÉE (EXCEPTION OU DISPOSITION CLIQUÉE) ================= -->
+    <div class="disp-focus-view">
+      <!-- Bandeau de focus avec retour rapide vers toutes les dispositions -->
+      <div class="disp-focus-banner" role="status">
+        <div class="disp-focus-banner__info">
+          <span
+            class="disp-focus-banner__icon"
+            [class.disp-focus-banner__icon--exception]="!!focusedParent()"
+            aria-hidden="true"
+          >
+            <i class="fi fi-rr-eye"></i>
+          </span>
+          <div>
+            <div class="disp-focus-banner__title">
+              @if (focusedParent(); as p) {
+                Exception sélectionnée
+                <span class="disp-focus-banner__sep">·</span>
+                <span class="muted">rattachée à : {{ store.porteeLabel(p.type_portee, p.code_portee) }}</span>
+              } @else {
+                Disposition sélectionnée
+              }
+            </div>
+            @if (otherDispositionsCount() > 0) {
+              <div class="disp-focus-banner__sub">
+                Affichage ciblé pour faciliter la lecture ({{ otherDispositionsCount() }} autre{{ otherDispositionsCount() > 1 ? 's' : '' }} disposition{{ otherDispositionsCount() > 1 ? 's' : '' }} masquée{{ otherDispositionsCount() > 1 ? 's' : '' }}).
+              </div>
+            }
+          </div>
+        </div>
+
+        <div class="disp-focus-banner__actions">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="clearFocus()"
+          >
+            <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+            <span>Voir toutes les dispositions ({{ totalScopedDispositionsCount() }})</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Carte principale : la disposition / exception cliquée -->
+      <article
+        class="disp-focus-card"
+        [class.disp-focus-card--exception]="!!focusedParent()"
+      >
+        <div class="disp-focus-card__head">
+          <div class="disp-meta">
+            @if (focusedParent()) {
+              <span class="tag tag--terra">Exception</span>
+            } @else {
+              <span class="tag tag--primary">Règle principale</span>
+            }
+            @if (focused.article) {
+              <span class="tag tag--primary">{{ focused.article }}</span>
+            }
+            <app-tag-badge [variant]="store.regimeVariant(focused.regime)" [label]="focused.regime" />
+          </div>
+
+          @if (focused.can_edit && !lockedSig() && !focused.is_locked) {
+            <div class="disp-actions">
+              @if (!focusedParent()) {
+                <button
+                  type="button"
+                  class="btn btn-terra btn-sm"
+                  (click)="openForm({ parent: focused })"
+                >
+                  <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
+                </button>
+              }
+              <button
+                type="button"
+                class="btn-icon-only"
+                title="Modifier la disposition"
+                aria-label="Modifier la disposition"
+                (click)="openForm({ disposition: focused })"
+              >
+                <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+              </button>
+              <button
+                type="button"
+                class="btn-icon-only btn-icon-only--danger"
+                title="Supprimer la disposition"
+                aria-label="Supprimer la disposition"
+                (click)="deleteDisposition(focused)"
+              >
+                <i class="fi fi-rr-trash" aria-hidden="true"></i>
+              </button>
+            </div>
+          }
+        </div>
+
+        <h3 class="disp-focus-card__title">
+          {{ store.porteeLabel(focused.type_portee, focused.code_portee) }}
+        </h3>
+
+        @if (focused.verbatim) {
+          <div class="disp-verbatim disp-verbatim--featured">« {{ focused.verbatim }} »</div>
+        }
+
+        @if (focused.zones.length > 0) {
+          <div class="disp-zones disp-focus-card__tags">
+            @for (z of focused.zones; track z.id_zone) {
+              <span class="tag tag--zone">
+                <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                {{ z.nom_zone }}
+              </span>
+            }
+          </div>
+        }
+
+        @if (focused.attributs.length > 0) {
+          <div class="disp-attributs">
+            @for (a of focused.attributs; track a.code) {
+              <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
+            }
+          </div>
+        }
+
+        @if (focused.condition_temporelle || focused.condition_quantitative || focused.condition_autre) {
+          <div class="disp-conditions disp-conditions--featured">
+            @if (focused.condition_temporelle) {
+              <span><strong>Période :</strong> {{ focused.condition_temporelle }}</span>
+            }
+            @if (focused.condition_quantitative) {
+              <span><strong>Quantité :</strong> {{ focused.condition_quantitative }}</span>
+            }
+            @if (focused.condition_autre) {
+              <span><strong>Autre :</strong> {{ focused.condition_autre }}</span>
+            }
+          </div>
+        }
+      </article>
+
+      <!-- Contexte : règle mère associée (quand l'élément ciblé est une exception) -->
+      @if (focusedParent(); as parent) {
+        <section class="disp-focus-context" aria-label="Règle mère associée">
+          <div class="disp-focus-context__header">
+            <span class="disp-focus-section-label">
+              Règle mère associée
+            </span>
+            <div class="disp-focus-context__actions">
+              <button
+                type="button"
+                class="btn-link-inline"
+                (click)="focusDisposition(parent)"
+              >
+                Voir cette règle
+              </button>
+              @if (parent.can_edit && !lockedSig() && !parent.is_locked) {
+                <button
+                  type="button"
+                  class="btn btn-terra btn-sm"
+                  (click)="openForm({ parent })"
+                >
+                  <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
+                </button>
+              }
+            </div>
+          </div>
+
+          <div class="disp-focus-context__body">
+            <div class="disp-meta">
+              @if (parent.article) {
+                <span class="tag tag--primary">{{ parent.article }}</span>
+              }
+              <strong>{{ store.porteeLabel(parent.type_portee, parent.code_portee) }}</strong>
+              <app-tag-badge [variant]="store.regimeVariant(parent.regime)" [label]="parent.regime" />
+            </div>
+
+            @if (parent.verbatim) {
+              <div class="disp-verbatim">« {{ parent.verbatim }} »</div>
+            }
+
+            @if (parent.zones.length > 0) {
+              <div class="disp-zones">
+                @for (z of parent.zones; track z.id_zone) {
+                  <span class="tag tag--zone">
+                    <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                    {{ z.nom_zone }}
+                  </span>
+                }
+              </div>
+            }
+
+            @if (parent.attributs.length > 0) {
+              <div class="disp-attributs">
+                @for (a of parent.attributs; track a.code) {
+                  <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
+                }
+              </div>
+            }
+
+            @if (parent.condition_temporelle || parent.condition_quantitative || parent.condition_autre) {
+              <div class="disp-conditions">
+                @if (parent.condition_temporelle) {
+                  <span><strong>Période :</strong> {{ parent.condition_temporelle }}</span>
+                }
+                @if (parent.condition_quantitative) {
+                  <span><strong>Quantité :</strong> {{ parent.condition_quantitative }}</span>
+                }
+                @if (parent.condition_autre) {
+                  <span><strong>Autre :</strong> {{ parent.condition_autre }}</span>
+                }
+              </div>
+            }
+          </div>
+        </section>
+
+        <!-- Autres exceptions de la même règle (repliées par défaut) -->
+        @if (focusedRelatedExceptions().length > 0) {
+          <section class="disp-focus-siblings">
+            <button
+              type="button"
+              class="disp-focus-siblings__toggle"
+              [attr.aria-expanded]="showSiblingExceptions()"
+              (click)="toggleSiblingExceptions()"
+            >
+              <span class="disp-focus-siblings__toggle-left">
+                <i
+                  class="fi"
+                  [class.fi-rr-angle-small-down]="showSiblingExceptions()"
+                  [class.fi-rr-angle-small-right]="!showSiblingExceptions()"
+                  aria-hidden="true"
+                ></i>
+                <span>
+                  Autres exceptions de la règle
+                  ({{ focusedRelatedExceptions().length }})
+                </span>
+              </span>
+              <span class="disp-focus-siblings__toggle-hint">
+                {{ showSiblingExceptions() ? 'Masquer' : 'Afficher' }}
+              </span>
+            </button>
+
+            @if (showSiblingExceptions()) {
+              <div class="disp-focus-siblings__list">
+                @for (sib of focusedRelatedExceptions(); track sib.id_disposition) {
+                  <div class="disp-row disp-row--exception">
+                    <div>
+                      <span
+                        title="Exception rattachée à la règle mère"
+                        style="color:var(--terra-cotta); font-weight:800;"
+                      >
+                        ↳
+                      </span>
+                    </div>
+
+                    <div>
+                      <div class="disp-meta">
+                        <span class="tag tag--terra">Exception</span>
+                        @if (sib.article) {
+                          <span class="tag tag--primary">{{ sib.article }}</span>
+                        }
+                        <strong>{{ store.porteeLabel(sib.type_portee, sib.code_portee) }}</strong>
+                        <app-tag-badge [variant]="store.regimeVariant(sib.regime)" [label]="sib.regime" />
+                      </div>
+
+                      @if (sib.verbatim) {
+                        <div class="disp-verbatim">« {{ sib.verbatim }} »</div>
+                      }
+
+                      @if (sib.zones.length > 0) {
+                        <div class="disp-zones">
+                          @for (z of sib.zones; track z.id_zone) {
+                            <span class="tag tag--zone">
+                              <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                              {{ z.nom_zone }}
+                            </span>
+                          }
+                        </div>
+                      }
+
+                      @if (sib.attributs.length > 0) {
+                        <div class="disp-attributs">
+                          @for (a of sib.attributs; track a.code) {
+                            <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
+                          }
+                        </div>
+                      }
+
+                      @if (sib.condition_temporelle || sib.condition_quantitative || sib.condition_autre) {
+                        <div class="disp-conditions">
+                          @if (sib.condition_temporelle) {
+                            <span><strong>Période :</strong> {{ sib.condition_temporelle }}</span>
+                          }
+                          @if (sib.condition_quantitative) {
+                            <span><strong>Quantité :</strong> {{ sib.condition_quantitative }}</span>
+                          }
+                          @if (sib.condition_autre) {
+                            <span><strong>Autre :</strong> {{ sib.condition_autre }}</span>
+                          }
+                        </div>
+                      }
+                    </div>
+
+                    <div class="disp-actions">
+                      <button
+                        type="button"
+                        class="btn-icon-only"
+                        title="Afficher uniquement cette exception"
+                        aria-label="Afficher uniquement cette exception"
+                        (click)="focusDisposition(sib)"
+                      >
+                        <i class="fi fi-rr-eye" aria-hidden="true"></i>
+                      </button>
+                      @if (sib.can_edit && !lockedSig() && !sib.is_locked) {
+                        <button
+                          type="button"
+                          class="btn-icon-only"
+                          title="Modifier la disposition"
+                          aria-label="Modifier la disposition"
+                          (click)="openForm({ disposition: sib })"
+                        >
+                          <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-icon-only btn-icon-only--danger"
+                          title="Supprimer la disposition"
+                          aria-label="Supprimer la disposition"
+                          (click)="deleteDisposition(sib)"
+                        >
+                          <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                        </button>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </section>
+        }
+      } @else if (focusedRelatedExceptions().length > 0) {
+        <!-- Exceptions rattachées quand l'élément ciblé est une règle principale -->
+        <section class="disp-focus-siblings">
+          <div class="disp-focus-siblings__header">
+            <span class="disp-focus-section-label">
+              Exceptions rattachées à cette règle ({{ focusedRelatedExceptions().length }})
+            </span>
+          </div>
+          <div class="disp-focus-siblings__list">
+            @for (k of focusedRelatedExceptions(); track k.id_disposition) {
+              <div class="disp-row disp-row--exception">
+                <div>
+                  <span
+                    title="Exception rattachée à la règle mère"
+                    style="color:var(--terra-cotta); font-weight:800;"
+                  >
+                    ↳
+                  </span>
+                </div>
+
+                <div>
+                  <div class="disp-meta">
+                    <span class="tag tag--terra">Exception</span>
+                    @if (k.article) {
+                      <span class="tag tag--primary">{{ k.article }}</span>
+                    }
+                    <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
+                    <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
+                  </div>
+
+                  @if (k.verbatim) {
+                    <div class="disp-verbatim">« {{ k.verbatim }} »</div>
+                  }
+
+                  @if (k.zones.length > 0) {
+                    <div class="disp-zones">
+                      @for (z of k.zones; track z.id_zone) {
+                        <span class="tag tag--zone">
+                          <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                          {{ z.nom_zone }}
+                        </span>
+                      }
+                    </div>
+                  }
+
+                  @if (k.attributs.length > 0) {
+                    <div class="disp-attributs">
+                      @for (a of k.attributs; track a.code) {
+                        <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
+                      }
+                    </div>
+                  }
+
+                  @if (k.condition_temporelle || k.condition_quantitative || k.condition_autre) {
+                    <div class="disp-conditions">
+                      @if (k.condition_temporelle) {
+                        <span><strong>Période :</strong> {{ k.condition_temporelle }}</span>
+                      }
+                      @if (k.condition_quantitative) {
+                        <span><strong>Quantité :</strong> {{ k.condition_quantitative }}</span>
+                      }
+                      @if (k.condition_autre) {
+                        <span><strong>Autre :</strong> {{ k.condition_autre }}</span>
+                      }
+                    </div>
+                  }
+                </div>
+
+                <div class="disp-actions">
+                  <button
+                    type="button"
+                    class="btn-icon-only"
+                    title="Afficher uniquement cette exception"
+                    aria-label="Afficher uniquement cette exception"
+                    (click)="focusDisposition(k)"
+                  >
+                    <i class="fi fi-rr-eye" aria-hidden="true"></i>
+                  </button>
+                  @if (k.can_edit && !lockedSig() && !k.is_locked) {
+                    <button
+                      type="button"
+                      class="btn-icon-only"
+                      title="Modifier la disposition"
+                      aria-label="Modifier la disposition"
+                      (click)="openForm({ disposition: k })"
+                    >
+                      <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-icon-only btn-icon-only--danger"
+                      title="Supprimer la disposition"
+                      aria-label="Supprimer la disposition"
+                      (click)="deleteDisposition(k)"
+                    >
+                      <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                    </button>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Pied de vue focalisée : bascule explicite vers l'ensemble des dispositions -->
+      @if (otherDispositionsCount() > 0) {
+        <div class="disp-focus-footer">
+          <span class="muted">
+            Besoin de parcourir les autres règles ou de filtrer ?
+          </span>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="clearFocus()"
+          >
+            <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+            <span>Afficher toutes les dispositions ({{ totalScopedDispositionsCount() }})</span>
+          </button>
+        </div>
+      }
+    </div>
+  } @else {
   <div class="toolbar">
     <div class="search-bar">
       <i class="fi fi-rr-search search-bar__icon" aria-hidden="true"></i>
@@ -13,17 +526,19 @@
     </div>
 
     <div class="toolbar-filters">
-      <select
-        class="filter-select"
-        aria-label="Filtrer par texte"
-        [ngModel]="store.dispFilterTexteId()"
-        (ngModelChange)="store.dispFilterTexteId.set($event)"
-      >
-        <option value="">Tous les textes</option>
-        @for (t of store.textes(); track t.id_texte) {
-          <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
-        }
-      </select>
+      @if (scopedTexteIdSig() === null) {
+        <select
+          class="filter-select"
+          aria-label="Filtrer par texte"
+          [ngModel]="store.dispFilterTexteId()"
+          (ngModelChange)="store.dispFilterTexteId.set($event)"
+        >
+          <option value="">Tous les textes</option>
+          @for (t of store.textes(); track t.id_texte) {
+            <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+          }
+        </select>
+      }
 
       <select
         class="filter-select"
@@ -32,7 +547,7 @@
         (ngModelChange)="store.dispFilterZoneId.set($event)"
       >
         <option value="">Toutes les zones</option>
-        @for (z of store.zones(); track z.id_zone) {
+        @for (z of selectableZones(); track z.id_zone) {
           <option [value]="'' + z.id_zone">#{{ z.id_zone }} — {{ z.nom_zone }}</option>
         }
       </select>
@@ -63,18 +578,22 @@
     </div>
   </div>
 
-  @if (validSelectedParentIds().length >= 2) {
+  @if (validSelectedParentIds().length >= 1) {
     <div class="selection-bar">
       <div>
-        <strong>{{ validSelectedParentIds().length }}</strong> règle(s) mère(s) sélectionnée(s) — idéal pour appliquer une même exception à plusieurs thèmes/activités.
+        @if (validSelectedParentIds().length === 1) {
+          <strong>1</strong> règle mère sélectionnée — cochez d'autres règles pour créer une exception commune, ou lancez directement la saisie.
+        } @else {
+          <strong>{{ validSelectedParentIds().length }}</strong> règles mères sélectionnées — idéal pour appliquer une même exception à plusieurs thèmes/activités.
+        }
       </div>
       <div style="display:flex; gap:8px;">
         <button
           type="button"
           class="btn btn-terra btn-sm"
-          (click)="openMultiParentExceptionModal()"
+          (click)="openMultiParentExceptionForm()"
         >
-          + Créer une exception commune
+          {{ validSelectedParentIds().length > 1 ? '+ Créer une exception commune' : '+ Créer une exception' }}
         </button>
         <button
           type="button"
@@ -97,7 +616,7 @@
           @let d = group.root;
           <div class="disp-row">
             <div>
-              @if (d.can_edit) {
+              @if (d.can_edit && !lockedSig() && !d.is_locked) {
                 <input
                   type="checkbox"
                   class="parent-select-cb"
@@ -110,29 +629,32 @@
 
             <div>
               <div class="disp-meta">
-                <span class="mono" style="color:var(--gray-dark);">#{{ d.id_disposition }}</span>
                 @if (d.article) {
                   <span class="tag tag--primary">{{ d.article }}</span>
                 }
-                <span class="tag tag--info">{{ d.type_portee }}</span>
                 <strong>{{ store.porteeLabel(d.type_portee, d.code_portee) }}</strong>
                 <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
-                @if (!store.dispFilterTexteId() && texteName(d.id_texte); as tName) {
-                  <span class="muted">· {{ tName }}</span>
-                }
               </div>
 
               @if (d.verbatim) {
                 <div class="disp-verbatim">« {{ d.verbatim }} »</div>
               }
 
-              @if (d.attributs.length > 0 || d.zones.length > 0) {
-                <div class="disp-meta" style="margin-top:6px;">
+              @if (d.zones.length > 0) {
+                <div class="disp-zones">
+                  @for (z of d.zones; track z.id_zone) {
+                    <span class="tag tag--zone">
+                      <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                      {{ z.nom_zone }}
+                    </span>
+                  }
+                </div>
+              }
+
+              @if (d.attributs.length > 0) {
+                <div class="disp-attributs">
                   @for (a of d.attributs; track a.code) {
                     <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                  }
-                  @for (z of d.zones; track z.id_zone) {
-                    <span class="tag">{{ z.nom_zone }}</span>
                   }
                 </div>
               }
@@ -152,12 +674,21 @@
               }
             </div>
 
-            @if (d.can_edit) {
-              <div class="disp-actions">
+            <div class="disp-actions">
+              <button
+                type="button"
+                class="btn-icon-only"
+                title="Afficher uniquement cette disposition"
+                aria-label="Afficher uniquement cette disposition"
+                (click)="focusDisposition(d)"
+              >
+                <i class="fi fi-rr-eye" aria-hidden="true"></i>
+              </button>
+              @if (d.can_edit && !lockedSig() && !d.is_locked) {
                 <button
                   type="button"
                   class="btn btn-terra btn-sm"
-                  (click)="openModal({ parent: d })"
+                  (click)="openForm({ parent: d })"
                 >
                   <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
                 </button>
@@ -166,7 +697,7 @@
                   class="btn-icon-only"
                   title="Modifier la disposition"
                   aria-label="Modifier la disposition"
-                  (click)="openModal({ disposition: d })"
+                  (click)="openForm({ disposition: d })"
                 >
                   <i class="fi fi-rr-pencil" aria-hidden="true"></i>
                 </button>
@@ -179,8 +710,8 @@
                 >
                   <i class="fi fi-rr-trash" aria-hidden="true"></i>
                 </button>
-              </div>
-            }
+              }
+            </div>
           </div>
 
           <!-- Exceptions rattachées -->
@@ -197,30 +728,33 @@
 
               <div>
                 <div class="disp-meta">
-                  <span class="mono" style="color:var(--gray-dark);">#{{ k.id_disposition }}</span>
-                  <span class="tag tag--terra">Exception (parent #{{ k.id_disposition_parente }})</span>
+                  <span class="tag tag--terra">Exception</span>
                   @if (k.article) {
                     <span class="tag tag--primary">{{ k.article }}</span>
                   }
-                  <span class="tag tag--info">{{ k.type_portee }}</span>
                   <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
                   <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
-                  @if (!store.dispFilterTexteId() && texteName(k.id_texte); as kTName) {
-                    <span class="muted">· {{ kTName }}</span>
-                  }
                 </div>
 
                 @if (k.verbatim) {
                   <div class="disp-verbatim">« {{ k.verbatim }} »</div>
                 }
 
-                @if (k.attributs.length > 0 || k.zones.length > 0) {
-                  <div class="disp-meta" style="margin-top:6px;">
+                @if (k.zones.length > 0) {
+                  <div class="disp-zones">
+                    @for (z of k.zones; track z.id_zone) {
+                      <span class="tag tag--zone">
+                        <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                        {{ z.nom_zone }}
+                      </span>
+                    }
+                  </div>
+                }
+
+                @if (k.attributs.length > 0) {
+                  <div class="disp-attributs">
                     @for (a of k.attributs; track a.code) {
                       <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                    }
-                    @for (z of k.zones; track z.id_zone) {
-                      <span class="tag">{{ z.nom_zone }}</span>
                     }
                   </div>
                 }
@@ -240,14 +774,23 @@
                 }
               </div>
 
-              @if (k.can_edit) {
-                <div class="disp-actions">
+              <div class="disp-actions">
+                <button
+                  type="button"
+                  class="btn-icon-only"
+                  title="Afficher uniquement cette exception"
+                  aria-label="Afficher uniquement cette exception"
+                  (click)="focusDisposition(k)"
+                >
+                  <i class="fi fi-rr-eye" aria-hidden="true"></i>
+                </button>
+                @if (k.can_edit && !lockedSig() && !k.is_locked) {
                   <button
                     type="button"
                     class="btn-icon-only"
                     title="Modifier la disposition"
                     aria-label="Modifier la disposition"
-                    (click)="openModal({ disposition: k })"
+                    (click)="openForm({ disposition: k })"
                   >
                     <i class="fi fi-rr-pencil" aria-hidden="true"></i>
                   </button>
@@ -260,21 +803,185 @@
                   >
                     <i class="fi fi-rr-trash" aria-hidden="true"></i>
                   </button>
-                </div>
-              }
+                }
+              </div>
             </div>
           }
         </div>
       }
     }
   </div>
-</div>
 
-@if (modalContext(); as ctx) {
-  <app-disposition-modal
-    [context]="ctx"
-    [defaultTexteId]="store.dispFilterTexteId()"
-    (closed)="closeModal()"
-    (saved)="onModalSaved($event)"
-  />
+  @if (canEditScoped()) {
+    <div class="disp-list-footer">
+      <button
+        type="button"
+        class="btn btn-primary"
+        (click)="openForm({})"
+      >
+        <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+        <span>Ajouter une disposition</span>
+      </button>
+    </div>
+  }
+  }
+
+  <!-- Fin de chaîne : bascule vers la synthèse pour relecture et validation -->
+  @if (scopedTexteIdSig() !== null && activeTexte(); as activeT) {
+    @if (canEditScoped()) {
+      <div class="integration-validation-card">
+        <div class="integration-validation-card__body">
+          <div class="integration-validation-card__head">
+            <i class="fi fi-rr-comment-info" aria-hidden="true"></i>
+            <div>
+              <h3>Saisie terminée ? Passez sur la synthèse pour valider</h3>
+              <p>
+                <strong>#{{ activeT.id_texte }} — {{ activeT.nom_reglementation }}</strong>
+                · {{ activeT.nb_zones }} zone(s) · {{ activeT.nb_dispositions }} disposition(s)
+              </p>
+            </div>
+          </div>
+          <p class="integration-validation-card__hint">
+            La page Vue d'ensemble (Synthèse) regroupe le texte, ses zones sur la carte et l'ensemble des dispositions pour vérification finale avant validation.
+          </p>
+        </div>
+        <div class="integration-validation-card__actions">
+          <button
+            type="button"
+            class="btn btn-primary"
+            (click)="validateDispositionsAndContinue()"
+          >
+            <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+            <span>Valider les dispositions et voir la synthèse</span>
+            <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+          </button>
+        </div>
+      </div>
+    }
+  } @else if (activeTexte(); as activeT) {
+    <div
+      class="integration-validation-card"
+      [class.integration-validation-card--done]="!!activeT.date_validation"
+      [class.integration-validation-card--incomplete]="!activeT.date_validation && !store.canValidateTexte(activeT)"
+    >
+      <div class="integration-validation-card__body">
+        <div class="integration-validation-card__head">
+          <i
+            class="fi"
+            [class.fi-rr-check-circle]="!!activeT.date_validation"
+            [class.fi-rr-file-check]="!activeT.date_validation"
+            aria-hidden="true"
+          ></i>
+          <div>
+            <h3>
+              @if (activeT.date_validation) {
+                Intégration du texte validée dans CICADA
+              } @else {
+                Finaliser l'intégration du texte dans CICADA
+              }
+            </h3>
+            <p>
+              <strong>#{{ activeT.id_texte }} — {{ activeT.nom_reglementation }}</strong>
+              · {{ activeT.nb_zones }} zone(s) · {{ activeT.nb_dispositions }} disposition(s)
+            </p>
+          </div>
+        </div>
+
+        @if (activeT.date_validation) {
+          <div class="integration-validation-card__meta">
+            <app-tag-badge
+              variant="success"
+              icon="fi-rr-check"
+              [label]="'Validé le ' + ui.formatDate(activeT.date_validation)"
+            />
+            @if (activeT.validateur) {
+              <span class="muted">Validateur : <strong>{{ activeT.validateur }}</strong></span>
+            }
+          </div>
+        } @else {
+          @if (store.getTexteValidationBlockerMessage(activeT); as blocker) {
+            <p class="integration-validation-card__warning">
+              {{ blocker }}
+            </p>
+          } @else {
+            <p class="integration-validation-card__hint">
+              Une fois le texte, ses zones géographiques et l'ensemble de ses dispositions saisis, cliquez sur « Valider l'intégration du texte » pour enregistrer la date de validation dans CICADA.
+            </p>
+          }
+        }
+      </div>
+
+      @if (activeT.can_edit) {
+        <div class="integration-validation-card__actions">
+          @if (!activeT.date_validation) {
+            <button
+              type="button"
+              class="btn btn-primary"
+              [disabled]="store.validatingTexteId() === activeT.id_texte || !store.canValidateTexte(activeT)"
+              [title]="store.getTexteValidationBlockerMessage(activeT) || 'Valider l\'intégration du texte'"
+              (click)="store.validateTexteIntegration(activeT)"
+            >
+              <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+              <span>Valider l'intégration du texte</span>
+            </button>
+          } @else {
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              [disabled]="store.validatingTexteId() === activeT.id_texte || !store.canValidateTexte(activeT)"
+              [title]="store.getTexteValidationBlockerMessage(activeT) || 'Mettre à jour la validation'"
+              (click)="store.validateTexteIntegration(activeT)"
+            >
+              <i class="fi fi-rr-refresh" aria-hidden="true"></i>
+              <span>Mettre à jour la validation</span>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  } @else if (pendingValidationTextes().length > 0) {
+    <div class="integration-validation-card">
+      <div class="integration-validation-card__body" style="width:100%;">
+        <div class="integration-validation-card__head">
+          <i class="fi fi-rr-file-check" aria-hidden="true"></i>
+          <div>
+            <h3>Textes en attente de validation d'intégration ({{ pendingValidationTextes().length }})</h3>
+            <p>
+              Une fois la saisie complète (texte, zones et dispositions) terminée, validez l'intégration pour enregistrer la date de validation dans CICADA.
+            </p>
+          </div>
+        </div>
+
+        <div class="integration-validation-list">
+          @for (pt of pendingValidationTextes(); track pt.id_texte) {
+            @let ptBlocker = store.getTexteValidationBlockerMessage(pt);
+            <div class="integration-validation-list__row">
+              <div class="integration-validation-list__info">
+                <strong>#{{ pt.id_texte }} — {{ pt.nom_reglementation }}</strong>
+                <span class="muted">
+                  {{ pt.nb_zones }} zone(s) · {{ pt.nb_dispositions }} disposition(s)
+                </span>
+                @if (ptBlocker) {
+                  <span class="integration-validation-card__warning">
+                    {{ ptBlocker }}
+                  </span>
+                }
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                [disabled]="store.validatingTexteId() === pt.id_texte || !store.canValidateTexte(pt)"
+                [title]="ptBlocker || 'Valider l\'intégration du texte'"
+                (click)="store.validateTexteIntegration(pt)"
+              >
+                <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+                <span>Valider l'intégration du texte</span>
+              </button>
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  }
+</div>
 }

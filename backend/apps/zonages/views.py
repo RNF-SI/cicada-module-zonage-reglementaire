@@ -5,6 +5,8 @@ Lecture publique pour tous les utilisateurs ; écriture contrôlée par rôle r�
 from __future__ import annotations
 
 import base64
+from datetime import date
+import hmac
 import html
 import json
 import mimetypes
@@ -24,14 +26,63 @@ from apps.core.http_utils import (
     parse_int_list,
     sanitize_filename,
 )
-from apps.referentiel import ACTIVITES_BY_CODE, get_referentiel_payload
+from apps.referentiel import (
+    ACTIVITES_BY_CODE,
+    export_cicada_referentiel_csv,
+    get_referentiel_payload,
+    list_cicada_referentiels,
+)
 from config import settings
 
 from . import geo_utils, repository, seed, services_export
 
 LOCK = threading.Lock()
 VALID_THEMES = frozenset({'primary', 'terra-cotta', 'salmon', 'yellow'})
+VALID_TYPES_PORTEE = frozenset({'Activité', 'Thème', 'Texte'})
 RE_SAFE_ICON = re.compile(r'^fi-rr-[a-z0-9-]+$')
+RE_SAFE_ORIGIN_HOST = re.compile(r'^[a-z0-9.\[\]:-]+$')
+
+
+def _normalize_origin(raw: str | None) -> str:
+    """Valide et normalise une origine Web canonique `scheme://host[:port]` (RFC 6454)."""
+    val = str(raw or '').strip()
+    if not val:
+        return ''
+    parsed = urlparse(val)
+    scheme = (parsed.scheme or '').lower()
+    host = (parsed.hostname or '').lower()
+    if (
+        scheme not in ('http', 'https')
+        or not host
+        or not RE_SAFE_ORIGIN_HOST.match(host)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in ('', '/')
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        return ''
+    try:
+        port = parsed.port
+    except ValueError:
+        return ''
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
+    default_port = 443 if scheme == 'https' else 80
+    if port and port != default_port:
+        return f'{scheme}://{host}:{port}'
+    return f'{scheme}://{host}'
+
+
+def _clean_http_url(val: Any, max_len: int = 500) -> str:
+    cleaned = clean_str(val, max_len)
+    if not cleaned:
+        return ''
+    parsed = urlparse(cleaned)
+    if (parsed.scheme or '').lower() not in ('http', 'https') or not parsed.netloc:
+        raise ValueError("L'URL du texte doit commencer par http:// ou https://.")
+    return cleaned
 
 
 class ZonagesHandler(BaseHTTPRequestHandler):
@@ -64,15 +115,33 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         extra_headers: dict[str, str] | None = None,
     ) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
-        self._send_bytes(raw, 'application/json; charset=utf-8', code=code, extra_headers=extra_headers)
+        headers = {'Cache-Control': 'no-store'}
+        if extra_headers:
+            headers.update(extra_headers)
+        self._send_bytes(raw, 'application/json; charset=utf-8', code=code, extra_headers=headers)
 
-    def _read_json_body(self) -> dict[str, Any]:
+    def _max_upload_mb(self) -> int:
+        raw = (self.headers.get('X-Cicada-Max-Upload-MB') or '').strip()
+        if raw.isdigit() and int(raw) >= 1:
+            return min(int(raw), settings.MAX_UPLOAD_MB_CEILING)
+        return settings.DEFAULT_MAX_UPLOAD_MB
+
+    def _max_upload_bytes(self) -> int:
+        return self._max_upload_mb() * 1024 * 1024
+
+    def _read_raw_body(self) -> bytes:
         length = int(self.headers.get('Content-Length', '0') or '0')
         if length <= 0:
+            return b''
+        limit_mb = self._max_upload_mb()
+        if length > limit_mb * 1024 * 1024:
+            raise ValueError(f'Corps de requête trop volumineux (max {limit_mb} Mo).')
+        return self.rfile.read(length)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        raw = self._read_raw_body()
+        if not raw:
             return {}
-        if length > settings.MAX_BODY_BYTES:
-            raise ValueError('Corps de requête trop volumineux (max 15 Mo).')
-        raw = self.rfile.read(length)
         data = json.loads(raw.decode('utf-8'))
         if not isinstance(data, dict):
             raise ValueError('Un objet JSON est attendu.')
@@ -80,6 +149,23 @@ class ZonagesHandler(BaseHTTPRequestHandler):
 
     def _cicada_user_name(self) -> str:
         return (self.headers.get('X-Cicada-User-Name') or '').strip()
+
+    def _cicada_host_origin(self) -> str:
+        return _normalize_origin(self.headers.get('X-Cicada-Host-Origin'))
+
+    def _require_internal_secret(self) -> bool:
+        expected = getattr(settings, 'CICADA_INTERNAL_SECRET', '')
+        if not expected:
+            return True
+        provided = (self.headers.get('X-Cicada-Internal-Secret') or '').strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            self.close_connection = True
+            self._send_json(
+                {'detail': 'Appel refusé : jeton interne du proxy CICADA absent ou invalide.'},
+                code=403,
+            )
+            return False
+        return True
 
     def _resolve_user(self) -> dict[str, Any]:
         return access.resolve_user(self.headers)
@@ -115,7 +201,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         if not row:
             return False
         sc = scope if scope is not None else access.compute_write_scope(conn, user)
-        if not access.get_texte_edit_source(sc, user, row):
+        sids = access.get_texte_site_ids(conn, tid, row.get('id_site'))
+        if not access.get_texte_edit_source(sc, user, row, site_ids=sids):
             self._send_json(
                 {
                     'detail': (
@@ -159,6 +246,63 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _check_texte_not_locked(self, conn: Any, tid: int) -> bool:
+        row = conn.execute(
+            'SELECT nom_reglementation, date_validation FROM t_texte WHERE id_texte = %s',
+            (tid,),
+        ).fetchone()
+        if row and (row.get('date_validation') or '').strip():
+            self._send_json(
+                {
+                    'detail': (
+                        "Ce texte réglementaire est validé et verrouillé en lecture seule. "
+                        "Cliquez sur « Modifier ce texte » pour le repasser en cours d'intégration."
+                    )
+                },
+                code=409,
+            )
+            return False
+        return True
+
+    def _check_zone_not_locked(
+        self,
+        conn: Any,
+        zid: int,
+        extra_texte_ids: list[int] | None = None,
+    ) -> bool:
+        locked_rows = conn.execute(
+            "SELECT t.id_texte, t.nom_reglementation "
+            "FROM t_texte t "
+            "JOIN cor_texte_zone tz ON tz.id_texte = t.id_texte "
+            "WHERE tz.id_zone = %s AND COALESCE(TRIM(t.date_validation), '') <> '' "
+            "ORDER BY t.id_texte",
+            (zid,),
+        ).fetchall()
+        locked_names = [str(r.get('nom_reglementation') or f"#{r['id_texte']}") for r in locked_rows]
+        if extra_texte_ids:
+            for tid in extra_texte_ids:
+                trow = conn.execute(
+                    'SELECT nom_reglementation, date_validation FROM t_texte WHERE id_texte = %s',
+                    (tid,),
+                ).fetchone()
+                if trow and (trow.get('date_validation') or '').strip():
+                    name = str(trow.get('nom_reglementation') or f'#{tid}')
+                    if name not in locked_names:
+                        locked_names.append(name)
+        if locked_names:
+            joined = ', '.join(f'« {n} »' for n in locked_names)
+            self._send_json(
+                {
+                    'detail': (
+                        f"Cette zone est rattachée à un texte validé verrouillé en lecture seule ({joined}). "
+                        "Repassez ce texte en cours d'intégration avant de modifier ou supprimer la zone."
+                    )
+                },
+                code=409,
+            )
+            return False
+        return True
+
     def _serve_index(self, qs: dict[str, list[str]]) -> None:
         target = (settings.FRONTEND_DIR / 'index.html').resolve()
         if not target.is_file():
@@ -171,10 +315,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         name = ((qs.get('name') or [''])[0] or '').strip()[:100]
         if name:
             safe_name = html.escape(name, quote=True)
-            content = content.replace(
-                '<title>Zonages réglementaires — CICADA</title>',
-                f'<title>{safe_name} — CICADA</title>',
-                1,
+            content = re.sub(
+                r'<title>[^<]*</title>',
+                lambda _: f'<title>{safe_name} · CICADA</title>',
+                content,
+                count=1,
             ).replace(
                 'id="breadcrumb-root-label">Zonages réglementaires</span>',
                 f'id="breadcrumb-root-label">{safe_name}</span>',
@@ -191,7 +336,23 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 f'class="fi {icon}" id="hero-subtitle-icon"',
                 1,
             )
-        self._send_bytes(content.encode('utf-8'), 'text/html; charset=utf-8', code=200)
+        host_origin = self._cicada_host_origin()
+        safe_origin = html.escape(host_origin, quote=True) if host_origin else ''
+        meta_tag = f'<meta name="cicada-host-origin" content="{safe_origin}" />'
+        content, replaced = re.subn(
+            r'<meta\s+name="cicada-host-origin"\s+content="[^"]*"\s*/?>',
+            meta_tag,
+            content,
+            count=1,
+        )
+        if not replaced and '</head>' in content:
+            content = content.replace('</head>', f'  {meta_tag}\n</head>', 1)
+        self._send_bytes(
+            content.encode('utf-8'),
+            'text/html; charset=utf-8',
+            code=200,
+            extra_headers={'Cache-Control': 'no-store'},
+        )
 
     def _serve_static(self, rel_path: str) -> None:
         clean = unquote(rel_path).lstrip('/')
@@ -227,7 +388,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             target.read_bytes(),
             ctype or 'application/octet-stream',
             code=200,
-            extra_headers={'Content-Disposition': f'attachment; filename="{clean}"'},
+            extra_headers={
+                'Content-Disposition': f'attachment; filename="{clean}"',
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+            },
         )
 
     def do_HEAD(self) -> None:
@@ -251,6 +416,9 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 self._send_json({'status': 'error', 'detail': str(exc)}, code=503)
             return
 
+        if not self._require_internal_secret():
+            return
+
         if path.startswith('/_cicada/resources/'):
             if self.headers.get('X-Cicada-Internal-Call') != '1':
                 self._send_json(
@@ -265,6 +433,43 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 self._send_json({'detail': 'Ressource introuvable.'}, code=404)
                 return
             self._send_json(meta, code=200)
+            return
+
+        if path in ('/_cicada/referentiels', '/_cicada/referentiels/'):
+            if self.headers.get('X-Cicada-Internal-Call') != '1':
+                self._send_json(
+                    {'detail': 'Endpoint interne réservé au noyau CICADA.'},
+                    code=403,
+                )
+                return
+            self._send_json({'referentiels': list_cicada_referentiels()}, code=200)
+            return
+
+        if path.startswith('/_cicada/referentiels/') and (
+            path.endswith('/csv') or path.endswith('/csv/')
+        ):
+            if self.headers.get('X-Cicada-Internal-Call') != '1':
+                self._send_json(
+                    {'detail': 'Endpoint interne réservé au noyau CICADA.'},
+                    code=403,
+                )
+                return
+            trimmed = path[len('/_cicada/referentiels/'):].rstrip('/')
+            ref_code = unquote(trimmed[:-len('/csv')]).strip()
+            exported = export_cicada_referentiel_csv(ref_code)
+            if exported is None:
+                self._send_json({'detail': 'Référentiel introuvable.'}, code=404)
+                return
+            raw_csv, filename = exported
+            self._send_bytes(
+                raw_csv,
+                'text/csv; charset=utf-8',
+                code=200,
+                extra_headers={
+                    'Cache-Control': 'no-store',
+                    'Content-Disposition': f'attachment; filename="{filename}"',
+                },
+            )
             return
 
         if path == '/':
@@ -315,6 +520,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({
                 'module_code': self.headers.get('X-Cicada-Module-Code', settings.MODULE_CODE),
                 'base_path': self.headers.get('X-Cicada-Base-Path', settings.BASE_PATH),
+                'host_origin': self._cicada_host_origin(),
+                'max_upload_mb': self._max_upload_mb(),
                 'user_id': str(user['id_role']) if user.get('id_role') is not None else '',
                 'user_name': user.get('full_name') or self._cicada_user_name() or 'Utilisateur local',
                 'role_level': user.get('role_level') or '',
@@ -381,7 +588,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 if not row:
                     return
                 scope = access.compute_write_scope(conn, user)
-                edit_src = access.get_texte_edit_source(scope, user, row)
+                sids = access.get_texte_site_ids(conn, tid, row.get('id_site'))
+                edit_src = access.get_texte_edit_source(scope, user, row, site_ids=sids)
                 item = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
             if not item:
                 self._send_json({'detail': 'Texte introuvable.'}, code=404)
@@ -436,37 +644,123 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'items': items})
             return
 
-        if path == '/api/export/json':
-            with LOCK, db.get_conn() as conn:
-                payload = services_export.build_json_export(conn)
-            self._send_json(
-                payload,
-                extra_headers={
-                    'Content-Disposition': 'attachment; filename="zonages_reglementaires_standard.json"'
-                },
-            )
-            return
-
-        if path == '/api/export/csv':
+        if path in (
+            '/api/export/json',
+            '/api/export/csv',
+            '/api/export/zones-csv',
+            '/api/export/geojson',
+            '/api/export/kml',
+            '/api/export/docx',
+        ):
             id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
-            with LOCK, db.get_conn() as conn:
-                raw = services_export.build_csv_export_bytes(conn, id_texte=id_texte)
-            self._send_bytes(
-                raw,
-                'text/csv; charset=utf-8',
-                extra_headers={'Content-Disposition': 'attachment; filename="dispositions_reglementaires.csv"'},
-            )
-            return
+            id_zone = clean_int_or_none((qs.get('id_zone') or [None])[0])
+            scope_suffix = ''
+            if id_texte is not None:
+                scope_suffix += f'_texte_{id_texte}'
+            if id_zone is not None:
+                scope_suffix += f'_zone_{id_zone}'
 
-        if path == '/api/export/geojson':
-            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
-            with LOCK, db.get_conn() as conn:
-                fc = services_export.build_geojson_export(conn, id_texte=id_texte)
-            self._send_json(
-                fc,
-                extra_headers={'Content-Disposition': 'attachment; filename="zones_reglementaires.geojson"'},
-            )
-            return
+            if path == '/api/export/json':
+                with LOCK, db.get_conn() as conn:
+                    payload = services_export.build_json_export(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = (
+                    f'zonage{scope_suffix}_standard.json'
+                    if scope_suffix
+                    else 'zonages_reglementaires_standard.json'
+                )
+                self._send_json(
+                    payload,
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/csv':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_export.build_csv_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'dispositions_reglementaires{scope_suffix}.csv'
+                self._send_bytes(
+                    raw,
+                    'text/csv; charset=utf-8',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/zones-csv':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_export.build_zones_csv_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'zones_reglementaires{scope_suffix}.csv'
+                self._send_bytes(
+                    raw,
+                    'text/csv; charset=utf-8',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/geojson':
+                with LOCK, db.get_conn() as conn:
+                    fc = services_export.build_geojson_export(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'zones_reglementaires{scope_suffix}.geojson'
+                self._send_json(
+                    fc,
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/kml':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_export.build_kml_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'zones_reglementaires{scope_suffix}.kml'
+                self._send_bytes(
+                    raw,
+                    'application/vnd.google-earth.kml+xml; charset=utf-8',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/docx':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_export.build_fiche_docx_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'fiche_zonage{scope_suffix}.docx'
+                self._send_bytes(
+                    raw,
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
 
         if not path.startswith('/api/') and not path.startswith('/_cicada/'):
             rel = unquote(path).lstrip('/')
@@ -484,7 +778,26 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         self._send_json({'detail': 'Ressource introuvable.'}, code=404)
 
     def do_POST(self) -> None:
-        path = urlparse(self.path).path.rstrip('/')
+        if not self._require_internal_secret():
+            return
+        parsed = urlparse(self.path)
+        path = parsed.path.rstrip('/')
+        content_type = (self.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+
+        m_doc = re.fullmatch(r'/api/textes/(\d+)/document', path)
+        if m_doc and content_type != 'application/json':
+            user = self._resolve_user()
+            qs = parse_qs(parsed.query)
+            filename = clean_str((qs.get('filename') or [''])[0], 180)
+            try:
+                raw = self._read_raw_body()
+            except ValueError as exc:
+                self.close_connection = True
+                self._send_json({'detail': str(exc)}, code=413)
+                return
+            self._save_texte_document_bytes(int(m_doc.group(1)), filename, raw, user)
+            return
+
         try:
             data = self._read_json_body()
         except ValueError as exc:
@@ -506,9 +819,23 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._create_texte(data, user)
             return
 
-        m_doc = re.fullmatch(r'/api/textes/(\d+)/document', path)
         if m_doc:
             self._upload_texte_document(int(m_doc.group(1)), data, user)
+            return
+
+        m_val = re.fullmatch(r'/api/textes/(\d+)/validate', path)
+        if m_val:
+            self._validate_texte(int(m_val.group(1)), user)
+            return
+
+        m_unval = re.fullmatch(r'/api/textes/(\d+)/unvalidate', path)
+        if m_unval:
+            self._unvalidate_texte(int(m_unval.group(1)), user)
+            return
+
+        m_cover = re.fullmatch(r'/api/textes/(\d+)/cover-sites', path)
+        if m_cover:
+            self._cover_texte_sites(int(m_cover.group(1)), data, user)
             return
 
         m_tz = re.fullmatch(r'/api/textes/(\d+)/zones', path)
@@ -527,6 +854,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         self._send_json({'detail': 'Ressource introuvable.'}, code=404)
 
     def do_PUT(self) -> None:
+        if not self._require_internal_secret():
+            return
         path = urlparse(self.path).path.rstrip('/')
         try:
             data = self._read_json_body()
@@ -554,6 +883,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         self._send_json({'detail': 'Ressource introuvable.'}, code=404)
 
     def do_DELETE(self) -> None:
+        if not self._require_internal_secret():
+            return
         path = urlparse(self.path).path.rstrip('/')
         user = self._resolve_user()
 
@@ -563,6 +894,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             with LOCK, db.get_conn() as conn:
                 scope = access.compute_write_scope(conn, user)
                 if not self._check_texte_write(conn, user, tid, scope=scope):
+                    return
+                if not self._check_texte_not_locked(conn, tid):
                     return
                 conn.execute('DELETE FROM cor_texte_zone WHERE id_texte = %s AND id_zone = %s', (tid, zid))
             self._send_bytes(b'', 'text/plain', code=204)
@@ -575,6 +908,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 scope = access.compute_write_scope(conn, user)
                 if not self._check_texte_write(conn, user, tid, scope=scope):
                     return
+                if not self._check_texte_not_locked(conn, tid):
+                    return
                 conn.execute('DELETE FROM t_texte WHERE id_texte = %s', (tid,))
             self._send_bytes(b'', 'text/plain', code=204)
             return
@@ -585,6 +920,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             with LOCK, db.get_conn() as conn:
                 scope = access.compute_write_scope(conn, user)
                 if not self._check_zone_write(conn, user, zid, scope=scope, require_all_textes=True):
+                    return
+                if not self._check_zone_not_locked(conn, zid):
                     return
                 conn.execute('DELETE FROM t_zone WHERE id_zone = %s', (zid,))
             self._send_bytes(b'', 'text/plain', code=204)
@@ -601,6 +938,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 scope = access.compute_write_scope(conn, user)
                 if not self._check_texte_write(conn, user, int(disp['id_texte']), scope=scope):
                     return
+                if not self._check_texte_not_locked(conn, int(disp['id_texte'])):
+                    return
                 conn.execute('DELETE FROM t_disposition WHERE id_disposition = %s', (did,))
             self._send_bytes(b'', 'text/plain', code=204)
             return
@@ -608,6 +947,87 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         self._send_json({'detail': 'Ressource introuvable.'}, code=404)
 
     # --- Handlers métier ---
+
+    @staticmethod
+    def _extract_texte_site_ids(data: dict[str, Any]) -> list[int]:
+        if 'site_ids' in data and isinstance(data['site_ids'], list):
+            return parse_int_list(data['site_ids'])
+        single_sid = clean_int_or_none(data.get('id_site'))
+        return [single_sid] if single_sid is not None else []
+
+    @staticmethod
+    def _ensure_full_site_zones(
+        conn: Any,
+        tid: int,
+        site_ids: list[int],
+        user: dict[str, Any],
+        fallback_site_geoms: Any = None,
+    ) -> int:
+        """
+        Crée et associe automatiquement une zone par site rattaché si le texte couvre
+        l'intégralité du périmètre du/des site(s), sans dupliquer une zone déjà présente.
+        """
+        if not site_ids:
+            return 0
+        existing_rows = conn.execute(
+            'SELECT z.source_site_id FROM t_zone z '
+            'JOIN cor_texte_zone tz ON tz.id_zone = z.id_zone '
+            'WHERE tz.id_texte = %s AND z.source_site_id IS NOT NULL',
+            (tid,),
+        ).fetchall()
+        covered_sids = {
+            int(r['source_site_id'])
+            for r in existing_rows
+            if clean_int_or_none(r.get('source_site_id')) is not None
+        }
+        missing_sids = [sid for sid in site_ids if sid not in covered_sids]
+        if not missing_sids:
+            return 0
+
+        sql_sites = access.get_cicada_sites_by_ids_ro(conn, missing_sids, include_geom=True)
+        site_names = access.get_site_names_map(conn, set(missing_sids))
+        fb_map = fallback_site_geoms if isinstance(fallback_site_geoms, dict) else {}
+
+        created_count = 0
+        for sid in missing_sids:
+            info = sql_sites.get(sid) or {}
+            fb = fb_map.get(str(sid)) or fb_map.get(sid) or {}
+            if not isinstance(fb, dict):
+                fb = {}
+            site_name = (
+                clean_str(info.get('nom_site'), 200)
+                or clean_str(site_names.get(sid), 200)
+                or clean_str(fb.get('nom_site'), 200)
+                or f'Site #{sid}'
+            )
+            raw_geom = info.get('geom') if info.get('geom') is not None else fb.get('geom')
+            geom_str: str | None = None
+            if raw_geom:
+                try:
+                    geom_str = geo_utils.validate_wgs84_geojson(raw_geom)
+                except ValueError:
+                    geom_str = None
+
+            nom_zone = clean_str(f'Périmètre complet — {site_name}', 250)
+            desc = clean_str(f'Périmètre intégral du site « {site_name} »', 3000)
+            if geom_str:
+                zid = conn.execute(
+                    'INSERT INTO t_zone (nom_zone, description, geom, source_site_id, created_by_id) '
+                    'VALUES (%s, %s, ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), %s, %s) RETURNING id_zone',
+                    (nom_zone, desc, geom_str, sid, user.get('id_role')),
+                ).fetchone()['id_zone']
+            else:
+                zid = conn.execute(
+                    'INSERT INTO t_zone (nom_zone, description, geom, source_site_id, created_by_id) '
+                    'VALUES (%s, %s, NULL, %s, %s) RETURNING id_zone',
+                    (nom_zone, desc, sid, user.get('id_role')),
+                ).fetchone()['id_zone']
+            conn.execute(
+                'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                (tid, zid),
+            )
+            created_count += 1
+        return created_count
 
     def _create_texte(self, data: dict[str, Any], user: dict[str, Any]) -> None:
         nom = clean_str(data.get('nom_reglementation'), 300)
@@ -619,10 +1039,17 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             )
             return
 
-        id_site = clean_int_or_none(data.get('id_site'))
+        site_ids = self._extract_texte_site_ids(data)
+        id_site = site_ids[0] if site_ids else None
+        couvre_site_entier = bool(data.get('couvre_site_entier', False))
         permanent = bool(data.get('permanent_temporaire', True))
         date_fin = '' if permanent else clean_str(data.get('date_fin'), 30)
         auteur = clean_str(data.get('auteur_saisie'), 200) or user.get('full_name') or self._cicada_user_name() or 'Utilisateur CICADA'
+        try:
+            url_texte = _clean_http_url(data.get('url'), 500)
+        except ValueError as exc:
+            self._send_json({'detail': str(exc)}, code=400)
+            return
 
         with LOCK, db.get_conn() as conn:
             scope = access.compute_write_scope(conn, user)
@@ -637,14 +1064,20 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     code=403,
                 )
                 return
-            if not access.user_can_create_texte_for_site(scope, id_site):
-                detail = (
-                    "Vous devez rattacher le texte à un site CICADA sur lequel vous disposez d'un droit d'édition."
-                    if id_site is None
-                    else "Vous ne disposez pas des droits d'édition sur ce site CICADA."
-                )
-                self._send_json({'detail': detail}, code=403)
-                return
+            if not scope['has_global_write']:
+                if not site_ids:
+                    self._send_json(
+                        {'detail': "Vous devez rattacher le texte à au moins un site CICADA sur lequel vous disposez d'un droit d'édition."},
+                        code=403,
+                    )
+                    return
+                for sid in site_ids:
+                    if not access.user_can_create_texte_for_site(scope, sid):
+                        self._send_json(
+                            {'detail': "Vous ne disposez pas des droits d'édition sur un ou plusieurs sites CICADA sélectionnés."},
+                            code=403,
+                        )
+                        return
 
             id_modifie = clean_int_or_none(data.get('id_texte_modifie'))
             if id_modifie is not None:
@@ -662,8 +1095,9 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     id_site, type_reglementation, nom_reglementation, type_texte, titre_texte,
                     ref, url, document, autorite, statut_texte, permanent_temporaire,
                     date_signature, date_publication, date_entree_vigueur, date_fin, periode,
-                    id_texte_modifie, auteur_saisie, date_validation, validateur, created_by_id
-                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    id_texte_modifie, auteur_saisie, date_validation, validateur,
+                    couvre_site_entier, created_by_id
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 RETURNING id_texte
                 """,
                 (
@@ -673,7 +1107,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('type_texte'), 200),
                     titre,
                     clean_str(data.get('ref'), 150),
-                    clean_str(data.get('url'), 500),
+                    url_texte,
                     clean_str(data.get('document'), 300),
                     clean_str(data.get('autorite'), 300),
                     clean_str(data.get('statut_texte'), 100) or 'En vigueur',
@@ -685,20 +1119,35 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('periode'), 400),
                     id_modifie,
                     auteur,
-                    clean_str(data.get('date_validation'), 30),
-                    clean_str(data.get('validateur'), 200),
+                    '',
+                    '',
+                    couvre_site_entier,
                     user.get('id_role'),
                 ),
             ).fetchone()['id_texte']
+            for sid in site_ids:
+                conn.execute(
+                    'INSERT INTO cor_texte_site (id_texte, id_site) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                    (tid, sid),
+                )
             for zid in zone_ids:
                 conn.execute(
                     'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
                     (tid, zid),
                 )
+            if couvre_site_entier and site_ids:
+                self._ensure_full_site_zones(
+                    conn,
+                    tid,
+                    site_ids,
+                    user,
+                    fallback_site_geoms=data.get('site_geoms'),
+                )
             edit_src = access.get_texte_edit_source(
                 scope,
                 user,
                 {'id_site': id_site, 'created_by_id': user.get('id_role')},
+                site_ids=site_ids,
             ) or 'owner'
             created = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
 
@@ -720,26 +1169,54 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         if id_modifie == tid:
             self._send_json({'detail': 'Un texte ne peut pas se modifier lui-même.'}, code=400)
             return
+        try:
+            url_texte = _clean_http_url(data.get('url'), 500)
+        except ValueError as exc:
+            self._send_json({'detail': str(exc)}, code=400)
+            return
 
         with LOCK, db.get_conn() as conn:
             scope = access.compute_write_scope(conn, user)
             if not self._check_texte_write(conn, user, tid, scope=scope):
                 return
-            existing = conn.execute('SELECT document, id_site, created_by_id FROM t_texte WHERE id_texte = %s', (tid,)).fetchone()
+            if not self._check_texte_not_locked(conn, tid):
+                return
+            existing = conn.execute(
+                'SELECT document, id_site, created_by_id, couvre_site_entier FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
             if not existing:
                 self._send_json({'detail': 'Texte introuvable.'}, code=404)
                 return
 
-            new_site = clean_int_or_none(data.get('id_site'))
-            if new_site != existing.get('id_site') and not scope['has_global_write']:
-                if not access.user_can_create_texte_for_site(scope, new_site):
-                    detail = (
-                        "Vous ne pouvez pas détacher ce texte d'un site CICADA."
-                        if new_site is None
-                        else "Vous ne pouvez rattacher un texte qu'à un site CICADA sur lequel vous avez les droits d'édition."
+            existing_site_ids = access.get_texte_site_ids(conn, tid, existing.get('id_site'))
+            if 'site_ids' in data or 'id_site' in data:
+                new_site_ids = self._extract_texte_site_ids(data)
+            else:
+                new_site_ids = existing_site_ids
+
+            if set(new_site_ids) != set(existing_site_ids) and not scope['has_global_write']:
+                if not new_site_ids:
+                    self._send_json(
+                        {'detail': "Vous ne pouvez pas détacher ce texte de tous les sites CICADA."},
+                        code=403,
                     )
-                    self._send_json({'detail': detail}, code=403)
                     return
+                added_sids = set(new_site_ids) - set(existing_site_ids)
+                for sid in added_sids:
+                    if not access.user_can_create_texte_for_site(scope, sid):
+                        self._send_json(
+                            {'detail': "Vous ne pouvez rattacher un texte qu'à des sites CICADA sur lesquels vous avez les droits d'édition."},
+                            code=403,
+                        )
+                        return
+
+            new_site = new_site_ids[0] if new_site_ids else None
+            couvre_site_entier = (
+                bool(data.get('couvre_site_entier'))
+                if 'couvre_site_entier' in data
+                else bool(existing.get('couvre_site_entier', False))
+            )
 
             if id_modifie is not None and not self._check_texte_exists(conn, id_modifie):
                 return
@@ -752,7 +1229,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     titre_texte = %s, ref = %s, url = %s, document = %s, autorite = %s, statut_texte = %s,
                     permanent_temporaire = %s, date_signature = %s, date_publication = %s,
                     date_entree_vigueur = %s, date_fin = %s, periode = %s, id_texte_modifie = %s,
-                    auteur_saisie = %s, date_validation = %s, validateur = %s, updated_at = NOW()
+                    auteur_saisie = %s, couvre_site_entier = %s, updated_at = NOW()
                 WHERE id_texte = %s
                 """,
                 (
@@ -762,7 +1239,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('type_texte'), 200),
                     titre,
                     clean_str(data.get('ref'), 150),
-                    clean_str(data.get('url'), 500),
+                    url_texte,
                     document,
                     clean_str(data.get('autorite'), 300),
                     clean_str(data.get('statut_texte'), 100) or 'En vigueur',
@@ -774,11 +1251,16 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('periode'), 400),
                     id_modifie,
                     clean_str(data.get('auteur_saisie'), 200),
-                    clean_str(data.get('date_validation'), 30),
-                    clean_str(data.get('validateur'), 200),
+                    couvre_site_entier,
                     tid,
                 ),
             )
+            conn.execute('DELETE FROM cor_texte_site WHERE id_texte = %s', (tid,))
+            for sid in new_site_ids:
+                conn.execute(
+                    'INSERT INTO cor_texte_site (id_texte, id_site) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                    (tid, sid),
+                )
             if 'zone_ids' in data and isinstance(data['zone_ids'], list):
                 zids = parse_int_list(data['zone_ids'])
                 for zid in zids:
@@ -791,13 +1273,187 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
                         (tid, zid),
                     )
+            if couvre_site_entier and new_site_ids:
+                self._ensure_full_site_zones(
+                    conn,
+                    tid,
+                    new_site_ids,
+                    user,
+                    fallback_site_geoms=data.get('site_geoms'),
+                )
             edit_src = access.get_texte_edit_source(
                 scope,
                 user,
                 {'id_site': new_site, 'created_by_id': existing.get('created_by_id')},
+                site_ids=new_site_ids,
             )
             updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
 
+        self._send_json(updated)
+
+    def _cover_texte_sites(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            if not self._check_texte_not_locked(conn, tid):
+                return
+            existing = conn.execute(
+                'SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
+            if not existing:
+                self._send_json({'detail': 'Texte introuvable.'}, code=404)
+                return
+            site_ids = access.get_texte_site_ids(conn, tid, existing.get('id_site'))
+            if not site_ids:
+                self._send_json(
+                    {'detail': "Aucun site CICADA n'est rattaché à ce texte."},
+                    code=400,
+                )
+                return
+            requested_sids = parse_int_list(data.get('site_ids'))
+            target_sids = [sid for sid in requested_sids if sid in site_ids] if requested_sids else site_ids
+            if not target_sids:
+                target_sids = site_ids
+            conn.execute(
+                'UPDATE t_texte SET couvre_site_entier = TRUE, updated_at = NOW() WHERE id_texte = %s',
+                (tid,),
+            )
+            created_zones_count = self._ensure_full_site_zones(
+                conn,
+                tid,
+                target_sids,
+                user,
+                fallback_site_geoms=data.get('site_geoms'),
+            )
+            edit_src = access.get_texte_edit_source(scope, user, existing, site_ids=site_ids)
+            updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
+        if not updated:
+            self._send_json({'detail': 'Texte introuvable.'}, code=404)
+            return
+        self._send_json({'texte': updated, 'created_zones_count': created_zones_count})
+
+    def _get_texte_validation_missing(
+        self,
+        conn: Any,
+        existing: dict[str, Any],
+        tid: int,
+    ) -> list[str]:
+        missing: list[str] = []
+        has_texte = bool((existing.get('nom_reglementation') or '').strip()) and bool(
+            (existing.get('titre_texte') or '').strip()
+        )
+        if not has_texte:
+            missing.append('le texte (nom et titre)')
+
+        nb_zones = conn.execute(
+            'SELECT COUNT(*) AS n FROM cor_texte_zone tz '
+            'JOIN t_zone z ON z.id_zone = tz.id_zone '
+            'WHERE tz.id_texte = %s',
+            (tid,),
+        ).fetchone()['n']
+        if nb_zones < 1:
+            missing.append('au moins une zone géographique')
+
+        nb_dispositions = conn.execute(
+            'SELECT COUNT(*) AS n FROM t_disposition WHERE id_texte = %s',
+            (tid,),
+        ).fetchone()['n']
+        if nb_dispositions < 1:
+            missing.append('au moins une disposition réglementaire')
+
+        return missing
+
+    def _validate_texte(self, tid: int, user: dict[str, Any]) -> None:
+        validateur = clean_str(
+            user.get('full_name') or self._cicada_user_name() or 'Utilisateur CICADA',
+            200,
+        )
+        today_iso = date.today().isoformat()
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            existing = conn.execute(
+                'SELECT * FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
+            if not existing:
+                self._send_json({'detail': 'Texte introuvable.'}, code=404)
+                return
+            missing = self._get_texte_validation_missing(conn, existing, tid)
+            if missing:
+                if len(missing) == 1:
+                    missing_str = missing[0]
+                else:
+                    missing_str = f"{', '.join(missing[:-1])} et {missing[-1]}"
+                self._send_json(
+                    {
+                        'detail': (
+                            f'Impossible de valider ce zonage réglementaire : il manque {missing_str}.'
+                        ),
+                        'missing': missing,
+                    },
+                    code=400,
+                )
+                return
+            conn.execute(
+                'UPDATE t_texte SET date_validation = %s, validateur = %s, updated_at = NOW() WHERE id_texte = %s',
+                (today_iso, validateur, tid),
+            )
+            sids = access.get_texte_site_ids(conn, tid, existing.get('id_site'))
+            edit_src = access.get_texte_edit_source(scope, user, existing, site_ids=sids)
+            updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
+        self._send_json(updated)
+
+    def _unvalidate_texte(self, tid: int, user: dict[str, Any]) -> None:
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            existing = conn.execute(
+                'SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
+            if not existing:
+                self._send_json({'detail': 'Texte introuvable.'}, code=404)
+                return
+            conn.execute(
+                'UPDATE t_texte SET date_validation = %s, validateur = %s, updated_at = NOW() WHERE id_texte = %s',
+                ('', '', tid),
+            )
+            sids = access.get_texte_site_ids(conn, tid, existing.get('id_site'))
+            edit_src = access.get_texte_edit_source(scope, user, existing, site_ids=sids)
+            updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
+        self._send_json(updated)
+
+    def _save_texte_document_bytes(self, tid: int, filename: str, raw: bytes, user: dict[str, Any]) -> None:
+        if not filename or not raw:
+            self._send_json({'detail': 'Nom de fichier et contenu obligatoires.'}, code=400)
+            return
+        limit_mb = self._max_upload_mb()
+        if len(raw) > limit_mb * 1024 * 1024:
+            self._send_json({'detail': f'Fichier trop volumineux (max {limit_mb} Mo).'}, code=413)
+            return
+
+        safe_name = f'texte_{tid}_{sanitize_filename(filename)}'
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            if not self._check_texte_not_locked(conn, tid):
+                return
+            settings.DOCS_DIR.mkdir(parents=True, exist_ok=True)
+            (settings.DOCS_DIR / safe_name).write_bytes(raw)
+            conn.execute(
+                'UPDATE t_texte SET document = %s, updated_at = NOW() WHERE id_texte = %s',
+                (safe_name, tid),
+            )
+            row = conn.execute('SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s', (tid,)).fetchone()
+            sids = access.get_texte_site_ids(conn, tid, (row or {}).get('id_site'))
+            edit_src = access.get_texte_edit_source(scope, user, row or {}, site_ids=sids)
+            updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
         self._send_json(updated)
 
     def _upload_texte_document(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
@@ -811,25 +1467,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_json({'detail': 'Contenu base64 invalide.'}, code=400)
             return
-        if len(raw) > settings.MAX_DOCUMENT_BYTES:
-            self._send_json({'detail': 'Fichier trop volumineux (max 10 Mo).'}, code=400)
-            return
-
-        safe_name = f'texte_{tid}_{sanitize_filename(filename)}'
-        with LOCK, db.get_conn() as conn:
-            scope = access.compute_write_scope(conn, user)
-            if not self._check_texte_write(conn, user, tid, scope=scope):
-                return
-            settings.DOCS_DIR.mkdir(parents=True, exist_ok=True)
-            (settings.DOCS_DIR / safe_name).write_bytes(raw)
-            conn.execute(
-                'UPDATE t_texte SET document = %s, updated_at = NOW() WHERE id_texte = %s',
-                (safe_name, tid),
-            )
-            row = conn.execute('SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s', (tid,)).fetchone()
-            edit_src = access.get_texte_edit_source(scope, user, row or {})
-            updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
-        self._send_json(updated)
+        self._save_texte_document_bytes(tid, filename, raw, user)
 
     def _link_texte_zone(self, tid: int, data: dict[str, Any], user: dict[str, Any]) -> None:
         zid = clean_int_or_none(data.get('id_zone'))
@@ -840,6 +1478,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             scope = access.compute_write_scope(conn, user)
             if not self._check_texte_write(conn, user, tid, scope=scope):
                 return
+            if not self._check_texte_not_locked(conn, tid):
+                return
             if not conn.execute('SELECT 1 FROM t_zone WHERE id_zone = %s', (zid,)).fetchone():
                 self._send_json({'detail': 'Zone introuvable.'}, code=404)
                 return
@@ -848,7 +1488,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 (tid, zid),
             )
             row = conn.execute('SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s', (tid,)).fetchone()
-            edit_src = access.get_texte_edit_source(scope, user, row or {})
+            sids = access.get_texte_site_ids(conn, tid, (row or {}).get('id_site'))
+            edit_src = access.get_texte_edit_source(scope, user, row or {}, site_ids=sids)
             updated = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
         if not updated:
             self._send_json({'detail': 'Texte introuvable.'}, code=404)
@@ -887,18 +1528,21 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             for tid in texte_ids:
                 if not self._check_texte_write(conn, user, tid, scope=scope):
                     return
+                if not self._check_texte_not_locked(conn, tid):
+                    return
 
+            source_site_id = clean_int_or_none(data.get('source_site_id'))
             if geom_str:
                 zid = conn.execute(
-                    'INSERT INTO t_zone (nom_zone, description, geom, created_by_id) '
-                    'VALUES (%s, %s, ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), %s) RETURNING id_zone',
-                    (nom, clean_str(data.get('description'), 3000), geom_str, user.get('id_role')),
+                    'INSERT INTO t_zone (nom_zone, description, geom, source_site_id, created_by_id) '
+                    'VALUES (%s, %s, ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), %s, %s) RETURNING id_zone',
+                    (nom, clean_str(data.get('description'), 3000), geom_str, source_site_id, user.get('id_role')),
                 ).fetchone()['id_zone']
             else:
                 zid = conn.execute(
-                    'INSERT INTO t_zone (nom_zone, description, geom, created_by_id) '
-                    'VALUES (%s, %s, NULL, %s) RETURNING id_zone',
-                    (nom, clean_str(data.get('description'), 3000), user.get('id_role')),
+                    'INSERT INTO t_zone (nom_zone, description, geom, source_site_id, created_by_id) '
+                    'VALUES (%s, %s, NULL, %s, %s) RETURNING id_zone',
+                    (nom, clean_str(data.get('description'), 3000), source_site_id, user.get('id_role')),
                 ).fetchone()['id_zone']
 
             for tid in texte_ids:
@@ -935,29 +1579,42 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             scope = access.compute_write_scope(conn, user)
             if not self._check_zone_write(conn, user, zid, scope=scope, require_all_textes=False):
                 return
-            editable_tids = (
-                None
-                if scope['has_global_write']
-                else set(access.get_editable_texte_sources(conn, user, scope=scope).keys())
-            )
-
             new_tids = None
             if 'texte_ids' in data and isinstance(data['texte_ids'], list):
                 new_tids = parse_int_list(data['texte_ids'])
                 for tid in new_tids:
                     if not self._check_texte_write(conn, user, tid, scope=scope):
                         return
+            if not self._check_zone_not_locked(conn, zid, extra_texte_ids=new_tids):
+                return
+            editable_tids = (
+                None
+                if scope['has_global_write']
+                else set(access.get_editable_texte_sources(conn, user, scope=scope).keys())
+            )
 
+            source_site_id = clean_int_or_none(data.get('source_site_id')) if 'source_site_id' in data else None
+            update_source_sql = ', source_site_id = %s' if 'source_site_id' in data else ''
             if geom_str:
+                params = (
+                    (nom, clean_str(data.get('description'), 3000), geom_str, source_site_id, zid)
+                    if 'source_site_id' in data
+                    else (nom, clean_str(data.get('description'), 3000), geom_str, zid)
+                )
                 conn.execute(
-                    'UPDATE t_zone SET nom_zone = %s, description = %s, '
-                    'geom = ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), updated_at = NOW() WHERE id_zone = %s',
-                    (nom, clean_str(data.get('description'), 3000), geom_str, zid),
+                    f'UPDATE t_zone SET nom_zone = %s, description = %s, '
+                    f'geom = ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326){update_source_sql}, updated_at = NOW() WHERE id_zone = %s',
+                    params,
                 )
             else:
+                params = (
+                    (nom, clean_str(data.get('description'), 3000), source_site_id, zid)
+                    if 'source_site_id' in data
+                    else (nom, clean_str(data.get('description'), 3000), zid)
+                )
                 conn.execute(
-                    'UPDATE t_zone SET nom_zone = %s, description = %s, geom = NULL, updated_at = NOW() WHERE id_zone = %s',
-                    (nom, clean_str(data.get('description'), 3000), zid),
+                    f'UPDATE t_zone SET nom_zone = %s, description = %s, geom = NULL{update_source_sql}, updated_at = NOW() WHERE id_zone = %s',
+                    params,
                 )
             if new_tids is not None:
                 if editable_tids is None:
@@ -983,25 +1640,68 @@ class ZonagesHandler(BaseHTTPRequestHandler):
 
     def _create_dispositions(self, data: dict[str, Any], user: dict[str, Any]) -> None:
         id_texte = clean_int_or_none(data.get('id_texte'))
-        type_portee = clean_str(data.get('type_portee'), 50)
         regime = clean_str(data.get('regime'), 150)
-        if id_texte is None or not type_portee or not regime:
+        if id_texte is None or not regime:
             self._send_json(
-                {'detail': 'Les champs texte, type de portée et régime réglementaire sont obligatoires.'},
+                {'detail': 'Les champs texte, portée et régime réglementaire sont obligatoires.'},
                 code=400,
             )
             return
 
-        codes_portee_raw = data.get('codes_portee')
-        if isinstance(codes_portee_raw, list) and codes_portee_raw:
-            codes_portee = [clean_str(c, 250) for c in codes_portee_raw if clean_str(c, 250)]
+        portees: list[tuple[str, str]] = []
+        seen_portees: set[tuple[str, str]] = set()
+        portees_raw = data.get('portees')
+        if isinstance(portees_raw, list):
+            for item in portees_raw:
+                if not isinstance(item, dict):
+                    self._send_json({'detail': 'Format de portée invalide.'}, code=400)
+                    return
+                tp = clean_str(item.get('type_portee'), 50)
+                if tp not in VALID_TYPES_PORTEE:
+                    self._send_json(
+                        {'detail': f'Type de portée invalide : {tp or "(vide)"}.'},
+                        code=400,
+                    )
+                    return
+                cp = '' if tp == 'Texte' else clean_str(item.get('code_portee'), 250)
+                if tp != 'Texte' and not cp:
+                    continue
+                pair = (tp, cp)
+                if pair not in seen_portees:
+                    seen_portees.add(pair)
+                    portees.append(pair)
         else:
-            single = clean_str(data.get('code_portee'), 250)
-            codes_portee = [single] if (single or type_portee == 'Texte') else []
+            type_portee = clean_str(data.get('type_portee'), 50)
+            if not type_portee:
+                self._send_json(
+                    {'detail': 'Les champs texte, type de portée et régime réglementaire sont obligatoires.'},
+                    code=400,
+                )
+                return
+            if type_portee not in VALID_TYPES_PORTEE:
+                self._send_json(
+                    {'detail': f'Type de portée invalide : {type_portee}.'},
+                    code=400,
+                )
+                return
+            if type_portee == 'Texte':
+                portees = [('Texte', '')]
+            else:
+                codes_portee_raw = data.get('codes_portee')
+                if isinstance(codes_portee_raw, list) and codes_portee_raw:
+                    raw_codes = [clean_str(c, 250) for c in codes_portee_raw if clean_str(c, 250)]
+                else:
+                    single = clean_str(data.get('code_portee'), 250)
+                    raw_codes = [single] if single else []
+                for cp in raw_codes:
+                    pair = (type_portee, cp)
+                    if pair not in seen_portees:
+                        seen_portees.add(pair)
+                        portees.append(pair)
 
-        if not codes_portee:
+        if not portees:
             self._send_json(
-                {'detail': 'Sélectionnez au moins une activité ZPF ou un thème pour cette portée.'},
+                {'detail': 'Sélectionnez au moins une portée (activité ZPF, thème transversal ou texte général).'},
                 code=400,
             )
             return
@@ -1020,9 +1720,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             scope = access.compute_write_scope(conn, user)
             if not self._check_texte_write(conn, user, id_texte, scope=scope):
                 return
+            if not self._check_texte_not_locked(conn, id_texte):
+                return
 
             for parent_id in parent_ids:
-                for code_p in codes_portee:
+                for tp, code_p in portees:
                     row = conn.execute(
                         """
                         INSERT INTO t_disposition (
@@ -1034,7 +1736,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         """,
                         (
                             id_texte,
-                            type_portee,
+                            tp,
                             code_p,
                             regime,
                             json.dumps(attributs, ensure_ascii=False),
@@ -1061,9 +1763,12 @@ class ZonagesHandler(BaseHTTPRequestHandler):
     def _update_disposition(self, did: int, data: dict[str, Any], user: dict[str, Any]) -> None:
         type_portee = clean_str(data.get('type_portee'), 50)
         regime = clean_str(data.get('regime'), 150)
-        code_portee = clean_str(data.get('code_portee'), 250)
+        code_portee = '' if type_portee == 'Texte' else clean_str(data.get('code_portee'), 250)
         if not type_portee or not regime:
             self._send_json({'detail': 'Type de portée et régime obligatoires.'}, code=400)
+            return
+        if type_portee not in VALID_TYPES_PORTEE:
+            self._send_json({'detail': f'Type de portée invalide : {type_portee}.'}, code=400)
             return
         if type_portee != 'Texte' and not code_portee:
             self._send_json({'detail': 'Code de portée obligatoire.'}, code=400)
@@ -1085,6 +1790,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 return
             scope = access.compute_write_scope(conn, user)
             if not self._check_texte_write(conn, user, int(existing['id_texte']), scope=scope):
+                return
+            if not self._check_texte_not_locked(conn, int(existing['id_texte'])):
                 return
 
             row = conn.execute(

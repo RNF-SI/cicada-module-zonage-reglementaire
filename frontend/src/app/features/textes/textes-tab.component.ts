@@ -31,13 +31,17 @@ export class TextesTabComponent {
     const q = this.filterQuery().trim().toLowerCase();
     const st = this.filterStatut();
     const tp = this.filterType();
+    const intFilter = this.store.integrationStatusFilter();
 
     return this.store.textes().filter((t) => {
+      const locked = this.store.isTexteLocked(t);
+      if (intFilter === 'validated' && !locked) return false;
+      if (intFilter === 'in_progress' && locked) return false;
       if (st && t.statut_texte !== st) return false;
       if (tp && t.type_texte !== tp) return false;
       if (q) {
         const hay =
-          `${t.nom_reglementation} ${t.titre_texte} ${t.ref} ${t.autorite} ${t.type_reglementation}`.toLowerCase();
+          `${t.nom_reglementation} ${t.titre_texte} ${t.ref} ${t.autorite} ${t.type_reglementation} ${this.siteLabel(t)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -55,7 +59,7 @@ export class TextesTabComponent {
     });
 
     effect(() => {
-      const seq = this.store.textesListResetSeq();
+      const seq = this.store.formResetSeq();
       if (seq > 0) {
         this.closeForm();
       }
@@ -91,24 +95,42 @@ export class TextesTabComponent {
     this.closeForm();
     await this.store.refreshAllData();
     if (ev.openZones) {
-      this.store.openZonesForTexte(ev.texte.id_texte);
+      const shouldAutoCreate = !ev.texte.couvre_site_entier && (ev.texte.nb_zones || 0) === 0;
+      this.store.openTexteDetail(ev.texte.id_texte, 'zones', { autoCreateZone: shouldAutoCreate });
+    } else {
+      this.store.openTexteDetail(ev.texte.id_texte, 'overview');
     }
   }
 
+  openTexte(texte: Texte): void {
+    this.store.openTexteDetail(texte.id_texte, 'overview');
+  }
+
   siteLabel(texte: Texte): string {
-    if (texte.nom_site) return texte.nom_site;
-    if (texte.id_site) {
-      const site = this.store.cicadaSitesById()[texte.id_site];
-      return site ? site.nom_site : `#${texte.id_site}`;
+    const sites = this.store.getTexteSites(texte);
+    if (sites.length > 0) {
+      return sites.map((s) => s.nom_site).join(', ');
     }
-    return '';
+    return texte.nom_site || '';
+  }
+
+  siteCount(texte: Texte): number {
+    return this.store.getTexteSiteIds(texte).length;
   }
 
   documentUrl(filename: string): string {
     return `./api/documents/${encodeURIComponent(filename)}`;
   }
 
-  async deleteTexte(texte: Texte): Promise<void> {
+  async deleteTexte(texte: Texte, event?: MouseEvent): Promise<void> {
+    event?.stopPropagation();
+    if (this.store.isTexteLocked(texte)) {
+      this.ui.showToast(
+        "Ce texte est validé et verrouillé. Ouvrez sa fiche puis cliquez sur « Modifier ce texte » avant de le supprimer.",
+        true,
+      );
+      return;
+    }
     const ok = await this.ui.confirm({
       title: 'Supprimer le texte réglementaire',
       message: 'Supprimer ce texte et toutes ses dispositions associées ?',

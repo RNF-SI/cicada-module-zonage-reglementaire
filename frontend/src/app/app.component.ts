@@ -4,13 +4,12 @@ import { ThemeColor } from './core/models/zonages.models';
 import { ApiService } from './core/services/api.service';
 import { UiService } from './core/services/ui.service';
 import { ZonagesStoreService } from './core/services/zonages-store.service';
+import { isTrustedCicadaHostMessage } from './core/utils/cicada-host';
 import { RoleRequestModalComponent } from './features/access/role-request-modal.component';
-import { DispositionsTabComponent } from './features/dispositions/dispositions-tab.component';
 import { ExplorerMapComponent } from './features/explorer/explorer-map.component';
 import { ModuleHomeComponent } from './features/home/module-home.component';
-import { ReferentielTabComponent } from './features/referentiel/referentiel-tab.component';
+import { TexteDetailComponent } from './features/textes/detail/texte-detail.component';
 import { TextesTabComponent } from './features/textes/textes-tab.component';
-import { ZonesTabComponent } from './features/zones/zones-tab.component';
 import { ConfirmDialogComponent } from './shared/components/confirm-dialog/confirm-dialog.component';
 import { ToastComponent } from './shared/components/toast/toast.component';
 
@@ -23,9 +22,7 @@ const VALID_THEMES = new Set<ThemeColor>(['primary', 'terra-cotta', 'salmon', 'y
     ModuleHomeComponent,
     ExplorerMapComponent,
     TextesTabComponent,
-    ZonesTabComponent,
-    DispositionsTabComponent,
-    ReferentielTabComponent,
+    TexteDetailComponent,
     RoleRequestModalComponent,
     ConfirmDialogComponent,
     ToastComponent,
@@ -59,7 +56,7 @@ export class AppComponent implements OnInit {
     const name = (params.get('name') || '').trim();
     if (name) {
       this.moduleTitle.set(name);
-      document.title = `${name} — CICADA`;
+      document.title = `${name} · CICADA`;
     }
 
     const icon = (params.get('icon') || '').trim();
@@ -84,6 +81,15 @@ export class AppComponent implements OnInit {
     this.exportMenuOpen.set(false);
   }
 
+  @HostListener('window:message', ['$event'])
+  onHostMessage(event: MessageEvent): void {
+    if (!isTrustedCicadaHostMessage(event)) return;
+    const data = event.data as { type?: string } | null;
+    if (data && typeof data === 'object' && data.type === 'cicada:host:session-refreshed') {
+      void this.store.refreshAllData();
+    }
+  }
+
   toggleExportMenu(event: MouseEvent): void {
     event.stopPropagation();
     this.exportMenuOpen.update((v) => !v);
@@ -94,7 +100,10 @@ export class AppComponent implements OnInit {
       return 'Explorer sur la carte';
     }
     if (this.store.viewMode() === 'saisie') {
-      return this.store.heroFormTitle() || this.moduleTitle();
+      if (this.store.heroFormTitle()) {
+        return this.store.heroFormTitle()!;
+      }
+      return 'Textes réglementaires';
     }
     return this.moduleTitle();
   }
@@ -114,14 +123,14 @@ export class AppComponent implements OnInit {
 
   onBreadcrumbSaisieClick(): void {
     if (this.store.heroFormTitle()) {
-      this.store.backToTextesList();
+      this.store.backToList();
     }
   }
 
   onBreadcrumbSaisieKeydown(event: KeyboardEvent): void {
     if (this.store.heroFormTitle() && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
-      this.store.backToTextesList();
+      this.onBreadcrumbSaisieClick();
     }
   }
 

@@ -9,6 +9,7 @@ import {
   CicadaSite,
   Disposition,
   DispositionPayload,
+  ExportFormat,
   ModuleContext,
   ReferentielPayload,
   Texte,
@@ -16,6 +17,7 @@ import {
   Zone,
   ZonePayload,
 } from '../models/zonages.models';
+import { getCicadaHostOrigin } from '../utils/cicada-host';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -27,7 +29,7 @@ export class ApiService {
         try {
           window.parent.postMessage(
             { type: 'cicada:module:session-expired' },
-            window.location.origin,
+            getCicadaHostOrigin(),
           );
         } catch {
           // Ignore postMessage errors outside host origin
@@ -113,15 +115,43 @@ export class ApiService {
     return this.put<Texte>(`./api/textes/${id}`, payload);
   }
 
+  validateTexte(id: number): Promise<Texte> {
+    return this.post<Texte>(`./api/textes/${id}/validate`, {});
+  }
+
+  unvalidateTexte(id: number): Promise<Texte> {
+    return this.post<Texte>(`./api/textes/${id}/unvalidate`, {});
+  }
+
+  coverTexteSites(
+    id: number,
+    payload: {
+      site_ids?: number[];
+      site_geoms?: Record<number, { nom_site: string; geom: unknown }>;
+    } = {},
+  ): Promise<{ texte: Texte; created_zones_count: number }> {
+    return this.post<{ texte: Texte; created_zones_count: number }>(
+      `./api/textes/${id}/cover-sites`,
+      payload,
+    );
+  }
+
   deleteTexte(id: number): Promise<void> {
     return this.delete(`./api/textes/${id}`);
   }
 
-  uploadTexteDocument(id: number, filename: string, contentBase64: string): Promise<unknown> {
-    return this.post(`./api/textes/${id}/document`, {
-      filename,
-      content_base64: contentBase64,
-    });
+  async uploadTexteDocument(id: number, file: File): Promise<unknown> {
+    try {
+      const qs = `filename=${encodeURIComponent(file.name)}`;
+      return await firstValueFrom(
+        this.http.post(`./api/textes/${id}/document?${qs}`, file, {
+          withCredentials: true,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        }),
+      );
+    } catch (err) {
+      this.handleError(err);
+    }
   }
 
   getAccessCatalog(): Promise<AccessCatalogResponse> {
@@ -158,6 +188,50 @@ export class ApiService {
 
   deleteDisposition(id: number): Promise<void> {
     return this.delete(`./api/dispositions/${id}`);
+  }
+
+  async downloadExport(
+    format: ExportFormat,
+    params: { id_texte?: number | null; id_zone?: number | null } = {},
+  ): Promise<{ blob: Blob; filename: string }> {
+    const qs = new URLSearchParams();
+    if (params.id_texte !== null && params.id_texte !== undefined) {
+      qs.set('id_texte', String(params.id_texte));
+    }
+    if (params.id_zone !== null && params.id_zone !== undefined) {
+      qs.set('id_zone', String(params.id_zone));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const url = `./api/export/${format}${suffix}`;
+    try {
+      const response = await firstValueFrom(
+        this.http.get(url, {
+          withCredentials: true,
+          responseType: 'blob',
+          observe: 'response',
+        }),
+      );
+      const blob = response.body;
+      if (!blob) {
+        throw new Error('Réponse de téléchargement vide.');
+      }
+      const disposition = response.headers.get('Content-Disposition') || '';
+      const match = /filename="([^"]+)"/i.exec(disposition);
+      const fallbackExt: Record<ExportFormat, string> = {
+        geojson: 'zones_reglementaires.geojson',
+        kml: 'zones_reglementaires.kml',
+        'zones-csv': 'zones_reglementaires.csv',
+        docx: 'fiche_zonage.docx',
+        csv: 'dispositions_reglementaires.csv',
+        json: 'zonages_reglementaires_standard.json',
+      };
+      return {
+        blob,
+        filename: match?.[1] || fallbackExt[format],
+      };
+    } catch (err) {
+      this.handleError(err);
+    }
   }
 
   resetDemo(): Promise<unknown> {

@@ -1,0 +1,933 @@
+@if (texte(); as t) {
+  <div
+    class="texte-detail-layout"
+    [class.texte-detail-layout--exports]="store.texteDetailSection() === 'exports'"
+  >
+    <!-- Sidebar vert pâle (identique à Plans de gestion) -->
+    <app-texte-sidebar [texte]="t" />
+
+    <!-- Contenu principal à droite de la sidebar -->
+    <div
+      class="texte-detail-main"
+      [class.texte-detail-main--exports]="store.texteDetailSection() === 'exports'"
+    >
+      @if (store.texteDetailSection() !== 'exports') {
+      <!-- Hero Section CICADA (style Plan de gestion) -->
+      <section class="hero-section hero-section--detail">
+        <div class="hero-background">
+          <div class="hero-pattern"></div>
+        </div>
+
+        <div class="hero-content">
+          <!-- Fil d'Ariane -->
+          <nav class="breadcrumb" aria-label="Fil d'Ariane">
+            <button
+              type="button"
+              class="breadcrumb-home"
+              title="Retour à l'accueil"
+              (click)="store.navigateHome()"
+            >
+              <i class="fi fi-rr-home" aria-hidden="true"></i>
+            </button>
+            <div class="breadcrumb-lines"></div>
+            <div class="breadcrumb-text">
+              <span
+                class="breadcrumb-link"
+                role="button"
+                tabindex="0"
+                (click)="store.goToModuleHome()"
+                (keydown.enter)="store.goToModuleHome()"
+              >
+                {{ moduleTitle }}
+              </span>
+              <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
+              <span
+                class="breadcrumb-link"
+                role="button"
+                tabindex="0"
+                (click)="store.backToTextesList()"
+                (keydown.enter)="store.backToTextesList()"
+              >
+                Textes réglementaires
+              </span>
+              <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
+              @if (sectionBreadcrumbLabel(); as secLabel) {
+                <span
+                  class="breadcrumb-link"
+                  role="button"
+                  tabindex="0"
+                  (click)="store.switchTexteSection('overview')"
+                  (keydown.enter)="store.switchTexteSection('overview')"
+                >
+                  {{ t.nom_reglementation }}
+                </span>
+                <i class="fi fi-rr-angle-small-right breadcrumb-separator" aria-hidden="true"></i>
+                <span class="breadcrumb-current">{{ secLabel }}</span>
+              } @else {
+                <span class="breadcrumb-current">{{ t.nom_reglementation }}</span>
+              }
+            </div>
+          </nav>
+
+          <!-- En-tête du texte -->
+          <div class="detail-hero-header">
+            <div class="detail-hero-subtitle">
+              <i class="fi fi-rr-document" aria-hidden="true"></i>
+              <span>TEXTE RÉGLEMENTAIRE</span>
+              <span class="detail-hero-sep" aria-hidden="true">·</span>
+              <span>#{{ t.id_texte }}</span>
+              @if (t.type_texte) {
+                <span class="detail-hero-sep" aria-hidden="true">·</span>
+                <span>{{ t.type_texte }}</span>
+              }
+            </div>
+
+            <h1 class="detail-hero-title">{{ t.nom_reglementation }}</h1>
+
+            <div class="detail-hero-meta">
+              @if (t.titre_texte) {
+                <div class="meta-row meta-row--official-title">
+                  <span>{{ t.titre_texte }}</span>
+                </div>
+              }
+
+              <div class="meta-row">
+                <span class="meta-label">Autorité :</span>
+                <span class="meta-value">{{ t.autorite || 'Non renseignée' }}</span>
+                @if (t.ref) {
+                  <span class="meta-separator">|</span>
+                  <span class="meta-label">Référence :</span>
+                  <span class="meta-value mono">{{ t.ref }}</span>
+                }
+                <span class="meta-separator">|</span>
+                <span class="meta-label">Application :</span>
+                <span class="meta-value">
+                  @if (t.permanent_temporaire) {
+                    Permanent
+                  } @else {
+                    Temporaire{{ t.date_fin ? ' (jusqu\'au ' + ui.formatDate(t.date_fin) + ')' : '' }}
+                  }
+                </span>
+                @if (t.date_entree_vigueur) {
+                  <span class="meta-separator">|</span>
+                  <span class="meta-label">Entrée en vigueur :</span>
+                  <span class="meta-value">{{ ui.formatDate(t.date_entree_vigueur) }}</span>
+                }
+              </div>
+
+              <div class="meta-row">
+                @if (totalSurfaceHa() !== null) {
+                  <span class="meta-label">Surface totale des zones :</span>
+                  <span class="meta-value">{{ formatSurface(totalSurfaceHa()) }}</span>
+                  <span class="meta-separator">|</span>
+                }
+                <span class="meta-label">Contenu :</span>
+                <span class="meta-value">
+                  {{ texteZones().length }} zone{{ texteZones().length > 1 ? 's' : '' }} ·
+                  {{ texteDispositions().length }} disposition{{ texteDispositions().length > 1 ? 's' : '' }}
+                </span>
+                <span class="meta-separator">|</span>
+                <span class="meta-label">Statut :</span>
+                @let stCfg = ui.statutConfig(t.statut_texte);
+                <app-tag-badge [variant]="stCfg.variant" [icon]="stCfg.icon" [label]="stCfg.label" />
+                @if (isLocked()) {
+                  <app-tag-badge
+                    variant="success"
+                    icon="fi-rr-check-circle"
+                    [label]="'Validé le ' + ui.formatDate(t.date_validation)"
+                    [title]="t.validateur ? 'Validé par ' + t.validateur : 'Intégration validée'"
+                  />
+                } @else {
+                  <app-tag-badge
+                    variant="warning"
+                    icon="fi-rr-clock"
+                    label="En cours d'intégration"
+                  />
+                }
+              </div>
+            </div>
+
+            <!-- Boutons d'actions cycle de vie (identiques à Plans de gestion) -->
+            <div class="detail-hero-actions">
+              @if (t.can_edit && !isLocked()) {
+                <button
+                  type="button"
+                  class="btn-lifecycle btn-lifecycle-success"
+                  [disabled]="store.validatingTexteId() === t.id_texte || !canValidate()"
+                  [title]="validationBlockerMessage() || 'Valider l\'intégration complète du texte'"
+                  (click)="store.validateTexteIntegration(t)"
+                >
+                  <i class="fi fi-rr-check" aria-hidden="true"></i>
+                  <span>Valider l'intégration</span>
+                </button>
+
+                <button
+                  type="button"
+                  class="btn-lifecycle btn-lifecycle-edit"
+                  (click)="store.switchTexteSection('edit-texte')"
+                >
+                  <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                  <span>Modifier les informations</span>
+                </button>
+              }
+
+              @if (t.can_edit && isLocked()) {
+                <button
+                  type="button"
+                  class="btn-lifecycle btn-lifecycle-warning"
+                  [disabled]="store.validatingTexteId() === t.id_texte"
+                  (click)="store.unvalidateTexteIntegration(t)"
+                >
+                  <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                  <span>Modifier ce texte</span>
+                </button>
+              }
+
+              <!-- Menu Exporter / Générer scopé sur ce texte -->
+              <div #detailExportDropdown class="export-dropdown" [class.open]="exportMenuOpen()">
+                <button
+                  type="button"
+                  class="btn-lifecycle btn-lifecycle-neutral"
+                  [attr.aria-expanded]="exportMenuOpen()"
+                  aria-haspopup="true"
+                  (click)="toggleExportMenu($event)"
+                >
+                  <i class="fi fi-rr-download" aria-hidden="true"></i>
+                  <span>Exporter</span>
+                  <i class="fi fi-rr-angle-small-down" aria-hidden="true"></i>
+                </button>
+                <div class="dropdown-menu" role="menu">
+                  <a class="dropdown-item" [href]="exportUrl('json', t.id_texte)" download role="menuitem">
+                    <i class="fi fi-rr-file-code" aria-hidden="true"></i>
+                    <span>
+                      <strong>Standard JSON (ce texte)</strong>
+                      <small>Export complet conforme ZPF</small>
+                    </span>
+                  </a>
+                  <a class="dropdown-item" [href]="exportUrl('csv', t.id_texte)" download role="menuitem">
+                    <i class="fi fi-rr-file-spreadsheet" aria-hidden="true"></i>
+                    <span>
+                      <strong>Tableau CSV (dispositions)</strong>
+                      <small>Dispositions et exceptions du texte</small>
+                    </span>
+                  </a>
+                  <a class="dropdown-item" [href]="exportUrl('geojson', t.id_texte)" download role="menuitem">
+                    <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                    <span>
+                      <strong>Couche GeoJSON (zones)</strong>
+                      <small>Géométries WGS84 du texte (QGIS)</small>
+                    </span>
+                  </a>
+                  <div class="dropdown-divider" role="separator"></div>
+                  <button
+                    type="button"
+                    class="dropdown-item dropdown-item--action"
+                    role="menuitem"
+                    (click)="openExportsSection()"
+                  >
+                    <i class="fi fi-rr-download" aria-hidden="true"></i>
+                    <span>
+                      <strong>Tous les exports…</strong>
+                      <small>GeoJSON, KML, CSV zones, fiche Word</small>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bandeau de verrouillage / lecture seule / chaîne de saisie -->
+      @if (isLocked() && t.can_edit) {
+        <div class="lock-banner" role="status">
+          <i class="fi fi-rr-lock" aria-hidden="true"></i>
+          <div class="lock-banner-content">
+            <span class="lock-banner-title">Texte verrouillé en lecture seule</span>
+            <span class="lock-banner-text">
+              Ce texte a été validé le {{ ui.formatDate(t.date_validation) }}{{ t.validateur ? ' par ' + t.validateur : '' }}.
+              Pour modifier ses informations, ses zones ou ses dispositions, cliquez sur « Modifier ce texte » pour le repasser en cours d'intégration.
+            </span>
+          </div>
+        </div>
+      } @else if (!t.can_edit) {
+        <div class="lock-banner lock-banner--access" role="status">
+          <i class="fi fi-rr-info" aria-hidden="true"></i>
+          <div class="lock-banner-content">
+            <span class="lock-banner-title">Consultation en lecture seule</span>
+            <span class="lock-banner-text">
+              Vous consultez ce texte réglementaire en lecture seule.
+              @if (!store.hasGlobalWrite()) {
+                Demandez un rôle Référent site ou Référent OG réglementaire pour pouvoir l'éditer.
+              }
+            </span>
+          </div>
+          @if (!store.hasGlobalWrite()) {
+            <button type="button" class="lock-banner-btn" (click)="store.openRoleRequestModal()">
+              <i class="fi fi-rr-shield-check" aria-hidden="true"></i>
+              <span>Demander un rôle d'édition</span>
+            </button>
+          }
+        </div>
+      } @else {
+        <!-- Chaîne de saisie guidée : Texte -> Zones -> Dispositions -> Synthèse & Validation -->
+        <nav class="pipeline-stepper" aria-label="Chaîne de saisie réglementaire">
+          <button
+            type="button"
+            class="pipeline-step"
+            [class.pipeline-step--done]="hasTexteFilled()"
+            [class.pipeline-step--active]="store.texteDetailSection() === 'edit-texte'"
+            (click)="store.switchTexteSection('edit-texte')"
+          >
+            <span class="pipeline-step__num">
+              @if (hasTexteFilled()) {
+                <i class="fi fi-rr-check" aria-hidden="true"></i>
+              } @else {
+                1
+              }
+            </span>
+            <span class="pipeline-step__label">1. Texte</span>
+          </button>
+
+          <span class="pipeline-arrow" aria-hidden="true"><i class="fi fi-rr-angle-small-right"></i></span>
+
+          <button
+            type="button"
+            class="pipeline-step"
+            [class.pipeline-step--done]="texteZones().length > 0"
+            [class.pipeline-step--active]="store.texteDetailSection() === 'zones'"
+            (click)="store.switchTexteSection('zones')"
+          >
+            <span class="pipeline-step__num">
+              @if (texteZones().length > 0) {
+                <i class="fi fi-rr-check" aria-hidden="true"></i>
+              } @else {
+                2
+              }
+            </span>
+            <span class="pipeline-step__label">2. Zones ({{ texteZones().length }})</span>
+          </button>
+
+          <span class="pipeline-arrow" aria-hidden="true"><i class="fi fi-rr-angle-small-right"></i></span>
+
+          <button
+            type="button"
+            class="pipeline-step"
+            [class.pipeline-step--done]="texteDispositions().length > 0"
+            [class.pipeline-step--active]="store.texteDetailSection() === 'dispositions'"
+            (click)="store.switchTexteSection('dispositions')"
+          >
+            <span class="pipeline-step__num">
+              @if (texteDispositions().length > 0) {
+                <i class="fi fi-rr-check" aria-hidden="true"></i>
+              } @else {
+                3
+              }
+            </span>
+            <span class="pipeline-step__label">3. Dispositions ({{ texteDispositions().length }})</span>
+          </button>
+
+          <span class="pipeline-arrow" aria-hidden="true"><i class="fi fi-rr-angle-small-right"></i></span>
+
+          <button
+            type="button"
+            class="pipeline-step"
+            [class.pipeline-step--active]="store.texteDetailSection() === 'overview'"
+            (click)="store.switchTexteSection('overview')"
+          >
+            <span class="pipeline-step__num">4</span>
+            <span class="pipeline-step__label">4. Synthèse &amp; Validation</span>
+          </button>
+        </nav>
+      }
+      }
+
+      <!-- ================= VUE D'ENSEMBLE (SYNTHÈSE) ================= -->
+      @if (store.texteDetailSection() === 'overview') {
+        <section class="detail-content-section">
+          <div class="detail-content-grid">
+            <!-- Colonne principale : Synthèse (accordéons style Plans de gestion) -->
+            <div class="detail-main-column">
+              <div class="synthese-section-header">
+                <div class="section-icon-badge section-icon-badge--terra" aria-hidden="true">
+                  <i class="fi fi-rr-document"></i>
+                </div>
+                <h2 class="synthese-heading">Synthèse</h2>
+              </div>
+
+              <div class="accordions">
+                <!-- Accordéon 1 : Zones géographiques -->
+                <div class="accordion-card terra-cotta" [class.expanded]="zonesAccordionOpen()">
+                  <button
+                    type="button"
+                    class="accordion-header"
+                    (click)="zonesAccordionOpen.update(v => !v)"
+                  >
+                    <span class="accordion-dot accordion-dot--terra" aria-hidden="true"></span>
+                    <span class="accordion-title">
+                      Zones géographiques ({{ texteZones().length }})
+                    </span>
+                    <i
+                      class="fi accordion-icon"
+                      [class.fi-rr-angle-small-down]="!zonesAccordionOpen()"
+                      [class.fi-rr-angle-small-up]="zonesAccordionOpen()"
+                      aria-hidden="true"
+                    ></i>
+                  </button>
+
+                  @if (zonesAccordionOpen()) {
+                    <div class="accordion-content">
+                      @if (texteZones().length === 0) {
+                        <div class="accordion-link-container">
+                          <p class="accordion-placeholder">
+                            Aucune zone géographique n'est encore rattachée à ce texte.
+                          </p>
+                          @if (t.can_edit && !isLocked()) {
+                            <button type="button" class="btn-view-details" (click)="openAddZone()">
+                              <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                              <span>Ajouter une zone géographique</span>
+                            </button>
+                          }
+                        </div>
+                      } @else {
+                        <div class="synthese-list">
+                          <span class="synthese-section-label">
+                            ZONES DU TEXTE ({{ texteZones().length }})
+                          </span>
+                          @for (z of texteZones(); track z.id_zone; let idx = $index) {
+                            <div
+                              class="synthese-item"
+                              role="button"
+                              tabindex="0"
+                              (click)="openZoneInDetail(z)"
+                              (keydown.enter)="openZoneInDetail(z)"
+                            >
+                              <span
+                                class="synthese-color-bullet"
+                                [style.background]="zoneColorAt(idx)"
+                                aria-hidden="true"
+                              ></span>
+                              <div class="synthese-item-body">
+                                <span class="synthese-item-label">{{ z.nom_zone }}</span>
+                                @if (z.description) {
+                                  <span class="synthese-item-sub">{{ z.description }}</span>
+                                }
+                              </div>
+                              <div class="synthese-item-badges">
+                                <span class="tag tag--neutral">{{ formatGeometryType(z) }}</span>
+                                @if (z.surface_ha !== null && z.surface_ha !== undefined) {
+                                  <span class="tag tag--info">{{ formatSurface(z.surface_ha) }}</span>
+                                }
+                                <span class="synthese-count-pill">
+                                  {{ z.nb_dispositions }} disp.
+                                </span>
+                              </div>
+                            </div>
+                          }
+                        </div>
+
+                        <div class="accordion-footer-actions">
+                          <button
+                            type="button"
+                            class="btn-view-details"
+                            (click)="store.switchTexteSection('zones')"
+                          >
+                            <i class="fi fi-rr-map" aria-hidden="true"></i>
+                            <span>Voir sur la carte</span>
+                          </button>
+                          @if (t.can_edit && !isLocked()) {
+                            <button type="button" class="btn-view-details" (click)="openAddZone()">
+                              <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                              <span>Ajouter une zone</span>
+                            </button>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+
+                <!-- Accordéon 2 : Dispositions et exceptions -->
+                <div class="accordion-card terra-cotta" [class.expanded]="dispsAccordionOpen()">
+                  <button
+                    type="button"
+                    class="accordion-header"
+                    (click)="dispsAccordionOpen.update(v => !v)"
+                  >
+                    <span class="accordion-dot accordion-dot--salmon" aria-hidden="true"></span>
+                    <span class="accordion-title">
+                      Dispositions et exceptions ({{ texteDispositions().length }})
+                    </span>
+                    <i
+                      class="fi accordion-icon"
+                      [class.fi-rr-angle-small-down]="!dispsAccordionOpen()"
+                      [class.fi-rr-angle-small-up]="dispsAccordionOpen()"
+                      aria-hidden="true"
+                    ></i>
+                  </button>
+
+                  @if (dispsAccordionOpen()) {
+                    <div class="accordion-content">
+                      @if (dispositionGroups().length === 0) {
+                        <div class="accordion-link-container">
+                          <p class="accordion-placeholder">
+                            Aucune disposition réglementaire n'a encore été saisie pour ce texte.
+                          </p>
+                          @if (t.can_edit && !isLocked()) {
+                            <button type="button" class="btn-view-details" (click)="openAddDisposition()">
+                              <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                              <span>Saisir une disposition</span>
+                            </button>
+                          }
+                        </div>
+                      } @else {
+                        <div class="synthese-list">
+                          <span class="synthese-section-label">
+                            RÈGLES PRINCIPALES ({{ dispositionGroups().length }})
+                            @if (exceptionsCount() > 0) {
+                              · {{ exceptionsCount() }} EXCEPTION{{ exceptionsCount() > 1 ? 'S' : '' }}
+                            }
+                          </span>
+
+                          @for (group of dispositionGroups(); track group.root.id_disposition) {
+                            <div class="synthese-disp-block">
+                              <div
+                                class="synthese-item"
+                                role="button"
+                                tabindex="0"
+                                (click)="openDispositionInDetail(group.root)"
+                                (keydown.enter)="openDispositionInDetail(group.root)"
+                              >
+                                <span class="synthese-diamond-bullet" aria-hidden="true"></span>
+                                <div class="synthese-item-body">
+                                  <div class="synthese-item-title-line">
+                                    @if (group.root.article) {
+                                      <span class="tag tag--primary">{{ group.root.article }}</span>
+                                    }
+                                    <span class="synthese-item-label">
+                                      {{ store.porteeLabel(group.root.type_portee, group.root.code_portee) }}
+                                    </span>
+                                  </div>
+                                  @if (group.root.verbatim) {
+                                    <span class="synthese-item-sub">« {{ group.root.verbatim }} »</span>
+                                  }
+                                </div>
+                                <div class="synthese-item-badges">
+                                  <app-tag-badge
+                                    [variant]="store.regimeVariant(group.root.regime)"
+                                    [label]="group.root.regime"
+                                  />
+                                  @if (group.kids.length > 0) {
+                                    <span class="synthese-count-pill">
+                                      +{{ group.kids.length }} exc.
+                                    </span>
+                                  }
+                                </div>
+                              </div>
+
+                              @if (group.kids.length > 0) {
+                                <div class="synthese-exceptions">
+                                  @for (k of group.kids; track k.id_disposition) {
+                                    <div
+                                      class="synthese-exception-row"
+                                      role="button"
+                                      tabindex="0"
+                                      (click)="openDispositionInDetail(k)"
+                                      (keydown.enter)="openDispositionInDetail(k)"
+                                    >
+                                      <span class="synthese-exception-arrow" aria-hidden="true">↳</span>
+                                      <div class="synthese-exception-body">
+                                        <span class="synthese-exception-label">
+                                          {{ store.porteeLabel(k.type_portee, k.code_portee) }}
+                                        </span>
+                                        @if (k.verbatim) {
+                                          <span class="synthese-item-sub">« {{ k.verbatim }} »</span>
+                                        }
+                                      </div>
+                                      <app-tag-badge
+                                        [variant]="store.regimeVariant(k.regime)"
+                                        [label]="k.regime"
+                                      />
+                                    </div>
+                                  }
+                                </div>
+                              }
+                            </div>
+                          }
+                        </div>
+
+                        <div class="accordion-footer-actions">
+                          <button
+                            type="button"
+                            class="btn-view-details"
+                            (click)="store.switchTexteSection('dispositions')"
+                          >
+                            <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+                            <span>Voir toutes les dispositions</span>
+                          </button>
+                          @if (t.can_edit && !isLocked()) {
+                            <button type="button" class="btn-view-details" (click)="openAddDisposition()">
+                              <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                              <span>Ajouter une disposition</span>
+                            </button>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+
+                <!-- Accordéon 3 : Informations juridiques et calendrier -->
+                <div class="accordion-card" [class.expanded]="legalAccordionOpen()">
+                  <button
+                    type="button"
+                    class="accordion-header"
+                    (click)="legalAccordionOpen.update(v => !v)"
+                  >
+                    <span class="accordion-dot accordion-dot--primary" aria-hidden="true"></span>
+                    <span class="accordion-title accordion-title--primary">
+                      Informations juridiques et calendrier
+                    </span>
+                    <i
+                      class="fi accordion-icon"
+                      [class.fi-rr-angle-small-down]="!legalAccordionOpen()"
+                      [class.fi-rr-angle-small-up]="legalAccordionOpen()"
+                      aria-hidden="true"
+                    ></i>
+                  </button>
+
+                  @if (legalAccordionOpen()) {
+                    <div class="accordion-content">
+                      <dl class="legal-meta-grid">
+                        <div>
+                          <dt>Objet principal</dt>
+                          <dd>{{ t.type_reglementation || '—' }}</dd>
+                        </div>
+                        <div>
+                          <dt>Forme juridique</dt>
+                          <dd>{{ t.type_texte || '—' }}</dd>
+                        </div>
+                        <div>
+                          <dt>Autorité émettrice</dt>
+                          <dd>{{ t.autorite || '—' }}</dd>
+                        </div>
+                        <div>
+                          <dt>Référence / NOR</dt>
+                          <dd class="mono">{{ t.ref || '—' }}</dd>
+                        </div>
+                        <div>
+                          <dt>Date de signature</dt>
+                          <dd>{{ ui.formatDate(t.date_signature) }}</dd>
+                        </div>
+                        <div>
+                          <dt>Date de publication</dt>
+                          <dd>{{ ui.formatDate(t.date_publication) }}</dd>
+                        </div>
+                        <div>
+                          <dt>Entrée en vigueur</dt>
+                          <dd>{{ ui.formatDate(t.date_entree_vigueur) }}</dd>
+                        </div>
+                        <div>
+                          <dt>Fin de validité</dt>
+                          <dd>{{ t.permanent_temporaire ? 'Permanent' : ui.formatDate(t.date_fin) }}</dd>
+                        </div>
+                        @if (t.periode) {
+                          <div class="legal-meta-full">
+                            <dt>Période d'application</dt>
+                            <dd>{{ t.periode }}</dd>
+                          </div>
+                        }
+                        @if (modifiedTexte(); as modT) {
+                          <div class="legal-meta-full">
+                            <dt>Texte antérieur modifié / abrogé</dt>
+                            <dd>
+                              <button
+                                type="button"
+                                class="btn-link-inline"
+                                (click)="openModifiedTexte(modT.id_texte)"
+                              >
+                                #{{ modT.id_texte }} — {{ modT.nom_reglementation }}
+                              </button>
+                            </dd>
+                          </div>
+                        }
+                      </dl>
+                    </div>
+                  }
+                </div>
+              </div>
+
+              <!-- Encart final de validation directement dans la synthèse (si en cours d'intégration) -->
+              @if (t.can_edit && !isLocked()) {
+                <div
+                  class="integration-validation-card synthese-validation-cta"
+                  [class.integration-validation-card--incomplete]="!canValidate()"
+                >
+                  <div class="integration-validation-card__body">
+                    <div class="integration-validation-card__head">
+                      <i
+                        class="fi"
+                        [class.fi-rr-file-check]="canValidate()"
+                        [class.fi-rr-exclamation]="!canValidate()"
+                        aria-hidden="true"
+                      ></i>
+                      <div>
+                        <h3>Finaliser et valider l'intégration du texte</h3>
+                        @if (canValidate()) {
+                          <p>
+                            Vérifiez la synthèse ci-dessus ({{ texteZones().length }} zone(s), {{ texteDispositions().length }} disposition(s)), puis validez pour enregistrer la validation et verrouiller le texte.
+                          </p>
+                        } @else {
+                          <p class="integration-validation-card__warning">
+                            {{ validationBlockerMessage() }}
+                          </p>
+                        }
+                      </div>
+                    </div>
+                  </div>
+                  <div class="integration-validation-card__actions">
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      [disabled]="store.validatingTexteId() === t.id_texte || !canValidate()"
+                      [title]="validationBlockerMessage() || 'Valider l\'intégration du texte'"
+                      (click)="store.validateTexteIntegration(t)"
+                    >
+                      <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+                      <span>Valider l'intégration</span>
+                    </button>
+                  </div>
+                </div>
+              }
+            </div>
+
+            <!-- Colonne latérale droite (Site, Acteurs, Carte aperçu, Documents — style Plans de gestion) -->
+            <aside class="detail-side-column">
+              <!-- Carte Site(s) -->
+              <div class="side-card">
+                <div class="side-card__header">
+                  <div class="section-icon-badge section-icon-badge--yellow" aria-hidden="true">
+                    <i class="fi fi-rr-map-marker"></i>
+                  </div>
+                  <h3>{{ linkedSites().length > 1 ? 'Sites (' + linkedSites().length + ')' : 'Site' }}</h3>
+                </div>
+                <div class="side-card__divider"></div>
+
+                @if (linkedSites().length > 0) {
+                  <div class="entity-tile-stack">
+                    @for (site of linkedSites(); track site.id_site) {
+                      <div class="entity-tile">
+                        <div class="entity-tile__icon" aria-hidden="true">
+                          <i class="fi fi-rr-marker"></i>
+                        </div>
+                        <div class="entity-tile__body">
+                          <strong>{{ site.nom_site }}</strong>
+                          @if (site.type_site || site.id_inpn) {
+                            <span>
+                              {{ site.type_site }}{{ site.type_site && site.id_inpn ? ' · ' : '' }}{{ site.id_inpn }}
+                            </span>
+                          }
+                        </div>
+                      </div>
+                    }
+                  </div>
+                  @if (t.couvre_site_entier) {
+                    <div style="margin-top:10px;">
+                      <app-tag-badge
+                        variant="primary"
+                        icon="fi-rr-map"
+                        label="Couvre le périmètre complet"
+                      />
+                    </div>
+                  }
+                } @else {
+                  <div class="empty-state-small">
+                    <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                    <span>Aucun site CICADA rattaché</span>
+                  </div>
+                }
+              </div>
+
+              <!-- Carte Utilisateurs / Acteurs & Validation -->
+              <div class="side-card">
+                <div class="side-card__header">
+                  <div class="section-icon-badge section-icon-badge--salmon" aria-hidden="true">
+                    <i class="fi fi-rr-users"></i>
+                  </div>
+                  <h3>Acteurs &amp; Validation</h3>
+                </div>
+                <div class="side-card__divider"></div>
+
+                <div class="entity-tile-stack">
+                  <div class="entity-tile">
+                    <div class="entity-tile__icon" aria-hidden="true">
+                      <i class="fi fi-rr-user"></i>
+                    </div>
+                    <div class="entity-tile__body">
+                      <strong>{{ t.auteur_saisie || 'Non renseigné' }}</strong>
+                      <span>Auteur de la saisie</span>
+                    </div>
+                    <app-tag-badge variant="info" icon="fi-rr-edit" label="Saisie" />
+                  </div>
+
+                  @if (isLocked()) {
+                    <div class="entity-tile">
+                      <div class="entity-tile__icon" aria-hidden="true">
+                        <i class="fi fi-rr-check-circle"></i>
+                      </div>
+                      <div class="entity-tile__body">
+                        <strong>{{ t.validateur || 'Validateur CICADA' }}</strong>
+                        <span>Validé le {{ ui.formatDate(t.date_validation) }}</span>
+                      </div>
+                      <app-tag-badge variant="success" icon="fi-rr-check" label="Validé" />
+                    </div>
+                  } @else {
+                    <div class="entity-tile">
+                      <div class="entity-tile__icon" aria-hidden="true">
+                        <i class="fi fi-rr-clock"></i>
+                      </div>
+                      <div class="entity-tile__body">
+                        <strong>Validation en attente</strong>
+                        <span>En cours d'intégration</span>
+                      </div>
+                      <app-tag-badge variant="warning" icon="fi-rr-clock" label="En cours" />
+                    </div>
+                  }
+
+                  @let roleCfg = ui.referentStatusConfig(!!(t.is_referent ?? t.can_edit), t.edit_source, t.is_creator);
+                  <div class="entity-tile">
+                    <div class="entity-tile__icon" aria-hidden="true">
+                      <i class="fi fi-rr-shield-check"></i>
+                    </div>
+                    <div class="entity-tile__body">
+                      <strong>{{ store.context()?.user_name || 'Session active' }}</strong>
+                      <span>{{ roleCfg.title }}</span>
+                    </div>
+                    <app-tag-badge [variant]="roleCfg.variant" [icon]="roleCfg.icon" [label]="roleCfg.label" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Carte Aperçu cartographique -->
+              <div class="side-card">
+                <div class="side-card__header">
+                  <div class="section-icon-badge section-icon-badge--pale-green" aria-hidden="true">
+                    <i class="fi fi-rr-map"></i>
+                  </div>
+                  <h3>Carte des zones</h3>
+                </div>
+                <div class="side-card__divider"></div>
+
+                <div class="detail-minimap-wrap">
+                  <div #overviewMiniMap class="detail-minimap"></div>
+                  @if (!hasMiniMapFeatures()) {
+                    <div class="detail-minimap-empty">
+                      <i class="fi fi-rr-map-marker-cross" aria-hidden="true"></i>
+                      <span>Aucune géométrie</span>
+                    </div>
+                  }
+                </div>
+
+                <button
+                  type="button"
+                  class="btn-side-card-action"
+                  (click)="store.switchTexteSection('zones')"
+                >
+                  <i class="fi fi-rr-map" aria-hidden="true"></i>
+                  <span>{{ isLocked() || !t.can_edit ? 'Consulter les zones' : 'Gérer les zones sur la carte' }}</span>
+                </button>
+              </div>
+
+              <!-- Carte Documents & Source officielle -->
+              <div class="side-card">
+                <div class="side-card__header">
+                  <div class="section-icon-badge section-icon-badge--primary" aria-hidden="true">
+                    <i class="fi fi-rr-folder"></i>
+                  </div>
+                  <h3>Documents &amp; Sources</h3>
+                </div>
+                <div class="side-card__divider"></div>
+
+                @if (t.document || t.url) {
+                  <div class="entity-tile-stack">
+                    @if (t.document) {
+                      <a class="entity-tile entity-tile--link" [href]="documentUrl(t.document)" download>
+                        <div class="entity-tile__icon" aria-hidden="true">
+                          <i class="fi fi-rr-clip"></i>
+                        </div>
+                        <div class="entity-tile__body">
+                          <strong>Pièce jointe archivée</strong>
+                          <span>{{ t.document }}</span>
+                        </div>
+                        <i class="fi fi-rr-download entity-tile__arrow" aria-hidden="true"></i>
+                      </a>
+                    }
+                    @if (t.url) {
+                      <a class="entity-tile entity-tile--link" [href]="t.url" target="_blank" rel="noopener">
+                        <div class="entity-tile__icon" aria-hidden="true">
+                          <i class="fi fi-rr-link-alt"></i>
+                        </div>
+                        <div class="entity-tile__body">
+                          <strong>Texte officiel en ligne</strong>
+                          <span>{{ t.url }}</span>
+                        </div>
+                        <i class="fi fi-rr-arrow-up-right-from-square entity-tile__arrow" aria-hidden="true"></i>
+                      </a>
+                    }
+                  </div>
+                } @else {
+                  <div class="empty-state-small">
+                    <i class="fi fi-rr-folder" aria-hidden="true"></i>
+                    <span>Aucune pièce jointe ni lien officiel</span>
+                  </div>
+                }
+              </div>
+            </aside>
+          </div>
+        </section>
+      }
+
+      <!-- ================= SOUS-VUE : ZONES DU TEXTE ================= -->
+      @if (store.texteDetailSection() === 'zones') {
+        <section class="detail-subview-section">
+          <app-zones-tab [scopedTexteId]="t.id_texte" [locked]="isLocked()" />
+        </section>
+      }
+
+      <!-- ================= SOUS-VUE : DISPOSITIONS DU TEXTE ================= -->
+      @if (store.texteDetailSection() === 'dispositions') {
+        <section class="detail-subview-section">
+          <app-dispositions-tab [scopedTexteId]="t.id_texte" [locked]="isLocked()" />
+        </section>
+      }
+
+      <!-- ================= SOUS-VUE : PARAMÉTRAGE / ÉDITION TEXTE ================= -->
+      @if (store.texteDetailSection() === 'edit-texte') {
+        <section class="detail-subview-section">
+          <app-texte-form
+            [texte]="t"
+            [embeddedInDetail]="true"
+            (cancelled)="store.switchTexteSection('overview')"
+            (saved)="onTexteUpdated($event)"
+          />
+        </section>
+      }
+
+      <!-- ================= SOUS-VUE : EXPORTS DU TEXTE ET DES ZONES ================= -->
+      @if (store.texteDetailSection() === 'exports') {
+        <app-texte-exports
+          [texte]="t"
+          [zones]="texteZones()"
+          [dispositions]="texteDispositions()"
+        />
+      }
+    </div>
+  </div>
+} @else {
+  <div class="content-section" style="text-align:center; padding:48px;">
+    <p class="muted">Texte réglementaire introuvable.</p>
+    <button type="button" class="btn btn-primary" (click)="store.backToTextesList()">
+      Retour à la liste des textes
+    </button>
+  </div>
+}

@@ -1,15 +1,15 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, Input, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
-import { Disposition } from '../../core/models/zonages.models';
+import { Disposition, Texte, Zone } from '../../core/models/zonages.models';
 import { ApiService } from '../../core/services/api.service';
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 import {
-  DispositionModalComponent,
-  DispositionModalContext,
-} from './disposition-modal.component';
+  DispositionFormComponent,
+  DispositionFormContext,
+} from './disposition-form.component';
 
 interface DispositionGroup {
   root: Disposition;
@@ -19,20 +19,75 @@ interface DispositionGroup {
 @Component({
   selector: 'app-dispositions-tab',
   standalone: true,
-  imports: [FormsModule, TagBadgeComponent, DispositionModalComponent],
+  imports: [FormsModule, TagBadgeComponent, DispositionFormComponent],
   templateUrl: './dispositions-tab.component.html',
 })
 export class DispositionsTabComponent {
   readonly store = inject(ZonagesStoreService);
+  readonly ui = inject(UiService);
   private readonly api = inject(ApiService);
-  private readonly ui = inject(UiService);
+
+  readonly scopedTexteIdSig = signal<number | null>(null);
+  readonly lockedSig = signal<boolean>(false);
+
+  @Input() set scopedTexteId(val: number | null) {
+    this.scopedTexteIdSig.set(val);
+    if (val !== null) {
+      this.store.dispFilterTexteId.set(String(val));
+    }
+  }
+
+  @Input() set locked(val: boolean) {
+    this.lockedSig.set(Boolean(val));
+  }
 
   readonly filterQuery = signal<string>('');
   readonly filterPortee = signal<string>('');
   readonly filterRegime = signal<string>('');
 
   readonly selectedParentIds = signal<number[]>([]);
-  readonly modalContext = signal<DispositionModalContext | null>(null);
+  readonly formContext = signal<DispositionFormContext | null>(null);
+  readonly showSiblingExceptions = signal<boolean>(false);
+
+  readonly effectiveTexteFilterId = computed<string>(() => {
+    const scoped = this.scopedTexteIdSig();
+    return scoped !== null ? String(scoped) : this.store.dispFilterTexteId();
+  });
+
+  readonly activeTexte = computed<Texte | null>(() => {
+    const tid = this.effectiveTexteFilterId();
+    if (tid) {
+      return this.store.textesById()[Number(tid)] ?? null;
+    }
+    const zid = this.store.dispFilterZoneId();
+    if (zid) {
+      const zone = this.store.zones().find((z) => z.id_zone === Number(zid));
+      if (zone && zone.texte_ids.length === 1) {
+        return this.store.textesById()[zone.texte_ids[0]] ?? null;
+      }
+    }
+    return null;
+  });
+
+  readonly canEditScoped = computed<boolean>(() => {
+    if (this.lockedSig()) return false;
+    const t = this.activeTexte();
+    if (this.scopedTexteIdSig() !== null) {
+      return Boolean(t?.can_edit && !this.store.isTexteLocked(t));
+    }
+    return this.store.canCreateDisposition();
+  });
+
+  readonly selectableZones = computed<Zone[]>(() => {
+    const scoped = this.scopedTexteIdSig();
+    const all = this.store.zones();
+    if (scoped === null) return all;
+    return all.filter((z) => (z.texte_ids || []).includes(scoped));
+  });
+
+  readonly pendingValidationTextes = computed<Texte[]>(() =>
+    this.store.editableTextes().filter((t) => !t.date_validation),
+  );
 
   readonly dispositionsById = computed<Record<number, Disposition>>(() => {
     const map: Record<number, Disposition> = {};
@@ -40,6 +95,52 @@ export class DispositionsTabComponent {
       map[d.id_disposition] = d;
     }
     return map;
+  });
+
+  readonly totalScopedDispositionsCount = computed<number>(() => {
+    const tid = this.effectiveTexteFilterId();
+    const all = this.store.dispositions();
+    if (!tid) return all.length;
+    const numericTid = Number(tid);
+    return all.filter((d) => d.id_texte === numericTid).length;
+  });
+
+  readonly focusedDisposition = computed<Disposition | null>(() => {
+    const id = this.store.focusedDispositionId();
+    if (id === null) return null;
+    const d = this.dispositionsById()[id] ?? null;
+    if (!d) return null;
+    const tid = this.effectiveTexteFilterId();
+    if (tid && d.id_texte !== Number(tid)) return null;
+    return d;
+  });
+
+  readonly focusedParent = computed<Disposition | null>(() => {
+    const focused = this.focusedDisposition();
+    if (!focused?.id_disposition_parente) return null;
+    return this.dispositionsById()[focused.id_disposition_parente] ?? null;
+  });
+
+  readonly focusedRelatedExceptions = computed<Disposition[]>(() => {
+    const focused = this.focusedDisposition();
+    if (!focused) return [];
+    const parent = this.focusedParent();
+    const all = this.store.dispositions();
+    if (parent) {
+      return all.filter(
+        (d) =>
+          d.id_disposition_parente === parent.id_disposition &&
+          d.id_disposition !== focused.id_disposition,
+      );
+    }
+    return all.filter((d) => d.id_disposition_parente === focused.id_disposition);
+  });
+
+  readonly otherDispositionsCount = computed<number>(() => {
+    const total = this.totalScopedDispositionsCount();
+    const focused = this.focusedDisposition();
+    if (!focused) return 0;
+    return Math.max(0, total - 1);
   });
 
   readonly validSelectedParentIds = computed<number[]>(() => {
@@ -50,7 +151,7 @@ export class DispositionsTabComponent {
   });
 
   readonly visibleGroups = computed<DispositionGroup[]>(() => {
-    const tid = this.store.dispFilterTexteId();
+    const tid = this.effectiveTexteFilterId();
     const zid = this.store.dispFilterZoneId();
     const tp = this.filterPortee();
     const reg = this.filterRegime();
@@ -96,9 +197,49 @@ export class DispositionsTabComponent {
     effect(() => {
       const trigger = this.store.createTrigger();
       if (trigger && trigger.tab === 'dispositions') {
-        this.openModal({});
+        this.openForm({});
       }
     });
+
+    effect(() => {
+      const pending = this.store.pendingDispCreate();
+      const scoped = this.scopedTexteIdSig();
+      const canEdit = this.canEditScoped();
+      if (pending && scoped !== null && pending.texteId === scoped && canEdit) {
+        this.store.clearPendingDispCreate();
+        setTimeout(
+          () =>
+            this.openForm({
+              defaultZoneIds: pending.zoneId ? [pending.zoneId] : [],
+            }),
+          60,
+        );
+      }
+    });
+
+    effect(() => {
+      const seq = this.store.formResetSeq();
+      if (seq > 0) {
+        this.closeForm();
+      }
+    });
+
+    effect(() => {
+      this.store.focusedDispositionId();
+      this.showSiblingExceptions.set(false);
+    });
+  }
+
+  focusDisposition(disp: Disposition): void {
+    this.store.setFocusedDisposition(disp.id_disposition);
+  }
+
+  clearFocus(): void {
+    this.store.clearFocusedDisposition();
+  }
+
+  toggleSiblingExceptions(): void {
+    this.showSiblingExceptions.update((v) => !v);
   }
 
   isParentSelected(id: number): boolean {
@@ -120,11 +261,14 @@ export class DispositionsTabComponent {
     this.selectedParentIds.set([]);
   }
 
-  texteName(idTexte: number): string | null {
-    return this.store.textesById()[idTexte]?.nom_reglementation ?? null;
-  }
-
-  openModal(ctx: DispositionModalContext): void {
+  openForm(ctx: DispositionFormContext): void {
+    if (this.lockedSig() || ctx.disposition?.is_locked || ctx.parent?.is_locked) {
+      this.ui.showToast(
+        "Ce texte est validé et verrouillé en lecture seule. Cliquez sur « Modifier ce texte » pour le déverrouiller.",
+        true,
+      );
+      return;
+    }
     if (ctx.disposition && !ctx.disposition.can_edit) {
       this.ui.showToast("Vous n'avez pas les droits de modification sur cette disposition.", true);
       return;
@@ -133,17 +277,35 @@ export class DispositionsTabComponent {
       this.ui.showToast("Vous n'avez pas les droits de modification sur ce texte.", true);
       return;
     }
-    if (!ctx.disposition && !ctx.parent && !ctx.multiParents?.length && !this.store.canCreateDisposition()) {
+    if (!ctx.disposition && !ctx.parent && !ctx.multiParents?.length && !this.canEditScoped()) {
       this.ui.showToast(
         "Aucun texte modifiable dans votre périmètre. Demandez un rôle Référent OG ou site réglementaire.",
         true,
       );
       return;
     }
-    this.modalContext.set(ctx);
+    this.formContext.set(ctx);
+    if (this.scopedTexteIdSig() === null) {
+      this.store.setHeroFormMode(this.heroTitleForContext(ctx));
+    }
   }
 
-  openMultiParentExceptionModal(): void {
+  private heroTitleForContext(ctx: DispositionFormContext): string {
+    if (ctx.disposition) {
+      return 'Modifier la disposition';
+    }
+    if (ctx.multiParents?.length) {
+      return ctx.multiParents.length > 1
+        ? `Nouvelle exception commune (${ctx.multiParents.length} dispositions mères)`
+        : 'Nouvelle exception';
+    }
+    if (ctx.parent) {
+      return 'Nouvelle exception';
+    }
+    return 'Nouvelle disposition réglementaire';
+  }
+
+  openMultiParentExceptionForm(): void {
     const byId = this.dispositionsById();
     const parents = this.validSelectedParentIds()
       .map((id) => byId[id])
@@ -155,19 +317,50 @@ export class DispositionsTabComponent {
       this.ui.showToast('Sélectionnez des règles mères appartenant au même texte.', true);
       return;
     }
-    this.openModal({ multiParents: parents });
+    this.openForm({ multiParents: parents });
   }
 
-  closeModal(): void {
-    this.modalContext.set(null);
+  closeForm(): void {
+    this.formContext.set(null);
+    if (this.store.activeTab() === 'dispositions') {
+      this.store.setHeroFormMode(null);
+    }
   }
 
-  async onModalSaved(ev: { clearSelection: boolean }): Promise<void> {
+  async onFormSaved(ev: { clearSelection: boolean; goToOverview?: boolean }): Promise<void> {
+    const ctx = this.formContext();
     if (ev.clearSelection) {
       this.selectedParentIds.set([]);
     }
-    this.closeModal();
+    if (ctx && !ctx.disposition && !ctx.parent) {
+      this.store.clearFocusedDisposition();
+    } else if (ctx?.parent && this.focusedParent()?.id_disposition === ctx.parent.id_disposition) {
+      this.showSiblingExceptions.set(true);
+    }
+    this.closeForm();
     await this.store.refreshAllData();
+    if (ev.goToOverview && this.scopedTexteIdSig() !== null) {
+      this.store.switchTexteSection('overview');
+    }
+  }
+
+  async validateDispositionsAndContinue(): Promise<void> {
+    const t = this.activeTexte();
+    const nbDisps = this.totalScopedDispositionsCount();
+    const warning =
+      nbDisps === 0
+        ? " Attention : aucune disposition n'est encore saisie pour ce texte."
+        : ` (${nbDisps} disposition${nbDisps > 1 ? 's' : ''} saisie${nbDisps > 1 ? 's' : ''}).`;
+    const ok = await this.ui.confirm({
+      title: 'Valider les dispositions réglementaires',
+      message:
+        `Confirmez-vous la validation des dispositions${t ? ` du texte « ${t.nom_reglementation} »` : ''}${warning} pour passer à la synthèse et validation finale ?`,
+      confirmLabel: 'Valider et passer à la synthèse',
+      cancelLabel: 'Rester sur les dispositions',
+      danger: false,
+    });
+    if (!ok) return;
+    this.store.switchTexteSection('overview');
   }
 
   async deleteDisposition(disp: Disposition): Promise<void> {
@@ -179,7 +372,18 @@ export class DispositionsTabComponent {
     if (!ok) return;
 
     try {
+      const wasFocused = this.store.focusedDispositionId() === disp.id_disposition;
+      const wasFocusedParent = this.focusedParent()?.id_disposition === disp.id_disposition;
       await this.api.deleteDisposition(disp.id_disposition);
+      if (wasFocused) {
+        if (disp.id_disposition_parente) {
+          this.store.setFocusedDisposition(disp.id_disposition_parente);
+        } else {
+          this.store.clearFocusedDisposition();
+        }
+      } else if (wasFocusedParent) {
+        this.store.clearFocusedDisposition();
+      }
       await this.store.refreshAllData();
       this.ui.showToast('Disposition supprimée.');
     } catch (err) {

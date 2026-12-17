@@ -1,4 +1,4 @@
-# Module Docker CICADA : Zonages réglementaires (Standard ZPF)
+# Module Docker CICADA : Zonage réglementaire (Standard ZPF)
 
 Module externe autonome pour la bancarisation des zonages réglementaires (standard ZPF / LIFE Biodiv'France) dans CICADA.
 
@@ -47,25 +47,29 @@ cicada-module-zonages-reglementaires/
         │   ├── app.config.ts
         │   ├── core/                     # models/, services/ (api, ui, zonages-store)
         │   ├── shared/                   # components/ (confirm-dialog, toast, tag-badge), map-layers.ts
-        │   └── features/                 # textes/, zones/, dispositions/, referentiel/, access/
+        │   └── features/                 # home/, explorer/, textes/, zones/, dispositions/, access/
         └── assets/
             └── vendor/                   # leaflet/, leaflet-draw/ embarqués
 ```
 
 ## Architecture PostgreSQL / PostGIS cloisonnée & lecture seule CICADA
 
-- Ce module s'exécute dans son **propre conteneur Docker isolé** et déclare `LABEL org.cicada.module.database="postgres"`.
+- Ce module s'exécute dans son **propre conteneur Docker isolé** (réseau interne dédié, `ReadonlyRootfs`, `CapDrop ALL`, `no-new-privileges`, utilisateur non-root `moduleuser` UID `10001`) et déclare `LABEL org.cicada.module.database="postgres"` ainsi que `LABEL org.cicada.module.storage="volume"` (volume nommé dédié sur `/module/data` pour les pièces jointes).
 - Au démarrage du conteneur, CICADA provisionne automatiquement dans sa base PostgreSQL / PostGIS :
-  - un **rôle dédié** `cicada_mod_zonages_reglementaires` (sans droit `SUPERUSER`, `CREATEDB` ni `CREATEROLE`) ;
+  - un **rôle dédié** `cicada_mod_zonages_reglementaires` (sans droit `SUPERUSER`, `CREATEDB` ni `CREATEROLE`, avec `CONNECTION LIMIT 10` et timeouts stricts ; verrouillé `NOLOGIN` à la désinstallation) ;
   - un **schéma dédié** `mod_zonages_reglementaires` détenu par ce rôle, qui stocke les 5 tables du MCD (`t_texte`, `t_zone` avec colonne PostGIS `geometry(Geometry, 4326)` + index GIST, `cor_texte_zone`, `t_disposition` avec `attributs JSONB`, `cor_disposition_zone`) ;
-  - un accès **strictement `SELECT` (lecture seule)** sur les schémas de référence CICADA (`referentiels`, `ref_geo`, `ref_nomenclatures`, `general`, `taxonomie`, `ref_habitats`, `ref_inpg`, `ref_campanule`, `utilisateurs.bib_organismes`) — **aucun droit d'écriture sur le noyau CICADA, aucun accès à `utilisateurs.t_roles` ni aux secrets**.
+  - un accès **strictement `SELECT` (lecture seule)** limité aux référentiels publics et tables autorisées du noyau CICADA (`ref_geo`, `ref_nomenclatures`, `taxonomie`, `ref_habitats`, `ref_inpg`, `ref_campanule`, `referentiels.t_espace_protege`, `referentiels.cor_ep_og`, `utilisateurs.bib_organismes`) — **aucun droit d'écriture sur le noyau CICADA, aucun accès à `general`, `utilisateurs.t_roles`, `referentiels.cor_redacteur_site`, `fichiers` ni aux secrets**.
+- **Durcissement HTTP & iframe CICADA** :
+  - Toute requête vers le module (hors `GET /health`) exige le secret partagé `X-Cicada-Internal-Secret` injecté par le proxy CICADA (variable `CICADA_INTERNAL_SECRET`, comparaison en temps constant).
+  - L'origine parente certifiée `X-Cicada-Host-Origin` est injectée côté serveur dans `<meta name="cicada-host-origin">` et exposée par `GET /api/context` : le frontend cible et vérifie strictement `event.origin` et `event.source === window.parent` pour tous les échanges `postMessage` cross-origin (et rafraîchit ses données sur `cicada:host:session-refreshed`).
+  - Les fonds de carte Leaflet utilisent uniquement des sources autorisées par la CSP stricte du proxy CICADA : **OpenStreetMap** (`https://*.tile.openstreetmap.org`, fond par défaut), **Plan IGN v2** et **Photo aérienne IGN** (`https://data.geopf.fr`) ainsi que **CARTO Voyager** (`https://*.basemaps.cartocdn.com`).
 - En complément, le pont HTTP interne lecture seule (`/api/modules/bridge/sites/`, `plans/`, `organismes/`) filtre les données CICADA selon les droits réels de l'utilisateur connecté pour :
   - proposer la liste des **espaces protégés CICADA** (`ID_SITE`) à l'Étape 1 ;
   - afficher leurs **périmètres en fond de référence** sur la carte Leaflet à l'Étape 2 ;
   - copier en un clic le périmètre d'un site CICADA dans `mod_zonages_reglementaires.t_zone` (sans modifier le site CICADA).
 - **Persistance** : les données étant stockées dans PostgreSQL (`mod_zonages_reglementaires`), elles persistent lors de la mise à jour ou du redémarrage du conteneur.
 - **Lecture publique & écriture contrôlée par rôles réglementaires (cohérent avec *Mes sites*, sans modification du noyau CICADA)** :
-  - `LABEL org.cicada.module.requires_access="false"` par défaut : tous les utilisateurs connectés peuvent consulter et exporter l'ensemble des textes, zones, dispositions et pièces jointes (données réglementaires publiques).
+  - `LABEL org.cicada.module.requires_access="true"` par défaut : la gestion des accès CICADA est activée dès l'installation du module afin que les demandes de rôles réglementaires (`POST /api/validations/request_module_access/`) fonctionnent immédiatement sans erreur ; la consultation et l'export des données restent ouverts dans le module.
   - La création, la modification et la suppression suivent les rôles CICADA et les rôles propres au module :
     - **Super administrateur** (`super_admin`) : édition globale.
     - **Référent OG** (`admin_og` CICADA) : édition sur tous les sites de son organisme (`referentiels.cor_ep_og`).
@@ -74,7 +78,6 @@ cicada-module-zonages-reglementaires/
     - **Référent site réglementaire** (`role_site:<id_site>` certifié via `/_cicada/resources/role_site:<id>` et validé par `ValidationRequest` CICADA) : édition sur ce site **uniquement dans ce module**.
     - **Autres utilisateurs** : lecture seule.
   - Les demandes de rôles réglementaires passent par la modale native CICADA (`postMessage`), remontent dans **Mes demandes** et **Administration › Validations**, et sont lues en direct via `/api/modules/bridge/access/` (aucune table d'accès locale dupliquée dans le module).
-  - *Note CICADA* : si votre instance CICADA n'autorise `POST /api/validations/request_module_access/` que lorsque le module est configuré en « Accès sur demande » dans **Administration › Accès modules**, vous pouvez activer ce réglage côté CICADA sans impacter la lecture publique (qui reste toujours ouverte dans le module).
 
 ## 1. Construire l'image Docker en local
 

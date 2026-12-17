@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
-import { Texte, TextePayload } from '../../core/models/zonages.models';
+import { CicadaSite, Texte, TextePayload } from '../../core/models/zonages.models';
 import { ApiService } from '../../core/services/api.service';
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
@@ -29,6 +29,7 @@ export class TexteFormComponent implements OnChanges {
   private readonly api = inject(ApiService);
 
   @Input() texte: Texte | null = null;
+  @Input() embeddedInDetail = false;
   @Output() cancelled = new EventEmitter<void>();
   @Output() saved = new EventEmitter<{ texte: Texte; openZones: boolean }>();
 
@@ -38,12 +39,14 @@ export class TexteFormComponent implements OnChanges {
   readonly dragOver = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
   selectedFile: File | null = null;
-  submitMode: 'list' | 'zones' = 'list';
+  siteSearch = '';
+  selectedSiteIds: number[] = [];
+  manualSiteIdsText = '';
 
   form = {
     nom_reglementation: '',
     titre_texte: '',
-    id_site: '',
+    couvre_site_entier: false,
     type_reglementation: '',
     id_texte_modifie: '',
     type_texte: '',
@@ -58,26 +61,28 @@ export class TexteFormComponent implements OnChanges {
     ref: '',
     url: '',
     auteur_saisie: '',
-    validateur: '',
-    date_validation: '',
   };
 
   ngOnChanges(): void {
     const t = this.texte;
     this.selectedFile = null;
+    this.siteSearch = '';
     if (this.fileInput?.nativeElement) {
       this.fileInput.nativeElement.value = '';
     }
     const editableSites = this.store.editableCicadaSites();
-    const defaultSiteId =
-      !t && !this.store.hasGlobalWrite() && editableSites.length === 1
-        ? String(editableSites[0].id_site)
-        : '';
+    const initialSiteIds = t
+      ? this.store.getTexteSiteIds(t)
+      : !this.store.hasGlobalWrite() && editableSites.length === 1
+        ? [editableSites[0].id_site]
+        : [];
+    this.selectedSiteIds = [...initialSiteIds];
+    this.manualSiteIdsText = initialSiteIds.join(', ');
 
     this.form = {
       nom_reglementation: t ? t.nom_reglementation : '',
       titre_texte: t ? t.titre_texte : '',
-      id_site: t && t.id_site ? String(t.id_site) : defaultSiteId,
+      couvre_site_entier: Boolean(t?.couvre_site_entier),
       type_reglementation: t ? t.type_reglementation : '',
       id_texte_modifie: t && t.id_texte_modifie ? String(t.id_texte_modifie) : '',
       type_texte: t ? t.type_texte : '',
@@ -92,8 +97,6 @@ export class TexteFormComponent implements OnChanges {
       ref: t ? t.ref : '',
       url: t ? t.url : '',
       auteur_saisie: t ? t.auteur_saisie : (this.store.context()?.user_name || ''),
-      validateur: t ? t.validateur : '',
-      date_validation: t ? t.date_validation : '',
     };
 
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -110,28 +113,67 @@ export class TexteFormComponent implements OnChanges {
     return !this.store.hasGlobalWrite();
   }
 
-  get selectableSites() {
-    return this.store.hasGlobalWrite()
+  get selectableSites(): CicadaSite[] {
+    const base = this.store.hasGlobalWrite()
       ? this.store.cicadaSites()
       : this.store.editableCicadaSites();
+    const byId = new Map<number, CicadaSite>();
+    for (const s of base) {
+      byId.set(s.id_site, s);
+    }
+    // Conserve visibles les sites déjà rattachés au texte en édition
+    if (this.texte) {
+      for (const s of this.store.getTexteSites(this.texte)) {
+        if (!byId.has(s.id_site)) {
+          byId.set(s.id_site, s);
+        }
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.nom_site.localeCompare(b.nom_site, 'fr'));
+  }
+
+  get filteredSelectableSites(): CicadaSite[] {
+    const q = this.normalizeText(this.siteSearch.trim());
+    const list = this.selectableSites;
+    if (!q) return list;
+    return list.filter((s) =>
+      this.normalizeText(`${s.id_site} ${s.nom_site} ${s.type_site || ''} ${s.id_inpn || ''}`).includes(q),
+    );
+  }
+
+  get selectedSitesObjects(): CicadaSite[] {
+    const byId = new Map<number, CicadaSite>();
+    for (const s of this.selectableSites) {
+      byId.set(s.id_site, s);
+    }
+    return this.selectedSiteIds.map(
+      (sid) => byId.get(sid) || this.store.cicadaSitesById()[sid] || { id_site: sid, nom_site: `Site #${sid}` },
+    );
   }
 
   get useCicadaSiteSelect(): boolean {
     return this.selectableSites.length > 0;
   }
 
+  get effectiveSelectedSiteIds(): number[] {
+    if (this.useCicadaSiteSelect) {
+      return this.selectedSiteIds;
+    }
+    return this.parseManualSiteIds(this.manualSiteIdsText);
+  }
+
   get siteHint(): string {
     if (!this.store.hasGlobalWrite()) {
       const n = this.selectableSites.length;
-      return `Sites CICADA sur lesquels vous disposez d'un rôle d'édition (${n} site${n > 1 ? 's' : ''}).`;
+      return `Sélectionnez un ou plusieurs sites CICADA de votre périmètre d'édition (${n} disponible${n > 1 ? 's' : ''}).`;
     }
     if (this.useCicadaSiteSelect) {
-      return `Liste lue en direct depuis CICADA en lecture seule (${this.selectableSites.length} sites).`;
+      return `Sélection multiple autorisée — liste lue en direct depuis CICADA (${this.selectableSites.length} sites).`;
     }
     if (this.store.cicadaBridgeAvailable()) {
       return "Connecté à CICADA (lecture seule) — aucun site actif n'existe encore dans votre instance.";
     }
-    return 'Référence en lecture seule vers CICADA (aucune modification du noyau).';
+    return 'Identifiants numériques séparés par des virgules (ex. 101, 202).';
   }
 
   get pickedDocLabel(): string {
@@ -146,14 +188,70 @@ export class TexteFormComponent implements OnChanges {
       : '';
   }
 
-  formatSiteOption(site: { id_site: number; nom_site: string; type_site?: string; id_inpn?: string }): string {
-    const extra = [site.type_site, site.id_inpn].filter(Boolean).join(' · ');
-    return `#${site.id_site} — ${site.nom_site}${extra ? ` (${extra})` : ''}`;
+  isSiteSelected(idSite: number): boolean {
+    return this.selectedSiteIds.includes(idSite);
+  }
+
+  toggleSiteSelection(idSite: number, checked: boolean): void {
+    if (checked) {
+      if (!this.selectedSiteIds.includes(idSite)) {
+        this.selectedSiteIds = [...this.selectedSiteIds, idSite];
+      }
+    } else {
+      this.selectedSiteIds = this.selectedSiteIds.filter((id) => id !== idSite);
+      if (this.selectedSiteIds.length === 0) {
+        this.form.couvre_site_entier = false;
+      }
+    }
+  }
+
+  removeSiteSelection(idSite: number): void {
+    this.toggleSiteSelection(idSite, false);
+  }
+
+  clearSiteSelections(): void {
+    this.selectedSiteIds = [];
+    this.form.couvre_site_entier = false;
+  }
+
+  private parseManualSiteIds(raw: string): number[] {
+    const out: number[] = [];
+    for (const part of (raw || '').split(/[\s,;]+/)) {
+      const num = Number(part.trim());
+      if (Number.isInteger(num) && num > 0 && !out.includes(num)) {
+        out.push(num);
+      }
+    }
+    return out;
+  }
+
+  private normalizeText(text: string): string {
+    return text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }
+
+  private applySelectedFile(file: File | null): void {
+    if (!file) {
+      this.selectedFile = null;
+      return;
+    }
+    const maxMb = this.store.maxUploadMb();
+    if (file.size > maxMb * 1024 * 1024) {
+      this.selectedFile = null;
+      this.ui.showToast(`Fichier trop volumineux (max ${maxMb} Mo).`, true);
+      return;
+    }
+    this.selectedFile = file;
   }
 
   onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
-    this.selectedFile = input.files?.[0] ?? null;
+    this.applySelectedFile(input.files?.[0] ?? null);
+    if (!this.selectedFile) {
+      input.value = '';
+    }
   }
 
   onDragOver(event: DragEvent): void {
@@ -169,23 +267,10 @@ export class TexteFormComponent implements OnChanges {
   onDrop(event: DragEvent): void {
     event.preventDefault();
     this.dragOver.set(false);
-    const file = event.dataTransfer?.files?.[0];
+    const file = event.dataTransfer?.files?.[0] ?? null;
     if (file) {
-      this.selectedFile = file;
+      this.applySelectedFile(file);
     }
-  }
-
-  private fileToBase64(file: File): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const res = String(reader.result || '');
-        const idx = res.indexOf(',');
-        resolve(idx >= 0 ? res.slice(idx + 1) : res);
-      };
-      reader.onerror = () => reject(new Error('Impossible de lire le fichier.'));
-      reader.readAsDataURL(file);
-    });
   }
 
   async onSubmit(): Promise<void> {
@@ -193,11 +278,17 @@ export class TexteFormComponent implements OnChanges {
       this.ui.showToast('Veuillez renseigner le nom et le titre complet du texte.', true);
       return;
     }
-    if (this.siteRequired && !this.form.id_site) {
-      this.ui.showToast("Veuillez sélectionner un site CICADA de votre périmètre d'édition.", true);
+
+    const siteIds = this.effectiveSelectedSiteIds;
+    if (this.siteRequired && siteIds.length === 0) {
+      this.ui.showToast(
+        "Veuillez sélectionner au moins un site CICADA de votre périmètre d'édition.",
+        true,
+      );
       return;
     }
 
+    const couvreSiteEntier = Boolean(this.form.couvre_site_entier && siteIds.length > 0);
     const payload: TextePayload = {
       nom_reglementation: this.form.nom_reglementation.trim(),
       titre_texte: this.form.titre_texte.trim(),
@@ -205,7 +296,12 @@ export class TexteFormComponent implements OnChanges {
       type_texte: this.form.type_texte,
       autorite: this.form.autorite,
       statut_texte: this.form.statut_texte,
-      id_site: this.form.id_site ? String(this.form.id_site) : null,
+      id_site: siteIds.length > 0 ? siteIds[0] : null,
+      site_ids: siteIds,
+      couvre_site_entier: couvreSiteEntier,
+      site_geoms: couvreSiteEntier
+        ? (this.store.buildSiteGeomsFallback(siteIds) as TextePayload['site_geoms'])
+        : undefined,
       ref: this.form.ref.trim(),
       url: this.form.url.trim(),
       permanent_temporaire: this.form.permanent_temporaire === '1',
@@ -216,31 +312,40 @@ export class TexteFormComponent implements OnChanges {
       date_entree_vigueur: this.form.date_entree_vigueur,
       id_texte_modifie: this.form.id_texte_modifie || null,
       auteur_saisie: this.form.auteur_saisie.trim(),
-      validateur: this.form.validateur.trim(),
-      date_validation: this.form.date_validation,
     };
 
     this.saving.set(true);
     try {
+      const isEdit = Boolean(this.texte);
       const savedTexte = this.texte
         ? await this.api.updateTexte(this.texte.id_texte, payload)
         : await this.api.createTexte(payload);
 
       if (this.selectedFile) {
-        const b64 = await this.fileToBase64(this.selectedFile);
-        await this.api.uploadTexteDocument(savedTexte.id_texte, this.selectedFile.name, b64);
+        await this.api.uploadTexteDocument(savedTexte.id_texte, this.selectedFile);
       }
 
-      const isEdit = Boolean(this.texte);
-      const openZones = this.submitMode === 'zones';
-      this.submitMode = 'list';
-
-      this.saved.emit({ texte: savedTexte, openZones });
       this.ui.showToast(
         isEdit
-          ? 'Texte mis à jour.'
+          ? 'Modifications du texte enregistrées.'
           : 'Texte réglementaire enregistré. Vous êtes désormais référent de ce texte.',
       );
+
+      const fullSiteNote = couvreSiteEntier
+        ? ` Le périmètre complet du / des site(s) sélectionné(s) a été associé en tant que zone.`
+        : '';
+
+      const goToZones = await this.ui.confirm({
+        title: "Passer à l'étape suivante — Zones",
+        message: isEdit
+          ? `Les modifications du texte « ${savedTexte.nom_reglementation} » ont été enregistrées.${fullSiteNote} Souhaitez-vous passer à l'étape suivante pour vérifier ou définir les zones géographiques ?`
+          : `Le texte « ${savedTexte.nom_reglementation} » a bien été enregistré.${fullSiteNote} Souhaitez-vous passer à l'étape suivante pour définir les zones géographiques ?`,
+        confirmLabel: 'Passer aux zones',
+        cancelLabel: "Voir la vue d'ensemble",
+        danger: false,
+      });
+
+      this.saved.emit({ texte: savedTexte, openZones: goToZones });
     } catch (err) {
       this.ui.showToast(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.', true);
     } finally {

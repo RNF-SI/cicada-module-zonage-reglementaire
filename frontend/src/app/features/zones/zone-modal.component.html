@@ -4,136 +4,76 @@
   id="modal-zone"
   role="dialog"
   aria-modal="true"
+  aria-labelledby="zone-modal-title"
   (click)="onBackdropClick($event)"
 >
-  <div class="modal-dialog modal-dialog--xl" [class.modal-dialog--fullscreen]="editMapExpanded()">
-    <div class="modal-header">
-      <h2>{{ modalTitle }}</h2>
-      <button type="button" class="modal-close" aria-label="Fermer" (click)="closed.emit()">
-        &times;
+  <div
+    class="modal-dialog site-modal-dialog"
+    [class.modal-dialog--fullscreen]="editMapExpanded()"
+  >
+    <!-- En-tête blanc épuré (identique à la modale « Nouveau site » de Mes sites) -->
+    <div class="role-modal-header">
+      <h2 id="zone-modal-title">
+        <i class="fi fi-rr-marker" aria-hidden="true"></i>
+        <span>{{ modalTitle }}</span>
+      </h2>
+      <button
+        type="button"
+        class="role-modal-close"
+        aria-label="Fermer"
+        (click)="closed.emit()"
+      >
+        <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
       </button>
     </div>
 
-    <div class="modal-body">
-      <form (ngSubmit)="onSubmit()">
-        <div class="form-grid-2" [class.zone-modal-grid--expanded]="editMapExpanded()">
-          <div>
-            <div class="field" style="margin-bottom:12px;">
-              <label for="z-nom">
-                Nom de la zone géographique (NOM_ZONE) <span class="req">*</span>
-              </label>
-              <input
-                type="text"
-                id="z-nom"
-                name="nom_zone"
-                required
-                placeholder="Ex. Zone cœur — Secteur A"
-                [(ngModel)]="nomZone"
-              />
-            </div>
+    <form class="site-modal-form-wrap" (ngSubmit)="onSubmit()">
+      <div class="site-modal-body">
+        @if (errorMessage()) {
+          <div class="site-modal-error-banner" role="alert">
+            <i class="fi fi-rr-exclamation" aria-hidden="true"></i>
+            <span>{{ errorMessage() }}</span>
+          </div>
+        }
 
-            <div class="field" style="margin-bottom:12px;">
-              <label for="z-desc">Définition légale du périmètre (DESCRIPTION)</label>
-              <textarea
-                id="z-desc"
-                name="description"
-                rows="3"
-                placeholder="Parcelles, sections cadastrales, limites naturelles telles que rédigées dans le texte…"
-                [(ngModel)]="description"
-              ></textarea>
-            </div>
+        <div
+          class="site-form-layout"
+          [class.site-form-layout--expanded]="editMapExpanded()"
+        >
+          <!-- Colonne Gauche : Carte + bouton Importer un fichier (design « Nouveau site ») -->
+          <div class="site-modal-map-col">
+            <div class="site-modal-col-header">
+              <h3 class="site-modal-col-title">
+                <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                <span>Localisation</span>
+              </h3>
 
-            <div class="field" style="margin-bottom:12px;">
-              <label>Textes réglementaires associés (3_Texte_Zone)</label>
-              <div
-                class="picker-list"
-                style="max-height:120px; border:1px solid var(--gray); padding:6px; border-radius:4px;"
+              <button
+                type="button"
+                class="btn-import-geom"
+                (click)="triggerGeometryImport()"
               >
-                @if (store.editableTextes().length === 0) {
-                  <span class="muted">Aucun texte modifiable dans votre périmètre.</span>
-                } @else {
-                  @for (t of store.editableTextes(); track t.id_texte) {
-                    <label class="picker-option">
-                      <input
-                        type="checkbox"
-                        [checked]="isTexteChecked(t.id_texte)"
-                        (change)="toggleTexte(t.id_texte, $any($event.target).checked)"
-                      />
-                      <span><strong>#{{ t.id_texte }}</strong> — {{ t.nom_reglementation }}</span>
-                    </label>
-                  }
-                }
-              </div>
-            </div>
-
-            @if (store.cicadaBridgeAvailable() && store.cicadaSitesWithGeom().length > 0) {
-              <div class="field" style="margin-bottom:10px;">
-                <label for="z-import-cicada-site">
-                  Copier le périmètre d'un site CICADA
-                </label>
-                <div style="display:flex; gap:6px;">
-                  <select
-                    id="z-import-cicada-site"
-                    name="cicada_site"
-                    style="flex:1;"
-                    [(ngModel)]="selectedCicadaSiteId"
-                  >
-                    <option value="">— Choisir un site CICADA —</option>
-                    @for (s of store.cicadaSitesWithGeom(); track s.id_site) {
-                      <option [value]="'' + s.id_site">
-                        #{{ s.id_site }} — {{ s.nom_site }}{{ s.type_site ? ' (' + s.type_site + ')' : '' }}
-                      </option>
-                    }
-                  </select>
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-sm"
-                    (click)="importCicadaSiteGeometry()"
-                  >
-                    Copier
-                  </button>
-                </div>
-                <span class="hint">
-                  Vous pouvez aussi cliquer directement sur un site sur la carte.
-                </span>
-              </div>
-            }
-
-            <div class="field">
-              <label for="z-geojson-file">
-                Importer un fichier GeoJSON (.geojson / .json, WGS84)
-              </label>
+                <i class="fi fi-rr-folder-upload" aria-hidden="true"></i>
+                <span>Importer un fichier</span>
+              </button>
               <input
+                #geojsonFileInput
                 type="file"
-                id="z-geojson-file"
                 accept=".geojson,.json"
+                style="display:none;"
                 (change)="onGeojsonFileUpload($event)"
               />
             </div>
 
-            <div class="field" style="margin-top:10px;">
-              <label for="z-geom">Géométrie GeoJSON (GEOM — EPSG:4326)</label>
-              <textarea
-                id="z-geom"
-                name="geom"
-                rows="3"
-                class="mono"
-                placeholder='{"type":"Polygon","coordinates":[[[4.5,43.5],...]]}'
-                [(ngModel)]="geomText"
-              ></textarea>
-            </div>
-          </div>
-
-          <div class="zone-modal-map-col">
-            <div class="map-stage map-stage--embedded">
+            <div class="map-stage map-stage--embedded site-modal-map-stage">
               <div
                 #editMapContainer
                 id="zone-edit-map"
-                class="zone-edit-map-canvas"
+                class="zone-edit-map-canvas site-modal-map-canvas"
                 [class.zone-edit-map-canvas--expanded]="editMapExpanded()"
               ></div>
 
-              <!-- Pilule Recentrer + bouton Plein écran identiques à Mes sites -->
+              <!-- Pilule Recentrer + bouton Plein écran (identiques à Mes sites) -->
               <button
                 type="button"
                 class="map-float-recenter"
@@ -160,35 +100,202 @@
               </button>
             </div>
 
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; gap:8px; flex-wrap:wrap;">
-              <label class="map-toggle-label" style="font-size:12.5px;">
-                <input
-                  type="checkbox"
-                  [ngModel]="showSitesRef()"
-                  name="show_sites_ref"
-                  (ngModelChange)="toggleSitesRef($event)"
-                />
-                <span>Afficher les sites CICADA</span>
-              </label>
+            <p class="site-modal-map-help">
+              Dessinez un polygone, une ligne ou un point sur la carte, cochez une réserve associée à droite, ou importez un fichier GeoJSON (WGS84).
+            </p>
 
+            <div class="site-modal-map-tools">
               <button
                 type="button"
-                class="btn btn-ghost btn-sm"
-                (click)="syncTextareaToEditMap()"
+                class="btn-link-inline"
+                (click)="showAdvancedGeojson.update(v => !v)"
               >
-                Afficher le GeoJSON saisi
+                <i
+                  class="fi"
+                  [class.fi-rr-angle-small-down]="!showAdvancedGeojson()"
+                  [class.fi-rr-angle-small-up]="showAdvancedGeojson()"
+                  aria-hidden="true"
+                ></i>
+                <span>{{ showAdvancedGeojson() ? 'Masquer GeoJSON' : 'GeoJSON avancé' }}</span>
               </button>
+            </div>
+
+            @if (showAdvancedGeojson()) {
+              <div class="field" style="margin-top:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                  <label for="z-geom">Géométrie GeoJSON (EPSG:4326)</label>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    (click)="syncTextareaToEditMap()"
+                  >
+                    Afficher sur la carte
+                  </button>
+                </div>
+                <textarea
+                  id="z-geom"
+                  name="geom"
+                  rows="3"
+                  class="mono"
+                  placeholder='{"type":"Polygon","coordinates":[[[4.5,43.5],...]]}'
+                  [(ngModel)]="geomText"
+                ></textarea>
+              </div>
+            }
+          </div>
+
+          <!-- Colonne Droite : Formulaire « Informations de la zone » (design « Nouveau site ») -->
+          <div class="site-modal-form-col">
+            <h3 class="site-modal-col-title">
+              <i class="fi fi-rr-info" aria-hidden="true"></i>
+              <span>Informations de la zone</span>
+            </h3>
+
+            <div class="site-modal-fields">
+              <div class="field">
+                <label for="z-nom">
+                  Nom de la zone géographique <span class="req">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="z-nom"
+                  name="nom_zone"
+                  required
+                  placeholder="Ex. Zone cœur — Secteur A"
+                  [(ngModel)]="nomZone"
+                />
+              </div>
+
+              <div class="field">
+                <label for="z-desc">
+                  Définition légale du périmètre
+                </label>
+                <textarea
+                  id="z-desc"
+                  name="description"
+                  rows="3"
+                  placeholder="Parcelles, sections cadastrales, limites naturelles telles que rédigées dans le texte…"
+                  [(ngModel)]="description"
+                ></textarea>
+              </div>
+
+              <!-- Réserve(s) associée(s) au texte : cocher directement au lieu de chercher sur la carte -->
+              <div class="associated-sites-card">
+                <div class="associated-sites-card__head">
+                  <i class="fi fi-rr-map" aria-hidden="true"></i>
+                  <div>
+                    <strong>Périmètre de la réserve / du site associé</strong>
+                    <span>
+                      Cochez directement un site associé au texte pour reprendre son périmètre sans le chercher sur la carte.
+                    </span>
+                  </div>
+                </div>
+
+                @if (associatedSites.length === 0) {
+                  <p class="associated-sites-card__empty">
+                    Aucun site CICADA n'est rattaché au(x) texte(s) sélectionné(s). Dessinez la zone sur la carte ou importez un GeoJSON.
+                  </p>
+                } @else {
+                  @if (associatedSitesWithGeom.length > 1) {
+                    <label class="associated-site-option associated-site-option--all">
+                      <input
+                        type="checkbox"
+                        [checked]="allAssociatedSitesChecked"
+                        [indeterminate]="someAssociatedSitesChecked"
+                        (change)="toggleAllAssociatedSites($any($event.target).checked)"
+                      />
+                      <span>
+                        <strong>Couvrir tout le périmètre des sites associés</strong>
+                        <small>({{ associatedSitesWithGeom.length }} sites)</small>
+                      </span>
+                    </label>
+                  }
+
+                  <div class="associated-sites-list">
+                    @for (s of associatedSites; track s.id_site) {
+                      <label
+                        class="associated-site-option"
+                        [class.checked]="isAssociatedSiteChecked(s.id_site)"
+                        [class.disabled]="!s.geom"
+                      >
+                        <input
+                          type="checkbox"
+                          [disabled]="!s.geom"
+                          [checked]="isAssociatedSiteChecked(s.id_site)"
+                          (change)="toggleAssociatedSite(s, $any($event.target).checked)"
+                        />
+                        <div class="associated-site-option__body">
+                          <span class="associated-site-option__name">
+                            {{ associatedSites.length === 1 ? 'Couvrir tout le périmètre : ' + s.nom_site : s.nom_site }}
+                          </span>
+                          <span class="associated-site-option__meta">
+                            @if (s.type_site) {
+                              {{ s.type_site }}
+                            }
+                            @if (s.id_inpn) {
+                              {{ s.type_site ? ' · ' : '' }}{{ s.id_inpn }}
+                            }
+                            @if (!s.geom) {
+                              {{ (s.type_site || s.id_inpn) ? ' · ' : '' }}Aucun périmètre cartographié dans CICADA
+                            }
+                          </span>
+                        </div>
+                      </label>
+                    }
+                  </div>
+                }
+              </div>
+
+              <div class="field">
+                <label>
+                  Textes réglementaires associés
+                </label>
+                <div class="picker-list site-modal-textes-picker">
+                  @if (store.editableTextes().length === 0) {
+                    <span class="muted">Aucun texte modifiable dans votre périmètre.</span>
+                  } @else {
+                    @for (t of store.editableTextes(); track t.id_texte) {
+                      <label class="picker-option">
+                        <input
+                          type="checkbox"
+                          [checked]="isTexteChecked(t.id_texte)"
+                          (change)="toggleTexte(t.id_texte, $any($event.target).checked)"
+                        />
+                        <span><strong>#{{ t.id_texte }}</strong> — {{ t.nom_reglementation }}</span>
+                      </label>
+                    }
+                  }
+                </div>
+              </div>
             </div>
           </div>
         </div>
+      </div>
 
-        <div class="form-actions">
-          <button type="button" class="btn btn-ghost" (click)="closed.emit()">Annuler</button>
-          <button type="submit" class="btn btn-primary" [disabled]="saving()">
-            Enregistrer la zone
-          </button>
-        </div>
-      </form>
-    </div>
+      <!-- Pied de modale séparé (identique à la modale « Nouveau site » de Mes sites) -->
+      <div class="site-modal-footer">
+        <button
+          type="button"
+          class="btn btn-ghost"
+          [disabled]="saving()"
+          (click)="closed.emit()"
+        >
+          Annuler
+        </button>
+        <button
+          type="submit"
+          class="btn btn-primary"
+          [disabled]="saving()"
+        >
+          @if (saving()) {
+            <span>Enregistrement…</span>
+          } @else if (zone) {
+            <span>Enregistrer</span>
+          } @else {
+            <span>Créer</span>
+          }
+        </button>
+      </div>
+    </form>
   </div>
 </div>

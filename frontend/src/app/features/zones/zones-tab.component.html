@@ -164,17 +164,48 @@
             }
           </h2>
 
-          <select
-            class="filter-select"
-            aria-label="Filtrer les zones par texte"
-            [ngModel]="store.zoneFilterTexteId()"
-            (ngModelChange)="onTexteFilterChange($event)"
-          >
-            <option value="">Tous les textes</option>
-            @for (t of store.textes(); track t.id_texte) {
-              <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
-            }
-          </select>
+          @if (scopedTexteIdSig() === null) {
+            <select
+              class="filter-select"
+              aria-label="Filtrer les zones par texte"
+              [ngModel]="store.zoneFilterTexteId()"
+              (ngModelChange)="onTexteFilterChange($event)"
+            >
+              <option value="">Tous les textes</option>
+              @for (t of store.textes(); track t.id_texte) {
+                <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+              }
+            </select>
+          } @else if (canEditScoped()) {
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              @if (uncoveredAssociatedSites().length > 0) {
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  [disabled]="coveringSites()"
+                  title="Créer automatiquement une zone couvrant l'intégralité du/des site(s) associé(s)"
+                  (click)="coverAssociatedSites()"
+                >
+                  <i class="fi fi-rr-map" aria-hidden="true"></i>
+                  <span>
+                    {{
+                      uncoveredAssociatedSites().length > 1
+                        ? 'Couvrir les sites associés (' + uncoveredAssociatedSites().length + ')'
+                        : 'Couvrir tout le site'
+                    }}
+                  </span>
+                </button>
+              }
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                (click)="openZoneModal(null)"
+              >
+                <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                <span>Nouvelle zone</span>
+              </button>
+            </div>
+          }
         </div>
 
         <!-- Barre de recherche (identique à Mes sites) -->
@@ -204,6 +235,37 @@
         }
       </div>
 
+      @if (activeFilteredTexte(); as activeTexte) {
+        <div class="texte-workflow-strip">
+          <div class="texte-workflow-strip__info">
+            <strong>#{{ activeTexte.id_texte }} {{ activeTexte.nom_reglementation }}</strong>
+            <span class="muted">
+              {{ activeTexte.nb_zones }} zone(s) · {{ activeTexte.nb_dispositions }} disposition(s)
+            </span>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            @if (scopedTexteIdSig() !== null) {
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                (click)="store.switchTexteSection('overview')"
+              >
+                <i class="fi fi-rr-comment-info" aria-hidden="true"></i>
+                <span>Vue d'ensemble</span>
+              </button>
+            }
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              (click)="validateZonesAndContinue(activeTexte)"
+            >
+              <span>{{ canEditScoped() ? 'Valider les zones et passer aux dispositions' : 'Passer aux dispositions' }}</span>
+              <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+      }
+
       @if (scopedZones().length === 0) {
         <!-- Aucune zone dans le filtre sélectionné -->
         <div class="empty-state">
@@ -211,10 +273,10 @@
           <p>
             @if (selectedSite() && filterListBySelectedSite()) {
               Aucune zone géographique ne se trouve dans le site « {{ selectedSite()?.nom_site }} ».
-            } @else if (store.canWriteAny()) {
-              Aucune zone géographique pour ce filtre. Cliquez sur « + Nouvelle zone » pour en créer une.
+            } @else if (canEditScoped()) {
+              Aucune zone géographique pour ce texte. Cliquez sur « + Nouvelle zone » pour en créer une.
             } @else {
-              Aucune zone géographique pour ce filtre.
+              Aucune zone géographique pour ce texte.
             }
           </p>
         </div>
@@ -320,7 +382,7 @@
                           <i class="fi fi-rr-eye" aria-hidden="true"></i>
                         }
                       </button>
-                      @if (z.can_edit) {
+                      @if (z.can_edit && !lockedSig() && !z.is_locked) {
                         <button
                           type="button"
                           class="btn-icon-only"
@@ -331,7 +393,7 @@
                           <i class="fi fi-rr-pencil" aria-hidden="true"></i>
                         </button>
                       }
-                      @if (z.can_delete) {
+                      @if (z.can_delete && !lockedSig() && !z.is_locked) {
                         <button
                           type="button"
                           class="btn-icon-only btn-icon-only--danger"
@@ -420,8 +482,9 @@
   <app-zone-modal
     [zone]="editingZone()"
     [prefillSite]="prefillSite()"
-    [defaultTexteId]="store.zoneFilterTexteId()"
+    [defaultTexteId]="effectiveTexteFilterId()"
+    [scopedTexteId]="scopedTexteIdSig()"
     (closed)="closeZoneModal()"
-    (saved)="onZoneSaved()"
+    (saved)="onZoneSaved($event)"
   />
 }

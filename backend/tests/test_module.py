@@ -5,10 +5,12 @@ Exécution : python3 -m unittest discover -s backend/tests -v
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import sys
 import threading
 import unittest
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -25,7 +27,13 @@ from apps.core.http_utils import (  # noqa: E402
     parse_int_list,
     sanitize_filename,
 )
-from apps.referentiel import ACTIVITES_BY_CODE, ACTIVITES_ZPF, get_referentiel_payload  # noqa: E402
+from apps.referentiel import (  # noqa: E402
+    ACTIVITES_BY_CODE,
+    ACTIVITES_ZPF,
+    export_cicada_referentiel_csv,
+    get_referentiel_payload,
+    list_cicada_referentiels,
+)
 from apps.zonages import views  # noqa: E402
 from apps.zonages.geo_utils import validate_wgs84_geojson  # noqa: E402
 from config import settings  # noqa: E402
@@ -53,6 +61,25 @@ class ReferentielTests(unittest.TestCase):
         )
         self.assertIn('REGIME', payload['nomenclatures'])
         self.assertIn('THEME', payload['nomenclatures'])
+
+    def test_cicada_referentiels_catalog_and_csv_exports(self) -> None:
+        refs = list_cicada_referentiels()
+        codes = [r['code'] for r in refs]
+        self.assertEqual(
+            codes,
+            ['ZPF_ACTIVITES', 'ZPF_ATTRIBUTS_PRATIQUES', 'ZPF_NOMENCLATURES', 'ZPF_MATRICE_THEME'],
+        )
+        for ref in refs:
+            self.assertGreater(ref['nombre'], 0)
+            exported = export_cicada_referentiel_csv(ref['code'])
+            self.assertIsNotNone(exported)
+            raw, filename = exported
+            self.assertTrue(filename.endswith('.csv'))
+            self.assertTrue(raw.startswith(b'\xef\xbb\xbf'))
+            lines = raw.decode('utf-8-sig').splitlines()
+            self.assertGreaterEqual(len(lines), 2)
+            self.assertIn(';', lines[0])
+        self.assertIsNone(export_cicada_referentiel_csv('INCONNU'))
 
 
 class GeoUtilsTests(unittest.TestCase):
@@ -105,9 +132,11 @@ class LayoutAndSqlTests(unittest.TestCase):
         self.assertIn(f'"{settings.DB_SCHEMA}".t_disposition', rendered)
         self.assertNotIn('t_texte_access', rendered)
 
-    def test_dockerfile_requires_access_false(self) -> None:
+    def test_dockerfile_requires_access_and_hardening_contract(self) -> None:
         dockerfile = (settings.PROJECT_DIR / 'Dockerfile').read_text(encoding='utf-8')
-        self.assertIn('LABEL org.cicada.module.requires_access="false"', dockerfile)
+        self.assertIn('LABEL org.cicada.module.requires_access="true"', dockerfile)
+        self.assertIn('LABEL org.cicada.module.storage="volume"', dockerfile)
+        self.assertIn('USER moduleuser', dockerfile)
 
     def test_frontend_assets_exist(self) -> None:
         src = settings.FRONTEND_SRC_DIR
@@ -144,16 +173,18 @@ class LayoutAndSqlTests(unittest.TestCase):
             src / 'app' / 'features' / 'textes' / 'textes-tab.component.html',
             src / 'app' / 'features' / 'textes' / 'texte-form.component.ts',
             src / 'app' / 'features' / 'textes' / 'texte-form.component.html',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-detail.component.ts',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-detail.component.html',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-sidebar.component.ts',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-sidebar.component.html',
             src / 'app' / 'features' / 'zones' / 'zones-tab.component.ts',
             src / 'app' / 'features' / 'zones' / 'zones-tab.component.html',
             src / 'app' / 'features' / 'zones' / 'zone-modal.component.ts',
             src / 'app' / 'features' / 'zones' / 'zone-modal.component.html',
             src / 'app' / 'features' / 'dispositions' / 'dispositions-tab.component.ts',
             src / 'app' / 'features' / 'dispositions' / 'dispositions-tab.component.html',
-            src / 'app' / 'features' / 'dispositions' / 'disposition-modal.component.ts',
-            src / 'app' / 'features' / 'dispositions' / 'disposition-modal.component.html',
-            src / 'app' / 'features' / 'referentiel' / 'referentiel-tab.component.ts',
-            src / 'app' / 'features' / 'referentiel' / 'referentiel-tab.component.html',
+            src / 'app' / 'features' / 'dispositions' / 'disposition-form.component.ts',
+            src / 'app' / 'features' / 'dispositions' / 'disposition-form.component.html',
             src / 'assets' / 'images' / 'banner-waves.png',
             src / 'assets' / 'vendor' / 'leaflet' / 'leaflet.js',
             src / 'assets' / 'vendor' / 'leaflet-draw' / 'leaflet.draw.js',
@@ -189,6 +220,9 @@ class _FakeConn:
         site_names: dict[int, str] = self.state.get('site_names', {})
         org_names: dict[int, str] = self.state.get('org_names', {})
         org_sites: dict[int, list[int]] = self.state.get('org_sites', {})
+
+        if norm == 'SELECT 1':
+            return _FakeCursor([{'ok': 1}])
 
         if norm.startswith('SAVEPOINT') or norm.startswith('RELEASE SAVEPOINT') or norm.startswith('ROLLBACK TO SAVEPOINT'):
             return _FakeCursor([])
@@ -255,12 +289,64 @@ class _FakeConn:
                 [{'id_texte': t['id_texte']} for t in textes.values() if t.get('created_by_id') == uid]
             )
 
+        if norm.startswith('SELECT nom_reglementation, date_validation FROM t_texte WHERE id_texte = %s'):
+            t = textes.get(int(params[0]))
+            return _FakeCursor(
+                [{'nom_reglementation': t['nom_reglementation'], 'date_validation': t.get('date_validation', '')}]
+                if t
+                else []
+            )
+
+        if norm.startswith('SELECT date_validation FROM t_texte WHERE id_texte = %s'):
+            t = textes.get(int(params[0]))
+            return _FakeCursor([{'date_validation': t.get('date_validation', '')}] if t else [])
+
+        if norm.startswith("SELECT id_texte FROM t_texte WHERE COALESCE(TRIM(date_validation), '') <> ''"):
+            return _FakeCursor(
+                [{'id_texte': t['id_texte']} for t in textes.values() if (t.get('date_validation') or '').strip()]
+            )
+
         if norm.startswith('SELECT id_texte, id_site, created_by_id FROM t_texte WHERE id_texte = %s'):
             tid = int(params[0])
             return _FakeCursor([dict(textes[tid])] if tid in textes else [])
 
         if norm.startswith('SELECT id_texte, id_site, created_by_id FROM t_texte'):
             return _FakeCursor([dict(t) for t in textes.values()])
+
+        if norm.startswith('SELECT id_texte, id_site FROM cor_texte_site'):
+            t_sites: dict[int, list[int]] = self.state.setdefault('texte_sites', {})
+            if 'WHERE id_texte = ANY(%s)' in norm:
+                ids = set(params[0]) if params else set()
+                rows = [
+                    {'id_texte': tid, 'id_site': sid}
+                    for tid, sids in sorted(t_sites.items())
+                    if tid in ids
+                    for sid in sorted(sids)
+                ]
+                return _FakeCursor(rows)
+            rows = [
+                {'id_texte': tid, 'id_site': sid}
+                for tid, sids in sorted(t_sites.items())
+                for sid in sorted(sids)
+            ]
+            return _FakeCursor(rows)
+
+        if norm.startswith('INSERT INTO cor_texte_site'):
+            tid, sid = int(params[0]), int(params[1])
+            t_sites = self.state.setdefault('texte_sites', {})
+            lst = t_sites.setdefault(tid, [])
+            if sid not in lst:
+                lst.append(sid)
+            return _FakeCursor([])
+
+        if norm.startswith('DELETE FROM cor_texte_site WHERE id_texte = %s'):
+            tid = int(params[0])
+            self.state.setdefault('texte_sites', {}).pop(tid, None)
+            return _FakeCursor([])
+
+        if norm.startswith('SELECT document, id_site, created_by_id, couvre_site_entier FROM t_texte WHERE id_texte = %s'):
+            tid = int(params[0])
+            return _FakeCursor([dict(textes[tid])] if tid in textes else [])
 
         if norm.startswith('SELECT document, id_site, created_by_id FROM t_texte WHERE id_texte = %s'):
             tid = int(params[0])
@@ -273,6 +359,15 @@ class _FakeConn:
         if norm.startswith('SELECT * FROM t_texte ORDER BY id_texte'):
             reverse = 'DESC' in norm
             return _FakeCursor(sorted((dict(t) for t in textes.values()), key=lambda x: x['id_texte'], reverse=reverse))
+
+        if norm.startswith('SELECT t.id_texte, t.nom_reglementation FROM t_texte t JOIN cor_texte_zone'):
+            zid = int(params[0])
+            t_zones: dict[int, list[int]] = self.state.get('texte_zones', {})
+            rows = []
+            for tid, zids in t_zones.items():
+                if zid in zids and tid in textes and (textes[tid].get('date_validation') or '').strip():
+                    rows.append({'id_texte': tid, 'nom_reglementation': textes[tid]['nom_reglementation']})
+            return _FakeCursor(rows)
 
         if norm.startswith('INSERT INTO t_texte'):
             new_id = max(textes.keys(), default=0) + 1
@@ -298,11 +393,31 @@ class _FakeConn:
                 'auteur_saisie': params[17],
                 'date_validation': params[18],
                 'validateur': params[19],
-                'created_by_id': params[20],
+                'couvre_site_entier': params[20],
+                'created_by_id': params[21],
                 'created_at': '2026-12-10T12:00:00Z',
                 'updated_at': '2026-12-10T12:00:00Z',
             }
             return _FakeCursor([{'id_texte': new_id}])
+
+        if norm.startswith('UPDATE t_texte SET date_validation = %s, validateur = %s'):
+            tid = int(params[2])
+            if tid in textes:
+                textes[tid]['date_validation'] = params[0]
+                textes[tid]['validateur'] = params[1]
+            return _FakeCursor([])
+
+        if norm.startswith('UPDATE t_texte SET couvre_site_entier = TRUE'):
+            tid = int(params[0])
+            if tid in textes:
+                textes[tid]['couvre_site_entier'] = True
+            return _FakeCursor([])
+
+        if norm.startswith('UPDATE t_texte SET document = %s'):
+            tid = int(params[1])
+            if tid in textes:
+                textes[tid]['document'] = params[0]
+            return _FakeCursor([])
 
         if norm.startswith('UPDATE t_texte SET'):
             tid = int(params[-1])
@@ -310,19 +425,192 @@ class _FakeConn:
                 textes[tid]['id_site'] = params[0]
                 textes[tid]['nom_reglementation'] = params[2]
                 textes[tid]['titre_texte'] = params[4]
+                if len(params) >= 20:
+                    textes[tid]['couvre_site_entier'] = params[18]
             return _FakeCursor([])
+
+        if norm.startswith('SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s'):
+            t = textes.get(int(params[0]))
+            return _FakeCursor([{'id_site': t['id_site'], 'created_by_id': t.get('created_by_id')}] if t else [])
 
         if norm.startswith('DELETE FROM t_texte WHERE id_texte = %s'):
             textes.pop(int(params[0]), None)
+            self.state.setdefault('texte_sites', {}).pop(int(params[0]), None)
             return _FakeCursor([])
 
-        if norm.startswith('SELECT z.id_zone, z.nom_zone') or norm.startswith('SELECT z.id_zone, z.nom_zone, z.description'):
+        if norm.startswith('SELECT z.source_site_id FROM t_zone z JOIN cor_texte_zone tz'):
+            tid = int(params[0])
+            zones_map: dict[int, dict] = self.state.setdefault('zones', {})
+            t_zones = self.state.setdefault('texte_zones', {})
+            rows = []
+            for zid in t_zones.get(tid, []):
+                z = zones_map.get(zid)
+                if z and z.get('source_site_id') is not None:
+                    rows.append({'source_site_id': z['source_site_id']})
+            return _FakeCursor(rows)
+
+        if norm.startswith('INSERT INTO t_zone'):
+            zones_map = self.state.setdefault('zones', {})
+            new_zid = max(zones_map.keys(), default=100) + 1
+            if 'ST_GeomFromGeoJSON' in norm:
+                nom_z, desc_z, geom_z, src_sid, cby = params
+            else:
+                nom_z, desc_z, src_sid, cby = params
+                geom_z = ''
+            zones_map[new_zid] = {
+                'id_zone': new_zid,
+                'nom_zone': nom_z,
+                'description': desc_z,
+                'geom': geom_z,
+                'surface_ha': 42.5 if geom_z else None,
+                'source_site_id': src_sid,
+                'created_by_id': cby,
+                'created_at': '2026-12-10T12:00:00Z',
+                'updated_at': '2026-12-10T12:00:00Z',
+            }
+            return _FakeCursor([{'id_zone': new_zid}])
+
+        if norm.startswith('INSERT INTO cor_texte_zone'):
+            tid, zid = int(params[0]), int(params[1])
+            t_zones = self.state.setdefault('texte_zones', {})
+            lst = t_zones.setdefault(tid, [])
+            if zid not in lst:
+                lst.append(zid)
             return _FakeCursor([])
-        if norm.startswith('SELECT * FROM cor_texte_zone') or norm.startswith('SELECT * FROM cor_disposition_zone'):
+
+        if norm.startswith('SELECT t.id_texte, t.nom_reglementation, t.statut_texte, t.date_validation FROM t_texte t JOIN cor_texte_zone'):
+            zid = int(params[0])
+            t_zones = self.state.setdefault('texte_zones', {})
+            rows = []
+            for tid, zids in sorted(t_zones.items()):
+                if zid in zids and tid in textes:
+                    t = textes[tid]
+                    rows.append({
+                        'id_texte': tid,
+                        'nom_reglementation': t['nom_reglementation'],
+                        'statut_texte': t.get('statut_texte', ''),
+                        'date_validation': t.get('date_validation', ''),
+                    })
+            return _FakeCursor(rows)
+
+        if norm.startswith('SELECT z.id_zone, z.nom_zone, z.description'):
+            zones_map = self.state.setdefault('zones', {})
+            t_zones = self.state.setdefault('texte_zones', {})
+            if 'WHERE tz.id_texte = %s' in norm:
+                tid = int(params[0])
+                rows = [dict(zones_map[zid]) for zid in t_zones.get(tid, []) if zid in zones_map]
+                return _FakeCursor(rows)
+            if 'WHERE z.id_zone = %s' in norm:
+                zid = int(params[0])
+                return _FakeCursor([dict(zones_map[zid])] if zid in zones_map else [])
+            return _FakeCursor([dict(z) for z in zones_map.values()])
+
+        if norm.startswith('SELECT z.id_zone, z.nom_zone'):
+            zones_map = self.state.setdefault('zones', {})
+            t_zones = self.state.setdefault('texte_zones', {})
+            if 'WHERE tz.id_texte = %s' in norm:
+                tid = int(params[0])
+                rows = [
+                    {'id_zone': zid, 'nom_zone': zones_map[zid]['nom_zone']}
+                    for zid in t_zones.get(tid, [])
+                    if zid in zones_map
+                ]
+                return _FakeCursor(rows)
+            if 'WHERE dz.id_disposition = %s' in norm:
+                did = int(params[0])
+                d_zones: dict[int, list[int]] = self.state.setdefault('disp_zones', {})
+                rows = [
+                    {
+                        'id_zone': zid,
+                        'nom_zone': zones_map[zid]['nom_zone'] if zid in zones_map else f'Zone #{zid}',
+                    }
+                    for zid in d_zones.get(did, [])
+                ]
+                return _FakeCursor(rows)
             return _FakeCursor([])
+        if norm.startswith('INSERT INTO t_disposition'):
+            disps_map: dict[int, dict] = self.state.setdefault('dispositions', {})
+            new_did = max(disps_map.keys(), default=0) + 1
+            row = {
+                'id_disposition': new_did,
+                'id_texte': int(params[0]),
+                'type_portee': params[1],
+                'code_portee': params[2],
+                'regime': params[3],
+                'attributs': params[4],
+                'condition_temporelle': params[5],
+                'condition_quantitative': params[6],
+                'condition_autre': params[7],
+                'article': params[8],
+                'verbatim': params[9],
+                'id_disposition_parente': params[10],
+                'created_at': '2026-12-10T12:00:00Z',
+                'updated_at': '2026-12-10T12:00:00Z',
+            }
+            disps_map[new_did] = row
+            return _FakeCursor([dict(row)])
+        if norm.startswith('INSERT INTO cor_disposition_zone'):
+            did, zid = int(params[0]), int(params[1])
+            d_zones = self.state.setdefault('disp_zones', {})
+            lst = d_zones.setdefault(did, [])
+            if zid not in lst:
+                lst.append(zid)
+            return _FakeCursor([])
+        if norm.startswith('SELECT dz.* FROM cor_disposition_zone'):
+            d_zones = self.state.setdefault('disp_zones', {})
+            disps_map = self.state.setdefault('dispositions', {})
+            tid_filter = int(params[0]) if 'WHERE d.id_texte = %s' in norm and params else None
+            rows = [
+                {'id_disposition': did, 'id_zone': zid}
+                for did, zids in sorted(d_zones.items())
+                if tid_filter is None or (did in disps_map and int(disps_map[did]['id_texte']) == tid_filter)
+                for zid in sorted(zids)
+            ]
+            return _FakeCursor(rows)
+        if norm.startswith('SELECT * FROM cor_texte_zone'):
+            t_zones = self.state.setdefault('texte_zones', {})
+            tid_filter = int(params[0]) if 'WHERE id_texte = %s' in norm and params else None
+            rows = [
+                {'id_texte': tid, 'id_zone': zid}
+                for tid, zids in sorted(t_zones.items())
+                if tid_filter is None or tid == tid_filter
+                for zid in sorted(zids)
+            ]
+            return _FakeCursor(rows)
+        if norm.startswith('SELECT * FROM cor_disposition_zone'):
+            d_zones = self.state.setdefault('disp_zones', {})
+            rows = [
+                {'id_disposition': did, 'id_zone': zid}
+                for did, zids in sorted(d_zones.items())
+                for zid in sorted(zids)
+            ]
+            return _FakeCursor(rows)
         if norm.startswith('SELECT * FROM t_disposition') or norm.startswith('SELECT d.* FROM t_disposition'):
-            return _FakeCursor([])
+            disps_map = self.state.setdefault('dispositions', {})
+            d_zones = self.state.setdefault('disp_zones', {})
+            items = [dict(d) for d in disps_map.values()]
+            p_idx = 0
+            if 'dz.id_zone = %s' in norm:
+                target_zid = int(params[p_idx])
+                p_idx += 1
+                items = [d for d in items if target_zid in d_zones.get(int(d['id_disposition']), [])]
+            if 'd.id_texte = %s' in norm or 'WHERE id_texte = %s' in norm:
+                target_tid = int(params[p_idx])
+                p_idx += 1
+                items = [d for d in items if int(d['id_texte']) == target_tid]
+            return _FakeCursor(items)
         if norm.startswith('SELECT COUNT('):
+            if 'FROM cor_texte_zone' in norm and 'WHERE tz.id_texte = %s' in norm:
+                tid = int(params[0])
+                zones_map = self.state.setdefault('zones', {})
+                t_zones = self.state.setdefault('texte_zones', {})
+                n = sum(1 for zid in t_zones.get(tid, []) if zid in zones_map)
+                return _FakeCursor([{'n': n}])
+            if 'FROM t_disposition WHERE id_texte = %s' in norm:
+                tid = int(params[0])
+                disps_map = self.state.setdefault('dispositions', {})
+                n = sum(1 for d in disps_map.values() if int(d['id_texte']) == tid)
+                return _FakeCursor([{'n': n}])
             return _FakeCursor([{'n': len(textes) if 'FROM t_texte' in norm else 0}])
 
         raise AssertionError(f'Requête SQL inattendue dans le test : {norm}')
@@ -694,26 +982,100 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     404,
                 )
 
-    def test_index_renders_theme_server_side_without_flash(self) -> None:
-        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
-        conn.request('GET', '/?color=salmon&name=Zonages+test&icon=fi-rr-map')
-        resp = conn.getresponse()
-        body = resp.read().decode('utf-8')
-        conn.close()
-        self.assertEqual(resp.status, 200)
-        self.assertIn('data-theme="salmon"', body)
-        self.assertNotIn('data-theme="primary"', body)
-        self.assertIn('<title>Zonages test — CICADA</title>', body)
-        self.assertIn('<app-root></app-root>', body)
+    def test_index_renders_theme_and_certified_host_origin(self) -> None:
+        with patch.object(settings, 'FRONTEND_DIR', settings.FRONTEND_SRC_DIR):
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request(
+                'GET',
+                '/?color=salmon&name=Zonages+test&icon=fi-rr-map',
+                headers={'X-Cicada-Host-Origin': 'https://cicada.example.org'},
+            )
+            resp = conn.getresponse()
+            body = resp.read().decode('utf-8')
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.getheader('Cache-Control'), 'no-store')
+            self.assertIn('data-theme="salmon"', body)
+            self.assertNotIn('data-theme="primary"', body)
+            self.assertIn('<title>Zonages test · CICADA</title>', body)
+            self.assertIn('<meta name="cicada-host-origin" content="https://cicada.example.org" />', body)
+            self.assertIn('<app-root></app-root>', body)
 
-        # Valeur de couleur non autorisée -> reste sur primary
-        conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
-        conn2.request('GET', '/?color=invalid%22onload=1')
-        resp2 = conn2.getresponse()
-        body2 = resp2.read().decode('utf-8')
-        conn2.close()
-        self.assertEqual(resp2.status, 200)
-        self.assertIn('data-theme="primary"', body2)
+            # Valeur de couleur ou origine hôte non autorisée (avec chemin ou schéma invalide) -> repli sûr
+            for bad_origin in ('javascript:alert(1)', 'https://cicada.example.org/not-an-origin'):
+                conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+                conn2.request(
+                    'GET',
+                    '/?color=invalid%22onload=1',
+                    headers={'X-Cicada-Host-Origin': bad_origin},
+                )
+                resp2 = conn2.getresponse()
+                body2 = resp2.read().decode('utf-8')
+                conn2.close()
+                self.assertEqual(resp2.status, 200)
+                self.assertIn('data-theme="primary"', body2)
+                self.assertIn('<title>Zonage réglementaire · CICADA</title>', body2)
+                self.assertIn('<meta name="cicada-host-origin" content="" />', body2)
+
+    def test_context_exposes_certified_host_origin_and_validates_texte_url(self) -> None:
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+            patch.object(db, 'get_db_status', return_value={
+                'engine': 'PostgreSQL / PostGIS',
+                'database': 'cicada',
+                'role': 'cicada_mod_zonages_reglementaires',
+                'schema': 'mod_zonages_reglementaires',
+                'postgis': '3.5',
+                'cicada_sites_sql_ro': 2,
+            }),
+        ):
+            admin_hdrs = {
+                'X-Cicada-User-Id': '1',
+                'X-Cicada-User-Name': 'Admin',
+                'X-Cicada-Role-Level': 'super_admin',
+                'X-Cicada-Host-Origin': 'https://cicada.example.org:8443',
+            }
+            code, ctx = self._req('GET', '/api/context', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual(ctx['host_origin'], 'https://cicada.example.org:8443')
+
+            # Origine malveillante rejetée -> chaîne vide
+            code, bad_ctx = self._req(
+                'GET',
+                '/api/context',
+                headers={**admin_hdrs, 'X-Cicada-Host-Origin': 'https://evil.org"onclick=1'},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(bad_ctx['host_origin'], '')
+
+            # URL non http(s) rejetée à la création d'un texte
+            code, err = self._req(
+                'POST',
+                '/api/textes',
+                headers=admin_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté test URL',
+                    'titre_texte': 'Arrêté test URL',
+                    'url': 'javascript:alert(1)',
+                },
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('http://', err.get('detail', ''))
+
+            # URL https valide acceptée
+            code, ok = self._req(
+                'POST',
+                '/api/textes',
+                headers=admin_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté test URL valide',
+                    'titre_texte': 'Arrêté test URL valide',
+                    'url': 'https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000000000001',
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(ok['url'], 'https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000000000001')
 
     def test_root_static_assets_and_traversal_protection(self) -> None:
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
@@ -731,6 +1093,808 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
         resp2.read()
         conn2.close()
         self.assertEqual(resp2.status, 403)
+
+    def test_internal_secret_enforced_except_health(self) -> None:
+        with (
+            patch.object(settings, 'CICADA_INTERNAL_SECRET', 'secret-hmac-test-256'),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            # /health reste accessible localement pour le HEALTHCHECK Docker
+            self.assertEqual(self._req('GET', '/health')[0], 200)
+            # Toute route métier ou interne sans X-Cicada-Internal-Secret -> 403 (GET/HEAD/POST/PUT/DELETE)
+            self.assertEqual(self._req('GET', '/api/referentiel')[0], 403)
+            self.assertEqual(self._req('HEAD', '/api/referentiel')[0], 403)
+            self.assertEqual(self._req('POST', '/api/textes', body={'titre_texte': 'x'})[0], 403)
+            self.assertEqual(self._req('PUT', '/api/textes/1', body={'titre_texte': 'x'})[0], 403)
+            self.assertEqual(self._req('DELETE', '/api/textes/1')[0], 403)
+            self.assertEqual(
+                self._req('GET', '/_cicada/resources/role_og:3', headers={'X-Cicada-Internal-Call': '1'})[0],
+                403,
+            )
+            # Mauvais secret -> 403
+            self.assertEqual(
+                self._req('GET', '/api/referentiel', headers={'X-Cicada-Internal-Secret': 'faux'})[0],
+                403,
+            )
+            # Bon secret -> 200
+            self.assertEqual(
+                self._req(
+                    'GET',
+                    '/api/referentiel',
+                    headers={'X-Cicada-Internal-Secret': 'secret-hmac-test-256'},
+                )[0],
+                200,
+            )
+
+    def test_index_injects_certified_host_origin_meta_and_rejects_malformed(self) -> None:
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn.request('GET', '/', headers={'X-Cicada-Host-Origin': 'https://cicada.example.org'})
+        resp = conn.getresponse()
+        body = resp.read().decode('utf-8')
+        cache_ctl = resp.getheader('Cache-Control') or ''
+        conn.close()
+        self.assertEqual(resp.status, 200)
+        self.assertIn('no-store', cache_ctl)
+        self.assertIn('<meta name="cicada-host-origin" content="https://cicada.example.org" />', body)
+
+        # Valeur malformée ou injection HTML -> ignorée (meta vide)
+        conn2 = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn2.request(
+            'GET',
+            '/',
+            headers={'X-Cicada-Host-Origin': 'javascript:alert(1)" /><script>x</script>'},
+        )
+        resp2 = conn2.getresponse()
+        body2 = resp2.read().decode('utf-8')
+        conn2.close()
+        self.assertEqual(resp2.status, 200)
+        self.assertIn('<meta name="cicada-host-origin" content="" />', body2)
+        self.assertNotIn('javascript:alert', body2)
+
+    def test_bridge_access_micro_cache_deduplicates_burst_and_never_caches_failures(self) -> None:
+        access.clear_user_cache()
+        calls: list[str] = []
+
+        def fake_bridge(token: str, resource: str, query_string: str = '') -> dict:
+            calls.append(f'{token}:{resource}')
+            if resource == 'me':
+                return {
+                    'available': True,
+                    'raw': {'user': {'id_role': 42, 'full_name': 'Alice', 'role_level': 'utilisateur'}},
+                }
+            if resource == 'sites':
+                return {'available': True, 'items': []}
+            if resource == 'access':
+                if token == 'tok-fail':
+                    return {'available': False, 'items': []}
+                return {
+                    'available': True,
+                    'raw': {'requires_access': False, 'has_module_wide_access': True},
+                    'items': [],
+                }
+            return {'available': False, 'items': []}
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', 'http://web:8000/api/modules/bridge'),
+            patch('apps.core.bridge.fetch_cicada_bridge', side_effect=fake_bridge),
+        ):
+            # 3 résolutions rapprochées avec le même jeton -> 1 seul appel /bridge/access/
+            for _ in range(3):
+                u = access.resolve_user({'X-Cicada-Bridge-Token': 'tok-ok'})
+                self.assertTrue(u['bridge_available'])
+            self.assertEqual(calls.count('tok-ok:access'), 1)
+
+            # Échec /bridge/access/ jamais mis en cache (fail-closed systématique)
+            u_fail1 = access.resolve_user({'X-Cicada-Bridge-Token': 'tok-fail'})
+            u_fail2 = access.resolve_user({'X-Cicada-Bridge-Token': 'tok-fail'})
+            self.assertFalse(u_fail1['bridge_available'])
+            self.assertFalse(u_fail2['bridge_available'])
+            self.assertEqual(calls.count('tok-fail:access'), 2)
+        access.clear_user_cache()
+
+    def test_max_upload_mb_header_and_binary_document_upload(self) -> None:
+        import tempfile
+
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+            patch('apps.zonages.repository.get_stats', return_value={
+                'nb_textes': 0, 'nb_zones': 0, 'nb_dispositions': 0,
+                'nb_exceptions': 0, 'nb_activites_zpf': 0,
+            }),
+            patch.object(db, 'get_db_status', return_value={
+                'engine': 'PostgreSQL / PostGIS', 'database': 'cicada',
+                'role': 'cicada_mod_zonages_reglementaires', 'schema': 'mod_zonages_reglementaires',
+                'postgis': '3.5', 'cicada_sites_sql_ro': 0,
+            }),
+        ):
+            # 1. Défaut 20 Mo sans en-tête, puis alignement sur X-Cicada-Max-Upload-MB
+            code, ctx_default = self._req('GET', '/api/context', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual(ctx_default['max_upload_mb'], 20)
+
+            code, ctx_custom = self._req(
+                'GET',
+                '/api/context',
+                headers={**admin_hdrs, 'X-Cicada-Max-Upload-MB': '50'},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(ctx_custom['max_upload_mb'], 50)
+
+            # 2. Upload binaire direct respectant X-Cicada-Max-Upload-MB (rejet 413 > 1 Mo, accepté <= 1 Mo)
+            with tempfile.TemporaryDirectory() as tmpdir, \
+                 patch.object(settings, 'DOCS_DIR', Path(tmpdir)), \
+                 patch('apps.zonages.views.ZonagesHandler._check_texte_write', return_value=True), \
+                 patch('apps.zonages.repository.get_texte', return_value={'id_texte': 7, 'document': 'texte_7_arrete.pdf'}):
+                conn_big = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+                try:
+                    conn_big.request(
+                        'POST',
+                        '/api/textes/7/document?filename=arrete.pdf',
+                        body=b'x' * (1024 * 1024 + 1),
+                        headers={
+                            **admin_hdrs,
+                            'Content-Type': 'application/octet-stream',
+                            'X-Cicada-Max-Upload-MB': '1',
+                        },
+                    )
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                resp_big = conn_big.getresponse()
+                data_big = json.loads(resp_big.read().decode('utf-8'))
+                conn_big.close()
+                self.assertEqual(resp_big.status, 413)
+                self.assertIn('1 Mo', data_big.get('detail', ''))
+
+                conn_ok = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+                payload = b'%PDF-1.4\ncontenu-test'
+                conn_ok.request(
+                    'POST',
+                    '/api/textes/7/document?filename=arrete.pdf',
+                    body=payload,
+                    headers={
+                        **admin_hdrs,
+                        'Content-Type': 'application/octet-stream',
+                        'X-Cicada-Max-Upload-MB': '1',
+                    },
+                )
+                resp_ok = conn_ok.getresponse()
+                data_ok = json.loads(resp_ok.read().decode('utf-8'))
+                conn_ok.close()
+                self.assertEqual(resp_ok.status, 200)
+                self.assertEqual(data_ok['document'], 'texte_7_arrete.pdf')
+                self.assertEqual((Path(tmpdir) / 'texte_7_arrete.pdf').read_bytes(), payload)
+
+    def test_texte_integration_validation_workflow(self) -> None:
+        from datetime import date as _date
+
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Sophie Lefebvre',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        readonly_hdrs = {
+            'X-Cicada-User-Id': '99',
+            'X-Cicada-User-Name': 'Lecteur Externe',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+        site_ref_hdrs = {
+            'X-Cicada-User-Id': '55',
+            'X-Cicada-User-Name': 'Gestionnaire Camargue',
+            'X-Cicada-Role-Level': 'utilisateur',
+            'X-Cicada-Approved-Role-Sites': '101',
+        }
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            # 1. Création d'un texte : date_validation et validateur ignorés au début
+            code, created = self._req(
+                'POST',
+                '/api/textes',
+                body={
+                    'nom_reglementation': 'Arrêté test validation',
+                    'titre_texte': 'Arrêté portant test de validation',
+                    'id_site': 101,
+                    'date_validation': '2020-01-01',
+                    'validateur': 'Forged',
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(created['date_validation'], '')
+            self.assertEqual(created['validateur'], '')
+            tid = created['id_texte']
+
+            # 2. Un utilisateur lecture seule ne peut pas valider
+            code, _ = self._req('POST', f'/api/textes/{tid}/validate', body={}, headers=readonly_hdrs)
+            self.assertEqual(code, 403)
+
+            # 3. Validation d'un texte inexistant -> 404
+            code, _ = self._req('POST', '/api/textes/9999/validate', body={}, headers=admin_hdrs)
+            self.assertEqual(code, 404)
+
+            # 3b. Validation refusée tant que zone et disposition ne sont pas renseignées -> 400
+            code, err_missing_both = self._req('POST', f'/api/textes/{tid}/validate', body={}, headers=site_ref_hdrs)
+            self.assertEqual(code, 400)
+            self.assertIn('zone', err_missing_both['detail'].lower())
+            self.assertIn('disposition', err_missing_both['detail'].lower())
+
+            # 3c. Ajout d'une zone seule : validation toujours refusée (disposition manquante) -> 400
+            code, created_zone = self._req(
+                'POST',
+                '/api/zones',
+                body={
+                    'nom_zone': 'Zone test validation',
+                    'description': 'Périmètre test',
+                    'texte_ids': [tid],
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 201)
+            zid = created_zone['id_zone']
+
+            code, err_missing_disp = self._req('POST', f'/api/textes/{tid}/validate', body={}, headers=site_ref_hdrs)
+            self.assertEqual(code, 400)
+            self.assertNotIn('zone', err_missing_disp['detail'].lower())
+            self.assertIn('disposition', err_missing_disp['detail'].lower())
+
+            # 3d. Texte avec disposition mais sans zone -> validation refusée (zone manquante) -> 400
+            code, created_nozone = self._req(
+                'POST',
+                '/api/textes',
+                body={
+                    'nom_reglementation': 'Arrêté sans zone',
+                    'titre_texte': 'Arrêté test sans zone',
+                    'id_site': 101,
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 201)
+            tid_nozone = created_nozone['id_texte']
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                body={
+                    'id_texte': tid_nozone,
+                    'type_portee': 'Texte',
+                    'code_portee': '',
+                    'regime': 'Interdit strict',
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 201)
+            code, err_missing_zone = self._req(
+                'POST',
+                f'/api/textes/{tid_nozone}/validate',
+                body={},
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('zone', err_missing_zone['detail'].lower())
+            self.assertNotIn('disposition', err_missing_zone['detail'].lower())
+
+            # 3e. Ajout d'une disposition au texte principal (désormais texte + zone + disposition remplis)
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                body={
+                    'id_texte': tid,
+                    'type_portee': 'Texte',
+                    'code_portee': '',
+                    'regime': 'Interdit strict',
+                    'zone_ids': [zid],
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 201)
+
+            # 3f. Texte incomplet (titre vide en base) même avec zone + disposition -> 400
+            saved_titre = self.state['textes'][tid]['titre_texte']
+            self.state['textes'][tid]['titre_texte'] = ''
+            code, err_missing_texte = self._req(
+                'POST',
+                f'/api/textes/{tid}/validate',
+                body={},
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('texte', err_missing_texte['detail'].lower())
+            self.state['textes'][tid]['titre_texte'] = saved_titre
+
+            # 4. Le gestionnaire valide l'intégration du texte -> date du jour + nom du validateur + verrouillage
+            code, validated = self._req('POST', f'/api/textes/{tid}/validate', body={}, headers=site_ref_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual(validated['date_validation'], _date.today().isoformat())
+            self.assertEqual(validated['validateur'], 'Gestionnaire Camargue')
+            self.assertTrue(validated['is_validated'])
+            self.assertTrue(validated['is_locked'])
+            self.assertEqual(validated['nb_zones'], 1)
+            self.assertEqual(validated['nb_dispositions'], 1)
+
+            # 5. Une fois validé, le texte est verrouillé en lecture seule (PUT, DELETE, ajout disposition -> 409)
+            code, locked_err = self._req(
+                'PUT',
+                f'/api/textes/{tid}',
+                body={
+                    'nom_reglementation': 'Arrêté test validation (tentative verrouillée)',
+                    'titre_texte': 'Arrêté portant test de validation',
+                    'id_site': 101,
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 409)
+            self.assertIn('verrouillé', locked_err['detail'].lower())
+
+            code, _ = self._req('DELETE', f'/api/textes/{tid}', headers=site_ref_hdrs)
+            self.assertEqual(code, 409)
+
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                body={
+                    'id_texte': tid,
+                    'type_portee': 'Texte',
+                    'code_portee': '',
+                    'regime': 'Interdit strict',
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 409)
+
+            # 6. Déverrouillage interdit en lecture seule -> 403
+            code, _ = self._req('POST', f'/api/textes/{tid}/unvalidate', body={}, headers=readonly_hdrs)
+            self.assertEqual(code, 403)
+
+            # 7. Le gestionnaire repasse le texte en cours d'intégration (unvalidate) -> déverrouillé
+            code, unlocked = self._req('POST', f'/api/textes/{tid}/unvalidate', body={}, headers=site_ref_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual(unlocked['date_validation'], '')
+            self.assertEqual(unlocked['validateur'], '')
+            self.assertFalse(unlocked['is_validated'])
+            self.assertFalse(unlocked['is_locked'])
+
+            # 8. La modification redevient autorisée après déverrouillage
+            code, updated = self._req(
+                'PUT',
+                f'/api/textes/{tid}',
+                body={
+                    'nom_reglementation': 'Arrêté test validation (corrigé)',
+                    'titre_texte': 'Arrêté portant test de validation',
+                    'id_site': 101,
+                },
+                headers=site_ref_hdrs,
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['nom_reglementation'], 'Arrêté test validation (corrigé)')
+
+            # 9. Export JSON filtré par texte ne retourne que le texte demandé
+            code, exported = self._req('GET', f'/api/export/json?id_texte={tid}', headers=site_ref_hdrs)
+            self.assertEqual(code, 200)
+            exported_ids = [t['id_texte'] for t in exported['tables']['1_Texte']]
+            self.assertEqual(exported_ids, [tid])
+
+    def test_internal_cicada_referentiels_endpoints(self) -> None:
+        # 1. Sans en-tête X-Cicada-Internal-Call -> 403
+        code, _ = self._req('GET', '/_cicada/referentiels/')
+        self.assertEqual(code, 403)
+        code, _ = self._req('GET', '/_cicada/referentiels/ZPF_ACTIVITES/csv/')
+        self.assertEqual(code, 403)
+
+        # 2. Avec X-Cicada-Internal-Call: 1 -> 200 avec les 4 référentiels ZPF
+        internal_hdrs = {'X-Cicada-Internal-Call': '1'}
+        code, data = self._req('GET', '/_cicada/referentiels/', headers=internal_hdrs)
+        self.assertEqual(code, 200)
+        refs = data['referentiels']
+        self.assertEqual(
+            [r['code'] for r in refs],
+            ['ZPF_ACTIVITES', 'ZPF_ATTRIBUTS_PRATIQUES', 'ZPF_NOMENCLATURES', 'ZPF_MATRICE_THEME'],
+        )
+
+        # 3. Téléchargement CSV pour chaque référentiel + 404 si inconnu
+        for ref in refs:
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f"/_cicada/referentiels/{ref['code']}/csv/", headers=internal_hdrs)
+            resp = conn.getresponse()
+            body = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn('text/csv', resp.getheader('Content-Type') or '')
+            self.assertIn('.csv', resp.getheader('Content-Disposition') or '')
+            self.assertTrue(body.startswith(b'\xef\xbb\xbf'))
+
+        code, _ = self._req('GET', '/_cicada/referentiels/INCONNU/csv/', headers=internal_hdrs)
+        self.assertEqual(code, 404)
+
+    def test_multisite_texte_and_full_site_coverage(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        ref_202_hdrs = {
+            'X-Cicada-User-Id': '35',
+            'X-Cicada-User-Name': 'Référent 202',
+            'X-Cicada-Role-Level': 'utilisateur',
+            'X-Cicada-Approved-Role-Sites': '202',
+        }
+        ref_101_hdrs = {
+            'X-Cicada-User-Id': '36',
+            'X-Cicada-User-Name': 'Référent 101',
+            'X-Cicada-Role-Level': 'utilisateur',
+            'X-Cicada-Approved-Role-Sites': '101',
+        }
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            # 1. Création d'un texte multisite (101 + 202) par un référent qui n'a que 101 -> 403
+            code, _ = self._req(
+                'POST',
+                '/api/textes',
+                headers=ref_101_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté inter-réserves',
+                    'titre_texte': 'Arrêté couvrant deux réserves naturelles',
+                    'site_ids': [101, 202],
+                },
+            )
+            self.assertEqual(code, 403)
+
+            # 2. Création par super_admin avec couvre_site_entier=True sur [101, 202]
+            code, created = self._req(
+                'POST',
+                '/api/textes',
+                headers=admin_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté inter-réserves complet',
+                    'titre_texte': 'Arrêté couvrant intégralement deux réserves',
+                    'site_ids': [101, 202],
+                    'couvre_site_entier': True,
+                },
+            )
+            self.assertEqual(code, 201)
+            tid = created['id_texte']
+            self.assertEqual(created['site_ids'], [101, 202])
+            self.assertEqual(created['id_site'], 101)
+            self.assertTrue(created['couvre_site_entier'])
+            self.assertEqual([s['id_site'] for s in created['sites']], [101, 202])
+            self.assertEqual(created['nb_zones'], 2)
+            self.assertEqual(
+                sorted(z['source_site_id'] for z in created['zones']),
+                [101, 202],
+            )
+            self.assertTrue(all(z['geom_json'] and z['geom_json']['type'] == 'Polygon' for z in created['zones']))
+
+            # 3. Un référent du site 202 peut éditer ce texte multisite (même si id_site primaire = 101)
+            code, texte_for_202 = self._req('GET', f'/api/textes/{tid}', headers=ref_202_hdrs)
+            self.assertEqual(code, 200)
+            self.assertTrue(texte_for_202['can_edit'])
+            self.assertEqual(texte_for_202['edit_source'], 'referent_site_reg')
+
+            # 4. Ré-enregistrement avec couvre_site_entier=True ne duplique pas les zones existantes
+            code, updated = self._req(
+                'PUT',
+                f'/api/textes/{tid}',
+                headers=ref_202_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté inter-réserves complet (MAJ)',
+                    'titre_texte': 'Arrêté couvrant intégralement deux réserves',
+                    'site_ids': [101, 202],
+                    'couvre_site_entier': True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['nb_zones'], 2)
+
+            # 5. Endpoint POST /api/textes/<id>/cover-sites sur un texte existant sans zone
+            code, created2 = self._req(
+                'POST',
+                '/api/textes',
+                headers=ref_101_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté Camargue simple',
+                    'titre_texte': 'Arrêté Camargue sans couverture initiale',
+                    'site_ids': [101],
+                    'couvre_site_entier': False,
+                },
+            )
+            self.assertEqual(code, 201)
+            tid2 = created2['id_texte']
+            self.assertEqual(created2['nb_zones'], 0)
+            self.assertFalse(created2['couvre_site_entier'])
+
+            code, covered = self._req(
+                'POST',
+                f'/api/textes/{tid2}/cover-sites',
+                headers=ref_101_hdrs,
+                body={},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(covered['created_zones_count'], 1)
+            self.assertTrue(covered['texte']['couvre_site_entier'])
+            self.assertEqual(covered['texte']['nb_zones'], 1)
+            self.assertEqual(covered['texte']['zones'][0]['source_site_id'], 101)
+
+    def test_create_dispositions_mixed_portees_and_legacy_compat(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            # 1. Sélection combinée Activité + Thème transversal + Texte général (avec déduplication)
+            code, res = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'zone_ids': [11, 12],
+                    'article': 'Art. 4',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1'},
+                        {'type_portee': 'Activité', 'code_portee': 'A.5'},
+                        {'type_portee': 'Activité', 'code_portee': 'A.1'},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu'},
+                        {'type_portee': 'Texte', 'code_portee': 'ignored'},
+                        {'type_portee': 'Texte', 'code_portee': ''},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(res['count'], 4)
+            created_pairs = [(d['type_portee'], d['code_portee']) for d in res['created']]
+            self.assertEqual(
+                created_pairs,
+                [
+                    ('Activité', 'A.1'),
+                    ('Activité', 'A.5'),
+                    ('Thème', 'Feu'),
+                    ('Texte', ''),
+                ],
+            )
+            self.assertTrue(all(d['zone_ids'] == [11, 12] for d in res['created']))
+
+            # 2. Réplication multi-parents × multi-portées (2 parents × 2 portées = 4 dispositions)
+            parent_ids = [res['created'][0]['id_disposition'], res['created'][2]['id_disposition']]
+            code, res_exc = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé sous conditions',
+                    'parent_ids': parent_ids,
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.1'},
+                        {'type_portee': 'Thème', 'code_portee': 'Pollution / déchets'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(res_exc['count'], 4)
+            self.assertEqual(
+                [(d['id_disposition_parente'], d['type_portee'], d['code_portee']) for d in res_exc['created']],
+                [
+                    (parent_ids[0], 'Activité', 'L.1.1'),
+                    (parent_ids[0], 'Thème', 'Pollution / déchets'),
+                    (parent_ids[1], 'Activité', 'L.1.1'),
+                    (parent_ids[1], 'Thème', 'Pollution / déchets'),
+                ],
+            )
+
+            # 3. Validation : portees vide ou type_portee inconnu -> 400
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={'id_texte': 1, 'regime': 'Interdit strict', 'portees': []},
+            )
+            self.assertEqual(code, 400)
+
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'portees': [{'type_portee': 'Inconnu', 'code_portee': 'X'}],
+                },
+            )
+            self.assertEqual(code, 400)
+
+            # 4. Rétrocompatibilité format historique (Texte avec codes_portee=[''] et Activité multi-codes)
+            code, res_texte = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'type_portee': 'Texte',
+                    'code_portee': '',
+                    'codes_portee': [''],
+                    'regime': 'Réglementé',
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(res_texte['count'], 1)
+            self.assertEqual(res_texte['created'][0]['type_portee'], 'Texte')
+            self.assertEqual(res_texte['created'][0]['code_portee'], '')
+
+            code, res_legacy = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'type_portee': 'Activité',
+                    'code_portee': 'A.1',
+                    'codes_portee': ['A.1', 'A.2'],
+                    'regime': 'Interdit strict',
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(res_legacy['count'], 2)
+            self.assertEqual(
+                [(d['type_portee'], d['code_portee']) for d in res_legacy['created']],
+                [('Activité', 'A.1'), ('Activité', 'A.2')],
+            )
+
+    def test_zone_scoped_exports_all_formats(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '42',
+            'X-Cicada-User-Name': 'Lecteur Simple',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            code, z1 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Cœur Nord',
+                    'description': 'Secteur protégé nord',
+                    'geom': json.dumps({
+                        'type': 'Polygon',
+                        'coordinates': [[[4.5, 43.5], [4.6, 43.5], [4.6, 43.6], [4.5, 43.6], [4.5, 43.5]]],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z1_id = int(z1['id_zone'])
+
+            code, z2 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Tampon Sud',
+                    'description': 'Secteur périphérique sud',
+                    'geom': json.dumps({
+                        'type': 'Point',
+                        'coordinates': [4.55, 43.45],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z2_id = int(z2['id_zone'])
+
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'type_portee': 'Activité',
+                    'code_portee': 'A.1',
+                    'regime': 'Interdit strict',
+                    'article': 'Art. 4',
+                    'verbatim': 'Interdiction stricte en cœur nord',
+                    'zone_ids': [z1_id],
+                },
+            )
+            self.assertEqual(code, 201)
+
+            def _raw_get(path: str) -> tuple[int, str, str, bytes]:
+                conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+                conn.request('GET', path, headers=viewer_hdrs)
+                resp = conn.getresponse()
+                body = resp.read()
+                ctype = resp.getheader('Content-Type') or ''
+                cdisp = resp.getheader('Content-Disposition') or ''
+                conn.close()
+                return resp.status, ctype, cdisp, body
+
+            # 1. GeoJSON filtré sur z1
+            status, _, cdisp, raw = _raw_get(f'/api/export/geojson?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn(f'zones_reglementaires_texte_1_zone_{z1_id}.geojson', cdisp)
+            fc = json.loads(raw.decode('utf-8'))
+            self.assertEqual([f['id'] for f in fc['features']], [z1_id])
+            self.assertEqual(fc['features'][0]['properties']['nb_dispositions'], 1)
+
+            # 2. KML filtré sur z1 et sur tout le texte
+            status, ctype, cdisp, raw = _raw_get(f'/api/export/kml?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn('application/vnd.google-earth.kml+xml', ctype)
+            self.assertIn(f'zones_reglementaires_texte_1_zone_{z1_id}.kml', cdisp)
+            kml_txt = raw.decode('utf-8')
+            self.assertIn('Zone Cœur Nord', kml_txt)
+            self.assertNotIn('Zone Tampon Sud', kml_txt)
+            self.assertIn('<Polygon>', kml_txt)
+
+            status, _, _, raw_all_kml = _raw_get('/api/export/kml?id_texte=1')
+            self.assertEqual(status, 200)
+            all_kml_txt = raw_all_kml.decode('utf-8')
+            self.assertIn('Zone Cœur Nord', all_kml_txt)
+            self.assertIn('Zone Tampon Sud', all_kml_txt)
+
+            # 3. CSV des zones filtré sur z1
+            status, ctype, cdisp, raw = _raw_get(f'/api/export/zones-csv?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn('text/csv', ctype)
+            self.assertIn(f'zones_reglementaires_texte_1_zone_{z1_id}.csv', cdisp)
+            self.assertTrue(raw.startswith(b'\xef\xbb\xbf'))
+            csv_txt = raw.decode('utf-8-sig')
+            self.assertIn('ID_ZONE;NOM_ZONE;DESCRIPTION;SURFACE_HA;TYPE_GEOMETRIE', csv_txt)
+            self.assertIn('Zone Cœur Nord', csv_txt)
+            self.assertNotIn('Zone Tampon Sud', csv_txt)
+
+            # 4. CSV des dispositions filtré sur z2 (aucune disposition) vs z1 (1 disposition)
+            status, _, _, raw_z1_csv = _raw_get(f'/api/export/csv?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn('Interdiction stricte en cœur nord', raw_z1_csv.decode('utf-8-sig'))
+            status, _, _, raw_z2_csv = _raw_get(f'/api/export/csv?id_texte=1&id_zone={z2_id}')
+            self.assertEqual(status, 200)
+            self.assertNotIn('Interdiction stricte en cœur nord', raw_z2_csv.decode('utf-8-sig'))
+
+            # 5. Fiche Word (.docx) filtrée sur z1
+            status, ctype, cdisp, raw = _raw_get(f'/api/export/docx?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn(
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                ctype,
+            )
+            self.assertIn(f'fiche_zonage_texte_1_zone_{z1_id}.docx', cdisp)
+            with zipfile.ZipFile(io.BytesIO(raw), 'r') as zf:
+                names = set(zf.namelist())
+                self.assertTrue(
+                    {'[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/styles.xml'}.issubset(names)
+                )
+                doc_xml = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('Zone Cœur Nord', doc_xml)
+            self.assertIn('Interdiction stricte en cœur nord', doc_xml)
+            self.assertNotIn('Zone Tampon Sud', doc_xml)
+
+            # 6. JSON standard ZPF filtré sur z1
+            code, exported = self._req('GET', f'/api/export/json?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual([z['id_zone'] for z in exported['tables']['2_Zone']], [z1_id])
+            self.assertEqual(len(exported['tables']['4_Disposition']), 1)
 
 
 if __name__ == '__main__':

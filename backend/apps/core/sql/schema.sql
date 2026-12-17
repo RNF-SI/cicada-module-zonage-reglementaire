@@ -22,24 +22,42 @@ CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_texte (
     auteur_saisie TEXT NOT NULL DEFAULT '',
     date_validation TEXT NOT NULL DEFAULT '',
     validateur TEXT NOT NULL DEFAULT '',
+    couvre_site_entier BOOLEAN NOT NULL DEFAULT FALSE,
     created_by_id INTEGER,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE "{{SCHEMA}}".t_texte ADD COLUMN IF NOT EXISTS created_by_id INTEGER;
+ALTER TABLE "{{SCHEMA}}".t_texte ADD COLUMN IF NOT EXISTS couvre_site_entier BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".cor_texte_site (
+    id_texte INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_texte(id_texte) ON DELETE CASCADE,
+    id_site INTEGER NOT NULL,
+    PRIMARY KEY (id_texte, id_site)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mod_texte_site_site ON "{{SCHEMA}}".cor_texte_site(id_site);
+
+INSERT INTO "{{SCHEMA}}".cor_texte_site (id_texte, id_site)
+SELECT id_texte, id_site
+FROM "{{SCHEMA}}".t_texte
+WHERE id_site IS NOT NULL
+ON CONFLICT DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_zone (
     id_zone SERIAL PRIMARY KEY,
     nom_zone TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     geom geometry(Geometry, 4326),
+    source_site_id INTEGER,
     created_by_id INTEGER,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE "{{SCHEMA}}".t_zone ADD COLUMN IF NOT EXISTS created_by_id INTEGER;
+ALTER TABLE "{{SCHEMA}}".t_zone ADD COLUMN IF NOT EXISTS source_site_id INTEGER;
 
 CREATE INDEX IF NOT EXISTS idx_mod_zone_geom ON "{{SCHEMA}}".t_zone USING GIST (geom);
 

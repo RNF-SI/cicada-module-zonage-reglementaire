@@ -24,6 +24,10 @@ from config import settings  # noqa: E402
 
 
 def runserver() -> None:
+    try:
+        settings.DOCS_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f'[cicada-module] Avertissement création {settings.DOCS_DIR} : {exc}', flush=True)
     db.init_db(seed_if_empty=True, seed_fn=seed.seed_demo_data)
     print(
         f'[cicada-module] Démarrage du module {settings.MODULE_CODE} sur le port {settings.PORT} '
