@@ -274,12 +274,13 @@
 
       <div class="field" style="margin-top:14px;">
         <label for="d-verbatim">
-          Verbatim — phrase source du texte
+          Verbatim — phrase source du texte <span class="req">*</span>
         </label>
         <textarea
           id="d-verbatim"
           name="verbatim"
           rows="3"
+          required
           placeholder="Copier-coller exact de la phrase source du texte réglementaire…"
           [(ngModel)]="verbatim"
         ></textarea>

@@ -414,7 +414,6 @@
                                 }
                               </div>
                               <div class="synthese-item-badges">
-                                <span class="tag tag--neutral">{{ formatGeometryType(z) }}</span>
                                 @if (z.surface_ha !== null && z.surface_ha !== undefined) {
                                   <span class="tag tag--info">{{ formatSurface(z.surface_ha) }}</span>
                                 }
@@ -656,49 +655,6 @@
                   }
                 </div>
               </div>
-
-              <!-- Encart final de validation directement dans la synthèse (si en cours d'intégration) -->
-              @if (t.can_edit && !isLocked()) {
-                <div
-                  class="integration-validation-card synthese-validation-cta"
-                  [class.integration-validation-card--incomplete]="!canValidate()"
-                >
-                  <div class="integration-validation-card__body">
-                    <div class="integration-validation-card__head">
-                      <i
-                        class="fi"
-                        [class.fi-rr-file-check]="canValidate()"
-                        [class.fi-rr-exclamation]="!canValidate()"
-                        aria-hidden="true"
-                      ></i>
-                      <div>
-                        <h3>Finaliser et valider l'intégration du texte</h3>
-                        @if (canValidate()) {
-                          <p>
-                            Vérifiez la synthèse ci-dessus ({{ texteZones().length }} zone(s), {{ texteDispositions().length }} disposition(s)), puis validez pour enregistrer la validation et verrouiller le texte.
-                          </p>
-                        } @else {
-                          <p class="integration-validation-card__warning">
-                            {{ validationBlockerMessage() }}
-                          </p>
-                        }
-                      </div>
-                    </div>
-                  </div>
-                  <div class="integration-validation-card__actions">
-                    <button
-                      type="button"
-                      class="btn btn-primary"
-                      [disabled]="store.validatingTexteId() === t.id_texte || !canValidate()"
-                      [title]="validationBlockerMessage() || 'Valider l\'intégration du texte'"
-                      (click)="store.validateTexteIntegration(t)"
-                    >
-                      <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-                      <span>Valider l'intégration</span>
-                    </button>
-                  </div>
-                </div>
-              }
             </div>
 
             <!-- Colonne latérale droite (Site, Acteurs, Carte aperçu, Documents — style Plans de gestion) -->

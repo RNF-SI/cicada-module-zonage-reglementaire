@@ -6024,10 +6024,6 @@ app-attributs-display {
   grid-column: 1 / -1;
 }
 
-.synthese-validation-cta {
-  margin-top: 20px;
-}
-
 /* --- Colonne latérale droite (Site, Acteurs, Mini-carte, Documents) --- */
 
 .detail-side-column {

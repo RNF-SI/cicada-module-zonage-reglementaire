@@ -1739,9 +1739,16 @@ class ZonagesHandler(BaseHTTPRequestHandler):
     def _create_dispositions(self, data: dict[str, Any], user: dict[str, Any]) -> None:
         id_texte = clean_int_or_none(data.get('id_texte'))
         regime = clean_str(data.get('regime'), 150)
+        verbatim = clean_str(data.get('verbatim'), 5000)
         if id_texte is None or not regime:
             self._send_json(
-                {'detail': 'Les champs texte, portée et régime réglementaire sont obligatoires.'},
+                {'detail': 'Les champs texte, portée, régime réglementaire et verbatim sont obligatoires.'},
+                code=400,
+            )
+            return
+        if not verbatim:
+            self._send_json(
+                {'detail': 'Le verbatim (phrase source du texte) est obligatoire.'},
                 code=400,
             )
             return
@@ -1797,7 +1804,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         clean_str(data.get('condition_quantitative'), 500),
                         clean_str(data.get('condition_autre'), 2000),
                         clean_str(data.get('article'), 150),
-                        clean_str(data.get('verbatim'), 5000),
+                        verbatim,
                         parent_id,
                     ),
                 ).fetchone()
@@ -1815,8 +1822,15 @@ class ZonagesHandler(BaseHTTPRequestHandler):
 
     def _update_disposition(self, did: int, data: dict[str, Any], user: dict[str, Any]) -> None:
         regime = clean_str(data.get('regime'), 150)
+        verbatim = clean_str(data.get('verbatim'), 5000)
         if not regime:
-            self._send_json({'detail': 'Type de portée et régime obligatoires.'}, code=400)
+            self._send_json({'detail': 'Type de portée, régime et verbatim obligatoires.'}, code=400)
+            return
+        if not verbatim:
+            self._send_json(
+                {'detail': 'Le verbatim (phrase source du texte) est obligatoire.'},
+                code=400,
+            )
             return
 
         portees, portees_err = self._parse_disposition_portees(data)
@@ -1872,7 +1886,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('condition_quantitative'), 500),
                     clean_str(data.get('condition_autre'), 2000),
                     clean_str(data.get('article'), 150),
-                    clean_str(data.get('verbatim'), 5000),
+                    verbatim,
                     parent_id,
                     did,
                 ),
