@@ -180,17 +180,24 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
         parent_id: int | None,
         zone_ids: list[int],
     ) -> int:
+        portees_payload = [{
+            'type_portee': type_portee,
+            'code_portee': '' if type_portee == 'Texte' else code_portee,
+            'connecteur': None,
+        }]
         did = conn.execute(
             """
             INSERT INTO t_disposition (
-                id_texte, type_portee, code_portee, regime, attributs,
+                id_texte, type_portee, code_portee, portees, regime, attributs,
                 condition_temporelle, condition_quantitative, condition_autre,
                 article, verbatim, id_disposition_parente
-            ) VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
+            ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
             RETURNING id_disposition
             """,
             (
-                id_texte, type_portee, code_portee, regime,
+                id_texte, type_portee, code_portee,
+                json.dumps(portees_payload, ensure_ascii=False),
+                regime,
                 json.dumps(attributs, ensure_ascii=False),
                 cond_temp, cond_quant, cond_autre, article, verbatim, parent_id,
             ),

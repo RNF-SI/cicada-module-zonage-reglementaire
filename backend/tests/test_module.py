@@ -161,6 +161,8 @@ class LayoutAndSqlTests(unittest.TestCase):
             src / 'app' / 'shared' / 'components' / 'toast' / 'toast.component.html',
             src / 'app' / 'shared' / 'components' / 'tag-badge' / 'tag-badge.component.ts',
             src / 'app' / 'shared' / 'components' / 'tag-badge' / 'tag-badge.component.html',
+            src / 'app' / 'shared' / 'components' / 'disposition-logic' / 'portees-display.component.ts',
+            src / 'app' / 'shared' / 'components' / 'disposition-logic' / 'attributs-display.component.ts',
             src / 'app' / 'features' / 'access' / 'role-request-modal.component.ts',
             src / 'app' / 'features' / 'access' / 'role-request-modal.component.html',
             src / 'app' / 'features' / 'access' / 'texte-access-sections.component.ts',
@@ -536,19 +538,48 @@ class _FakeConn:
                 'id_texte': int(params[0]),
                 'type_portee': params[1],
                 'code_portee': params[2],
-                'regime': params[3],
-                'attributs': params[4],
-                'condition_temporelle': params[5],
-                'condition_quantitative': params[6],
-                'condition_autre': params[7],
-                'article': params[8],
-                'verbatim': params[9],
-                'id_disposition_parente': params[10],
+                'portees': params[3],
+                'regime': params[4],
+                'attributs': params[5],
+                'condition_temporelle': params[6],
+                'condition_quantitative': params[7],
+                'condition_autre': params[8],
+                'article': params[9],
+                'verbatim': params[10],
+                'id_disposition_parente': params[11],
                 'created_at': '2026-12-10T12:00:00Z',
                 'updated_at': '2026-12-10T12:00:00Z',
             }
             disps_map[new_did] = row
             return _FakeCursor([dict(row)])
+        if norm.startswith('SELECT id_texte FROM t_disposition WHERE id_disposition = %s'):
+            did = int(params[0])
+            disps_map = self.state.setdefault('dispositions', {})
+            d = disps_map.get(did)
+            return _FakeCursor([{'id_texte': d['id_texte']}] if d else [])
+        if norm.startswith('UPDATE t_disposition SET'):
+            disps_map = self.state.setdefault('dispositions', {})
+            did = int(params[-1])
+            d = disps_map.get(did)
+            if not d:
+                return _FakeCursor([])
+            d['type_portee'] = params[0]
+            d['code_portee'] = params[1]
+            d['portees'] = params[2]
+            d['regime'] = params[3]
+            d['attributs'] = params[4]
+            d['condition_temporelle'] = params[5]
+            d['condition_quantitative'] = params[6]
+            d['condition_autre'] = params[7]
+            d['article'] = params[8]
+            d['verbatim'] = params[9]
+            d['id_disposition_parente'] = params[10]
+            d['updated_at'] = '2026-12-11T12:00:00Z'
+            return _FakeCursor([dict(d)])
+        if norm.startswith('DELETE FROM cor_disposition_zone WHERE id_disposition = %s'):
+            did = int(params[0])
+            self.state.setdefault('disp_zones', {}).pop(did, None)
+            return _FakeCursor([])
         if norm.startswith('INSERT INTO cor_disposition_zone'):
             did, zid = int(params[0]), int(params[1])
             d_zones = self.state.setdefault('disp_zones', {})
@@ -1634,7 +1665,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             patch.object(settings, 'CICADA_CORE_API_URL', ''),
             patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
         ):
-            # 1. Sélection combinée Activité + Thème transversal + Texte général (avec déduplication)
+            # 1. Sélection combinée multi-portées (Activité + Thème + Texte) avec connecteurs ET/OU et déduplication
             code, res = self._req(
                 'POST',
                 '/api/dispositions',
@@ -1645,31 +1676,87 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'zone_ids': [11, 12],
                     'article': 'Art. 4',
                     'portees': [
-                        {'type_portee': 'Activité', 'code_portee': 'A.1'},
-                        {'type_portee': 'Activité', 'code_portee': 'A.5'},
-                        {'type_portee': 'Activité', 'code_portee': 'A.1'},
-                        {'type_portee': 'Thème', 'code_portee': 'Feu'},
-                        {'type_portee': 'Texte', 'code_portee': 'ignored'},
-                        {'type_portee': 'Texte', 'code_portee': ''},
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'ET'},
+                        {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU'},
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'ET'},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET'},
+                        {'type_portee': 'Texte', 'code_portee': 'ignored', 'connecteur': 'OU'},
+                        {'type_portee': 'Texte', 'code_portee': '', 'connecteur': 'ET'},
+                    ],
+                    'attributs': [
+                        {'attribut': 'Milieu', 'code': 'ATMIL.2', 'valeur': 'Aquatique', 'type': 'transversal', 'connecteur': 'ET'},
+                        {'attribut': 'Milieu', 'code': 'ATMIL.3', 'valeur': 'Marin', 'type': 'transversal', 'connecteur': 'OU'},
+                        {'attribut': 'Mode', 'code': 'ATMOD.1', 'valeur': 'Motorisé', 'type': 'transversal', 'connecteur': 'ET'},
                     ],
                 },
             )
             self.assertEqual(code, 201)
-            self.assertEqual(res['count'], 4)
-            created_pairs = [(d['type_portee'], d['code_portee']) for d in res['created']]
+            self.assertEqual(res['count'], 1)
+            disp = res['created'][0]
+            self.assertEqual(disp['type_portee'], 'Activité')
+            self.assertEqual(disp['code_portee'], 'A.1')
             self.assertEqual(
-                created_pairs,
+                disp['portees'],
                 [
-                    ('Activité', 'A.1'),
-                    ('Activité', 'A.5'),
-                    ('Thème', 'Feu'),
-                    ('Texte', ''),
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU'},
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET'},
+                    {'type_portee': 'Texte', 'code_portee': '', 'connecteur': 'OU'},
                 ],
             )
-            self.assertTrue(all(d['zone_ids'] == [11, 12] for d in res['created']))
+            self.assertEqual(
+                [(a['code'], a['connecteur']) for a in disp['attributs']],
+                [
+                    ('ATMIL.2', None),
+                    ('ATMIL.3', 'OU'),
+                    ('ATMOD.1', 'ET'),
+                ],
+            )
+            self.assertEqual(disp['zone_ids'], [11, 12])
 
-            # 2. Réplication multi-parents × multi-portées (2 parents × 2 portées = 4 dispositions)
-            parent_ids = [res['created'][0]['id_disposition'], res['created'][2]['id_disposition']]
+            # 2. Modification (PUT) avec multi-portées et bascule des connecteurs ET/OU
+            code, updated = self._req(
+                'PUT',
+                f"/api/dispositions/{disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Autorisé sous conditions',
+                    'zone_ids': [11],
+                    'article': 'Art. 4 bis',
+                    'portees': [
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': None},
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': 'ET'},
+                    ],
+                    'attributs': [
+                        {'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'type': 'transversal', 'connecteur': None},
+                        {'attribut': 'Cadre', 'code': 'ATCAD.3', 'valeur': 'Encadré par un professionnel', 'type': 'transversal', 'connecteur': 'OU'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['type_portee'], 'Thème')
+            self.assertEqual(updated['code_portee'], 'Feu')
+            self.assertEqual(
+                updated['portees'],
+                [
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': None},
+                    {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': 'ET'},
+                ],
+            )
+            self.assertEqual(
+                [(a['code'], a['connecteur']) for a in updated['attributs']],
+                [('ATCAD.1', None), ('ATCAD.3', 'OU')],
+            )
+
+            # 3. Réplication multi-parents (2 parents -> 2 exceptions portant chacune les multi-portées ET/OU)
+            code, parent2_res = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={'id_texte': 1, 'type_portee': 'Thème', 'code_portee': 'Navigation motorisée', 'regime': 'Interdit strict'},
+            )
+            self.assertEqual(code, 201)
+            parent_ids = [disp['id_disposition'], parent2_res['created'][0]['id_disposition']]
             code, res_exc = self._req(
                 'POST',
                 '/api/dispositions',
@@ -1679,24 +1766,35 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'regime': 'Autorisé sous conditions',
                     'parent_ids': parent_ids,
                     'portees': [
-                        {'type_portee': 'Activité', 'code_portee': 'L.1.1'},
-                        {'type_portee': 'Thème', 'code_portee': 'Pollution / déchets'},
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.1', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Pollution / déchets', 'connecteur': 'ET'},
+                    ],
+                    'attributs': [
+                        {'attribut': 'Chien', 'code': 'ATCHIEN.1', 'valeur': 'Avec laisse', 'type': 'transversal'},
+                        {'attribut': 'Cadre', 'code': 'ATCAD.2', 'valeur': 'Autonome', 'type': 'transversal', 'connecteur': 'OU'},
                     ],
                 },
             )
             self.assertEqual(code, 201)
-            self.assertEqual(res_exc['count'], 4)
+            self.assertEqual(res_exc['count'], 2)
             self.assertEqual(
-                [(d['id_disposition_parente'], d['type_portee'], d['code_portee']) for d in res_exc['created']],
-                [
-                    (parent_ids[0], 'Activité', 'L.1.1'),
-                    (parent_ids[0], 'Thème', 'Pollution / déchets'),
-                    (parent_ids[1], 'Activité', 'L.1.1'),
-                    (parent_ids[1], 'Thème', 'Pollution / déchets'),
-                ],
+                [d['id_disposition_parente'] for d in res_exc['created']],
+                parent_ids,
             )
+            for exc in res_exc['created']:
+                self.assertEqual(
+                    exc['portees'],
+                    [
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.1', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Pollution / déchets', 'connecteur': 'ET'},
+                    ],
+                )
+                self.assertEqual(
+                    [(a['code'], a['connecteur']) for a in exc['attributs']],
+                    [('ATCHIEN.1', None), ('ATCAD.2', 'OU')],
+                )
 
-            # 3. Validation : portees vide ou type_portee inconnu -> 400
+            # 4. Validation : portees vide, type_portee inconnu, ou connecteur invalide -> 400
             code, _ = self._req(
                 'POST',
                 '/api/dispositions',
@@ -1717,7 +1815,38 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             )
             self.assertEqual(code, 400)
 
-            # 4. Rétrocompatibilité format historique (Texte avec codes_portee=[''] et Activité multi-codes)
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1'},
+                        {'type_portee': 'Activité', 'code_portee': 'A.2', 'connecteur': 'XOR'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 400)
+
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
+                    'attributs': [
+                        {'attribut': 'Feu', 'code': 'ATFEU.1', 'valeur': 'Avec'},
+                        {'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'connecteur': 'NI'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 400)
+
+            # 5. Rétrocompatibilité format historique (Texte avec codes_portee=[''] et Activité multi-codes)
             code, res_texte = self._req(
                 'POST',
                 '/api/dispositions',
@@ -1734,6 +1863,10 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(res_texte['count'], 1)
             self.assertEqual(res_texte['created'][0]['type_portee'], 'Texte')
             self.assertEqual(res_texte['created'][0]['code_portee'], '')
+            self.assertEqual(
+                res_texte['created'][0]['portees'],
+                [{'type_portee': 'Texte', 'code_portee': '', 'connecteur': None}],
+            )
 
             code, res_legacy = self._req(
                 'POST',
@@ -1748,10 +1881,13 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 },
             )
             self.assertEqual(code, 201)
-            self.assertEqual(res_legacy['count'], 2)
+            self.assertEqual(res_legacy['count'], 1)
             self.assertEqual(
-                [(d['type_portee'], d['code_portee']) for d in res_legacy['created']],
-                [('Activité', 'A.1'), ('Activité', 'A.2')],
+                res_legacy['created'][0]['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None},
+                    {'type_portee': 'Activité', 'code_portee': 'A.2', 'connecteur': 'OU'},
+                ],
             )
 
     def test_zone_scoped_exports_all_formats(self) -> None:
@@ -1809,8 +1945,15 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 headers=admin_hdrs,
                 body={
                     'id_texte': 1,
-                    'type_portee': 'Activité',
-                    'code_portee': 'A.1',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET'},
+                    ],
+                    'attributs': [
+                        {'attribut': 'Milieu', 'code': 'ATMIL.2', 'valeur': 'Aquatique', 'type': 'transversal', 'connecteur': None},
+                        {'attribut': 'Milieu', 'code': 'ATMIL.3', 'valeur': 'Marin', 'type': 'transversal', 'connecteur': 'OU'},
+                        {'attribut': 'Mode', 'code': 'ATMOD.1', 'valeur': 'Motorisé', 'type': 'transversal', 'connecteur': 'ET'},
+                    ],
                     'regime': 'Interdit strict',
                     'article': 'Art. 4',
                     'verbatim': 'Interdiction stricte en cœur nord',
@@ -1864,10 +2007,13 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertIn('Zone Cœur Nord', csv_txt)
             self.assertNotIn('Zone Tampon Sud', csv_txt)
 
-            # 4. CSV des dispositions filtré sur z2 (aucune disposition) vs z1 (1 disposition)
+            # 4. CSV des dispositions filtré sur z2 (aucune disposition) vs z1 (1 disposition avec connecteurs ET/OU)
             status, _, _, raw_z1_csv = _raw_get(f'/api/export/csv?id_texte=1&id_zone={z1_id}')
             self.assertEqual(status, 200)
-            self.assertIn('Interdiction stricte en cœur nord', raw_z1_csv.decode('utf-8-sig'))
+            z1_csv_txt = raw_z1_csv.decode('utf-8-sig')
+            self.assertIn('Interdiction stricte en cœur nord', z1_csv_txt)
+            self.assertIn('A.1 ET Feu', z1_csv_txt)
+            self.assertIn('Milieu: Aquatique (ATMIL.2) OU Milieu: Marin (ATMIL.3) ET Mode: Motorisé (ATMOD.1)', z1_csv_txt)
             status, _, _, raw_z2_csv = _raw_get(f'/api/export/csv?id_texte=1&id_zone={z2_id}')
             self.assertEqual(status, 200)
             self.assertNotIn('Interdiction stricte en cœur nord', raw_z2_csv.decode('utf-8-sig'))
@@ -1888,6 +2034,8 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 doc_xml = zf.read('word/document.xml').decode('utf-8')
             self.assertIn('Zone Cœur Nord', doc_xml)
             self.assertIn('Interdiction stricte en cœur nord', doc_xml)
+            self.assertIn('ET Feu', doc_xml)
+            self.assertIn('Milieu : Aquatique OU Milieu : Marin ET Mode : Motorisé', doc_xml)
             self.assertNotIn('Zone Tampon Sud', doc_xml)
 
             # 6. JSON standard ZPF filtré sur z1
@@ -1895,6 +2043,12 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertEqual([z['id_zone'] for z in exported['tables']['2_Zone']], [z1_id])
             self.assertEqual(len(exported['tables']['4_Disposition']), 1)
+            self.assertEqual(len(exported['tables']['4_Disposition'][0]['portees']), 2)
+            self.assertEqual(exported['tables']['4_Disposition'][0]['portees'][1]['connecteur'], 'ET')
+            self.assertEqual(
+                [a['connecteur'] for a in exported['tables']['4_Disposition'][0]['attributs']],
+                [None, 'OU', 'ET'],
+            )
 
 
 if __name__ == '__main__':

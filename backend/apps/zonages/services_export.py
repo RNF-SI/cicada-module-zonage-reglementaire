@@ -41,10 +41,81 @@ KML_ZONE_COLORS = [
 ]
 
 
+def _portee_item_label(item: dict[str, Any]) -> str:
+    tp = item.get('type_portee')
+    cp = str(item.get('code_portee') or '')
+    if tp == 'Texte':
+        return 'Texte général'
+    if tp == 'Activité' and cp in ACTIVITES_BY_CODE:
+        return ACTIVITES_BY_CODE[cp]['libelle']
+    return cp
+
+
+def _disposition_portees(d: dict[str, Any]) -> list[dict[str, Any]]:
+    return repository.normalize_portees(
+        d.get('portees'),
+        fallback_type=str(d.get('type_portee') or ''),
+        fallback_code=str(d.get('code_portee') or ''),
+    )
+
+
 def _portee_label(d: dict[str, Any]) -> str:
-    if d.get('type_portee') == 'Activité' and d.get('code_portee') in ACTIVITES_BY_CODE:
-        return ACTIVITES_BY_CODE[d['code_portee']]['libelle']
-    return str(d.get('code_portee') or '')
+    portees = _disposition_portees(d)
+    if not portees:
+        return _portee_item_label(d)
+    parts: list[str] = []
+    for idx, p in enumerate(portees):
+        label = _portee_item_label(p)
+        if idx > 0:
+            conn = p.get('connecteur') or 'OU'
+            parts.append(f'{conn} {label}')
+        else:
+            parts.append(label)
+    return ' '.join(parts)
+
+
+def _portees_types(d: dict[str, Any]) -> str:
+    portees = _disposition_portees(d)
+    if not portees:
+        return str(d.get('type_portee') or '')
+    unique_types: list[str] = []
+    for p in portees:
+        tp = str(p.get('type_portee') or '')
+        if tp and tp not in unique_types:
+            unique_types.append(tp)
+    return ' / '.join(unique_types)
+
+
+def _portees_codes(d: dict[str, Any]) -> str:
+    portees = _disposition_portees(d)
+    if len(portees) <= 1:
+        return str(d.get('code_portee') or '')
+    parts: list[str] = []
+    for idx, p in enumerate(portees):
+        code = 'Texte' if p.get('type_portee') == 'Texte' else str(p.get('code_portee') or '')
+        if idx > 0:
+            conn = p.get('connecteur') or 'OU'
+            parts.append(f'{conn} {code}')
+        else:
+            parts.append(code)
+    return ' '.join(parts)
+
+
+def _format_attributs_text(attributs: list[dict[str, Any]], include_code: bool = True) -> str:
+    if not attributs:
+        return ''
+    parts: list[str] = []
+    for idx, a in enumerate(attributs):
+        if include_code:
+            chunk = f"{a.get('attribut', '')}: {a.get('valeur', '')} ({a.get('code', '')})"
+        else:
+            chunk = f"{a.get('attribut', '')} : {a.get('valeur', '')}"
+        if idx > 0:
+            conn = a.get('connecteur') or 'ET'
+            parts.append(f'{conn} {chunk}')
+        else:
+            parts.append(chunk)
+    return ' '.join(parts)
 
 
 def _filter_zones(
@@ -108,10 +179,7 @@ def build_csv_export_bytes(
     for d in disps:
         t = textes.get(d['id_texte'], {})
         lib = _portee_label(d)
-        attrs_txt = ' | '.join(
-            f"{a.get('attribut', '')}: {a.get('valeur', '')} ({a.get('code', '')})"
-            for a in d.get('attributs', [])
-        )
+        attrs_txt = _format_attributs_text(d.get('attributs', []), include_code=True)
         zones_txt = ' | '.join(z['nom_zone'] for z in d.get('zones', []))
         writer.writerow([
             d['id_disposition'],
@@ -121,8 +189,8 @@ def build_csv_export_bytes(
             t.get('type_texte', ''),
             t.get('statut_texte', ''),
             d['article'],
-            d['type_portee'],
-            d['code_portee'],
+            _portees_types(d),
+            _portees_codes(d),
             lib,
             d['regime'],
             attrs_txt,
@@ -204,7 +272,10 @@ def build_geojson_export(
                         'article': d['article'],
                         'type_portee': d['type_portee'],
                         'code_portee': d['code_portee'],
+                        'portees': _disposition_portees(d),
+                        'libelle_portee': _portee_label(d),
                         'regime': d['regime'],
+                        'attributs': d.get('attributs', []),
                         'condition_temporelle': d['condition_temporelle'],
                         'condition_autre': d['condition_autre'],
                     }
@@ -474,10 +545,7 @@ def build_fiche_docx_export_bytes(
             disp_rows = []
             for d in z_disps:
                 is_exc = bool(d.get('id_disposition_parente'))
-                attrs_txt = ', '.join(
-                    f"{a.get('attribut', '')} : {a.get('valeur', '')}"
-                    for a in d.get('attributs', [])
-                )
+                attrs_txt = _format_attributs_text(d.get('attributs', []), include_code=False)
                 conds = [
                     c
                     for c in (
@@ -496,9 +564,10 @@ def build_fiche_docx_export_bytes(
                         docx_writer.TEXT_HEX,
                     ),
                 ]
-                if d.get('type_portee'):
+                ptypes = _portees_types(d)
+                if ptypes:
                     portee_runs.append(
-                        (f"\n{d['type_portee']}", False, True, 7.5, docx_writer.GRAY_HEX)
+                        (f"\n{ptypes}", False, True, 7.5, docx_writer.GRAY_HEX)
                     )
                 regime = str(d.get('regime') or '—')
                 disp_rows.append((

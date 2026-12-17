@@ -505,7 +505,7 @@
                                       <span class="tag tag--primary">{{ group.root.article }}</span>
                                     }
                                     <span class="synthese-item-label">
-                                      {{ store.porteeLabel(group.root.type_portee, group.root.code_portee) }}
+                                      <app-portees-display [disposition]="group.root" [compact]="true" />
                                     </span>
                                   </div>
                                   @if (group.root.verbatim) {
@@ -538,7 +538,7 @@
                                       <span class="synthese-exception-arrow" aria-hidden="true">↳</span>
                                       <div class="synthese-exception-body">
                                         <span class="synthese-exception-label">
-                                          {{ store.porteeLabel(k.type_portee, k.code_portee) }}
+                                          <app-portees-display [disposition]="k" [compact]="true" />
                                         </span>
                                         @if (k.verbatim) {
                                           <span class="synthese-item-sub">« {{ k.verbatim }} »</span>

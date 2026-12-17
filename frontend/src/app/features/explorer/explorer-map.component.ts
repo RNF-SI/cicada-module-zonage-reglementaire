@@ -16,6 +16,8 @@ import type * as LeafletNS from 'leaflet';
 import { Disposition, Texte, Zone, ZoneTexteRef } from '../../core/models/zonages.models';
 import { UiService } from '../../core/services/ui.service';
 import { ZONE_COLORS, ZonagesStoreService } from '../../core/services/zonages-store.service';
+import { AttributsDisplayComponent } from '../../shared/components/disposition-logic/attributs-display.component';
+import { PorteesDisplayComponent } from '../../shared/components/disposition-logic/portees-display.component';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 import { zoneInsideOrIntersectsSite } from '../../shared/geo-spatial';
 import { attachBaseLayers, escapeHtml, getLeaflet } from '../../shared/map-layers';
@@ -144,7 +146,7 @@ const GEOMETRY_TYPE_LABELS: Record<string, string> = {
 @Component({
   selector: 'app-explorer-map',
   standalone: true,
-  imports: [FormsModule, TagBadgeComponent],
+  imports: [FormsModule, TagBadgeComponent, PorteesDisplayComponent, AttributsDisplayComponent],
   templateUrl: './explorer-map.component.html',
 })
 export class ExplorerMapComponent implements OnDestroy {
@@ -310,14 +312,16 @@ export class ExplorerMapComponent implements OnDestroy {
     const themeZoneSets: Record<string, Set<number>> = {};
 
     for (const d of disps) {
-      if (d.type_portee === 'Activité' && d.code_portee) {
-        actDispCounts[d.code_portee] = (actDispCounts[d.code_portee] || 0) + 1;
-        const zs = (actZoneSets[d.code_portee] ??= new Set<number>());
-        for (const zid of d.zone_ids || []) zs.add(zid);
-      } else if (d.type_portee === 'Thème' && d.code_portee) {
-        themeDispCounts[d.code_portee] = (themeDispCounts[d.code_portee] || 0) + 1;
-        const zs = (themeZoneSets[d.code_portee] ??= new Set<number>());
-        for (const zid of d.zone_ids || []) zs.add(zid);
+      for (const p of this.store.dispositionPortees(d)) {
+        if (p.type_portee === 'Activité' && p.code_portee) {
+          actDispCounts[p.code_portee] = (actDispCounts[p.code_portee] || 0) + 1;
+          const zs = (actZoneSets[p.code_portee] ??= new Set<number>());
+          for (const zid of d.zone_ids || []) zs.add(zid);
+        } else if (p.type_portee === 'Thème' && p.code_portee) {
+          themeDispCounts[p.code_portee] = (themeDispCounts[p.code_portee] || 0) + 1;
+          const zs = (themeZoneSets[p.code_portee] ??= new Set<number>());
+          for (const zid of d.zone_ids || []) zs.add(zid);
+        }
       }
     }
 
@@ -490,29 +494,32 @@ export class ExplorerMapComponent implements OnDestroy {
 
     const matchesPortee = (d: Disposition): boolean => {
       if (!portee) return true;
-      if (portee.type === 'Thème') {
-        if (d.type_portee === 'Thème' && d.code_portee === portee.code) return true;
-        if (includeParents && d.type_portee === 'Activité' && themeLinkedZpfCodes.length) {
-          return themeLinkedZpfCodes.some(
-            (c) => d.code_portee === c || d.code_portee.startsWith(`${c}.`),
-          );
+      const dispPortees = this.store.dispositionPortees(d);
+      return dispPortees.some((p) => {
+        if (portee.type === 'Thème') {
+          if (p.type_portee === 'Thème' && p.code_portee === portee.code) return true;
+          if (includeParents && p.type_portee === 'Activité' && themeLinkedZpfCodes.length) {
+            return themeLinkedZpfCodes.some(
+              (c) => p.code_portee === c || p.code_portee.startsWith(`${c}.`),
+            );
+          }
+          return false;
+        }
+        // Activité ZPF
+        if (p.type_portee === 'Activité') {
+          if (p.code_portee === portee.code || p.code_portee.startsWith(`${portee.code}.`)) {
+            return true;
+          }
+          if (includeParents && porteeAncestorCodes.has(p.code_portee)) {
+            return true;
+          }
+          return false;
+        }
+        if (includeParents && p.type_portee === 'Thème') {
+          return porteeLinkedThemes.has(p.code_portee);
         }
         return false;
-      }
-      // Activité ZPF
-      if (d.type_portee === 'Activité') {
-        if (d.code_portee === portee.code || d.code_portee.startsWith(`${portee.code}.`)) {
-          return true;
-        }
-        if (includeParents && porteeAncestorCodes.has(d.code_portee)) {
-          return true;
-        }
-        return false;
-      }
-      if (includeParents && d.type_portee === 'Thème') {
-        return porteeLinkedThemes.has(d.code_portee);
-      }
-      return false;
+      });
     };
 
     const matchesRegime = (d: Disposition): boolean => {
@@ -535,8 +542,12 @@ export class ExplorerMapComponent implements OnDestroy {
       if (!normSearch) return true;
       const tName = textesById[d.id_texte]?.nom_reglementation || '';
       const attrStr = (d.attributs || []).map((a) => `${a.attribut} ${a.valeur}`).join(' ');
+      const porteeCodes = this.store
+        .dispositionPortees(d)
+        .map((p) => p.code_portee)
+        .join(' ');
       const hay = this.normalizeText(
-        `${d.article} ${d.code_portee} ${this.store.porteeLabel(d.type_portee, d.code_portee)} ${d.regime} ${d.verbatim} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre} ${attrStr} ${tName}`,
+        `${d.article} ${porteeCodes} ${this.store.dispositionPorteeSummary(d)} ${d.regime} ${d.verbatim} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre} ${attrStr} ${tName}`,
       );
       return hay.includes(normSearch);
     };

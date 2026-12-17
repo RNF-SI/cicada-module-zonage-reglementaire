@@ -13,7 +13,98 @@ if TYPE_CHECKING:
 
 from apps.core import access
 from apps.core.db import iso_dt
-from apps.core.http_utils import clean_int_or_none
+from apps.core.http_utils import clean_int_or_none, clean_str
+
+VALID_TYPES_PORTEE = frozenset({'Activité', 'Thème', 'Texte'})
+VALID_CONNECTORS = frozenset({'ET', 'OU'})
+
+
+def normalize_connector(raw: Any, default: str = 'OU') -> str:
+    val = str(raw or '').strip().upper()
+    if val in VALID_CONNECTORS:
+        return val
+    return default
+
+
+def normalize_portees(
+    raw_portees: Any,
+    fallback_type: str = '',
+    fallback_code: str = '',
+) -> list[dict[str, Any]]:
+    items_raw = raw_portees
+    if isinstance(items_raw, str):
+        try:
+            items_raw = json.loads(items_raw)
+        except json.JSONDecodeError:
+            items_raw = []
+    if not isinstance(items_raw, list):
+        items_raw = []
+
+    result: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in items_raw:
+        if not isinstance(item, dict):
+            continue
+        tp = clean_str(item.get('type_portee'), 50)
+        if tp not in VALID_TYPES_PORTEE:
+            continue
+        cp = '' if tp == 'Texte' else clean_str(item.get('code_portee'), 250)
+        if tp != 'Texte' and not cp:
+            continue
+        pair = (tp, cp)
+        if pair in seen:
+            continue
+        seen.add(pair)
+        conn_val = None if len(result) == 0 else normalize_connector(item.get('connecteur'), default='OU')
+        result.append({
+            'type_portee': tp,
+            'code_portee': cp,
+            'connecteur': conn_val,
+        })
+
+    if not result:
+        fb_tp = clean_str(fallback_type, 50)
+        if fb_tp in VALID_TYPES_PORTEE:
+            fb_cp = '' if fb_tp == 'Texte' else clean_str(fallback_code, 250)
+            if fb_tp == 'Texte' or fb_cp:
+                result.append({
+                    'type_portee': fb_tp,
+                    'code_portee': fb_cp,
+                    'connecteur': None,
+                })
+    return result
+
+
+def normalize_attributs(raw_attributs: Any) -> list[dict[str, Any]]:
+    items_raw = raw_attributs
+    if isinstance(items_raw, str):
+        try:
+            items_raw = json.loads(items_raw)
+        except json.JSONDecodeError:
+            items_raw = []
+    if not isinstance(items_raw, list):
+        items_raw = []
+
+    result: list[dict[str, Any]] = []
+    seen_codes: set[str] = set()
+    for item in items_raw:
+        if not isinstance(item, dict):
+            continue
+        code = clean_str(item.get('code'), 100)
+        if code and code in seen_codes:
+            continue
+        if code:
+            seen_codes.add(code)
+        conn_val = None if len(result) == 0 else normalize_connector(item.get('connecteur'), default='ET')
+        entry = {
+            'attribut': clean_str(item.get('attribut'), 150),
+            'code': code,
+            'valeur': clean_str(item.get('valeur'), 250),
+            'type': clean_str(item.get('type'), 50) or 'transversal',
+            'connecteur': conn_val,
+        }
+        result.append(entry)
+    return result
 
 ZONE_SELECT_SQL = """
     SELECT z.id_zone, z.nom_zone, z.description,
@@ -299,13 +390,15 @@ def serialize_disposition(
     d = dict(row)
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
-    if isinstance(d.get('attributs'), str):
-        try:
-            d['attributs'] = json.loads(d['attributs'])
-        except json.JSONDecodeError:
-            d['attributs'] = []
-    elif d.get('attributs') is None:
-        d['attributs'] = []
+    d['portees'] = normalize_portees(
+        d.get('portees'),
+        fallback_type=str(d.get('type_portee') or ''),
+        fallback_code=str(d.get('code_portee') or ''),
+    )
+    if d['portees']:
+        d['type_portee'] = d['portees'][0]['type_portee']
+        d['code_portee'] = d['portees'][0]['code_portee']
+    d['attributs'] = normalize_attributs(d.get('attributs'))
     z_rows = conn.execute(
         """
         SELECT z.id_zone, z.nom_zone
@@ -358,19 +451,24 @@ def list_dispositions(
         wheres.append('d.id_texte = %s')
         params.append(id_texte)
     if type_portee:
-        wheres.append('d.type_portee = %s')
-        params.append(type_portee)
+        wheres.append(
+            "(d.type_portee = %s OR EXISTS ("
+            "SELECT 1 FROM jsonb_array_elements(COALESCE(d.portees, '[]'::jsonb)) elem "
+            "WHERE elem->>'type_portee' = %s))"
+        )
+        params.extend([type_portee, type_portee])
     if regime:
         wheres.append('d.regime = %s')
         params.append(regime)
     if query:
         like = f'%{query}%'
         wheres.append(
-            '(d.code_portee ILIKE %s OR d.verbatim ILIKE %s '
+            '(d.code_portee ILIKE %s OR d.portees::text ILIKE %s '
+            'OR d.attributs::text ILIKE %s OR d.verbatim ILIKE %s '
             'OR d.article ILIKE %s OR d.condition_autre ILIKE %s '
             'OR d.condition_temporelle ILIKE %s)'
         )
-        params.extend([like, like, like, like, like])
+        params.extend([like, like, like, like, like, like, like])
 
     if wheres:
         sql += ' WHERE ' + ' AND '.join(wheres)
@@ -450,6 +548,15 @@ def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> 
     disps = []
     for r in disp_rows:
         d = dict(r)
+        d['portees'] = normalize_portees(
+            d.get('portees'),
+            fallback_type=str(d.get('type_portee') or ''),
+            fallback_code=str(d.get('code_portee') or ''),
+        )
+        if d['portees']:
+            d['type_portee'] = d['portees'][0]['type_portee']
+            d['code_portee'] = d['portees'][0]['code_portee']
+        d['attributs'] = normalize_attributs(d.get('attributs'))
         d['created_at'] = iso_dt(d.get('created_at'))
         d['updated_at'] = iso_dt(d.get('updated_at'))
         disps.append(d)

@@ -178,8 +178,8 @@ export class ApiService {
     return this.get<{ items: Disposition[] }>('./api/dispositions');
   }
 
-  createDisposition(payload: DispositionPayload): Promise<{ count: number; items: Disposition[] }> {
-    return this.post<{ count: number; items: Disposition[] }>('./api/dispositions', payload);
+  createDisposition(payload: DispositionPayload): Promise<{ count: number; created: Disposition[] }> {
+    return this.post<{ count: number; created: Disposition[] }>('./api/dispositions', payload);
   }
 
   updateDisposition(id: number, payload: DispositionPayload): Promise<Disposition> {

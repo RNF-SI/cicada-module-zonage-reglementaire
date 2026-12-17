@@ -6,7 +6,9 @@ import {
   CicadaPlan,
   CicadaSite,
   Disposition,
+  DispositionPorteeSelection,
   IntegrationStatusFilter,
+  LogicalConnector,
   ModuleAccess,
   ModuleContext,
   ModuleViewMode,
@@ -620,6 +622,51 @@ export class ZonagesStoreService {
       return act ? act.libelle : codePortee;
     }
     return codePortee;
+  }
+
+  effectiveConnector(
+    conn: LogicalConnector | string | null | undefined,
+    fallback: LogicalConnector = 'OU',
+  ): LogicalConnector {
+    const up = (conn || '').toUpperCase();
+    if (up === 'ET' || up === 'OU') return up;
+    return fallback;
+  }
+
+  dispositionPortees(
+    d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'>,
+  ): DispositionPorteeSelection[] {
+    if (Array.isArray(d.portees) && d.portees.length > 0) {
+      return d.portees.map((p, idx) => ({
+        type_portee: p.type_portee,
+        code_portee: p.type_portee === 'Texte' ? '' : p.code_portee,
+        connecteur: idx === 0 ? null : this.effectiveConnector(p.connecteur, 'OU'),
+      }));
+    }
+    if (!d.type_portee) return [];
+    return [
+      {
+        type_portee: d.type_portee,
+        code_portee: d.type_portee === 'Texte' ? '' : d.code_portee,
+        connecteur: null,
+      },
+    ];
+  }
+
+  dispositionPorteeSummary(
+    d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'>,
+  ): string {
+    const portees = this.dispositionPortees(d);
+    if (!portees.length) {
+      return this.porteeLabel(d.type_portee, d.code_portee);
+    }
+    return portees
+      .map((p, idx) => {
+        const lbl = this.porteeLabel(p.type_portee, p.code_portee);
+        if (idx === 0) return lbl;
+        return `${this.effectiveConnector(p.connecteur, 'OU')} ${lbl}`;
+      })
+      .join(' ');
   }
 
   regimeVariant(regime: string): TagVariant {

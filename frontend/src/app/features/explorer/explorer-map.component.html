@@ -578,20 +578,18 @@
                       </div>
 
                       <div class="explorer-disp-card__portee">
-                        {{ store.porteeLabel(d.type_portee, d.code_portee) }}
+                        <app-portees-display [disposition]="d" [compact]="true" />
                       </div>
 
                       @if (parentDisposition(d); as parent) {
                         <div class="explorer-disp-card__parent-note">
-                          Dérogation à : {{ store.porteeLabel(parent.type_portee, parent.code_portee) }} ({{ parent.regime }})
+                          Dérogation à : {{ store.dispositionPorteeSummary(parent) }} ({{ parent.regime }})
                         </div>
                       }
 
                       @if (d.attributs.length > 0) {
                         <div class="explorer-disp-card__tags">
-                          @for (a of d.attributs; track a.code) {
-                            <span class="tag tag--salmon tag--xs">{{ a.attribut }} : {{ a.valeur }}</span>
-                          }
+                          <app-attributs-display [attributs]="d.attributs" [compact]="true" />
                         </div>
                       }
 
@@ -651,13 +649,11 @@
                           <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
                         </div>
                         <div class="explorer-disp-card__portee">
-                          {{ store.porteeLabel(d.type_portee, d.code_portee) }}
+                          <app-portees-display [disposition]="d" [compact]="true" />
                         </div>
                         @if (d.attributs.length > 0) {
                           <div class="explorer-disp-card__tags">
-                            @for (a of d.attributs; track a.code) {
-                              <span class="tag tag--salmon tag--xs">{{ a.attribut }} : {{ a.valeur }}</span>
-                            }
+                            <app-attributs-display [attributs]="d.attributs" [compact]="true" />
                           </div>
                         }
                         @if (d.condition_temporelle || d.condition_quantitative || d.condition_autre) {
@@ -686,13 +682,11 @@
                                   <app-tag-badge [variant]="store.regimeVariant(kid.regime)" [label]="kid.regime" />
                                 </div>
                                 <div class="explorer-disp-card__portee">
-                                  {{ store.porteeLabel(kid.type_portee, kid.code_portee) }}
+                                  <app-portees-display [disposition]="kid" [compact]="true" />
                                 </div>
                                 @if (kid.attributs.length > 0) {
                                   <div class="explorer-disp-card__tags">
-                                    @for (a of kid.attributs; track a.code) {
-                                      <span class="tag tag--salmon tag--xs">{{ a.attribut }} : {{ a.valeur }}</span>
-                                    }
+                                    <app-attributs-display [attributs]="kid.attributs" [compact]="true" />
                                   </div>
                                 }
                                 @if (kid.condition_temporelle || kid.condition_autre) {
@@ -832,7 +826,7 @@
                             [label]="d.regime"
                           />
                           <span class="explorer-zone-card__match-portee">
-                            {{ store.porteeLabel(d.type_portee, d.code_portee) }}
+                            <app-portees-display [disposition]="d" [compact]="true" />
                           </span>
                         </div>
                       }

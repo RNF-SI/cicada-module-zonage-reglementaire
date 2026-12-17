@@ -15,6 +15,7 @@ import type * as LeafletNS from 'leaflet';
 import { CicadaSite, Disposition, Texte, Zone } from '../../../core/models/zonages.models';
 import { UiService } from '../../../core/services/ui.service';
 import { ZONE_COLORS, ZonagesStoreService } from '../../../core/services/zonages-store.service';
+import { PorteesDisplayComponent } from '../../../shared/components/disposition-logic/portees-display.component';
 import { TagBadgeComponent } from '../../../shared/components/tag-badge/tag-badge.component';
 import { attachBaseLayers, escapeHtml, getLeaflet } from '../../../shared/map-layers';
 import { DispositionsTabComponent } from '../../dispositions/dispositions-tab.component';
@@ -43,6 +44,7 @@ const GEOMETRY_TYPE_LABELS: Record<string, string> = {
   standalone: true,
   imports: [
     TagBadgeComponent,
+    PorteesDisplayComponent,
     TexteSidebarComponent,
     TexteExportsComponent,
     TexteFormComponent,

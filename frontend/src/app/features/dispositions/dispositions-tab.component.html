@@ -72,7 +72,7 @@
               @if (focusedParent(); as p) {
                 Exception sélectionnée
                 <span class="disp-focus-banner__sep">·</span>
-                <span class="muted">rattachée à : {{ store.porteeLabel(p.type_portee, p.code_portee) }}</span>
+                <span class="muted">rattachée à : {{ store.dispositionPorteeSummary(p) }}</span>
               } @else {
                 Disposition sélectionnée
               }
@@ -149,7 +149,7 @@
         </div>
 
         <h3 class="disp-focus-card__title">
-          {{ store.porteeLabel(focused.type_portee, focused.code_portee) }}
+          <app-portees-display [disposition]="focused" />
         </h3>
 
         @if (focused.verbatim) {
@@ -169,9 +169,7 @@
 
         @if (focused.attributs.length > 0) {
           <div class="disp-attributs">
-            @for (a of focused.attributs; track a.code) {
-              <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-            }
+            <app-attributs-display [attributs]="focused.attributs" />
           </div>
         }
 
@@ -222,7 +220,7 @@
               @if (parent.article) {
                 <span class="tag tag--primary">{{ parent.article }}</span>
               }
-              <strong>{{ store.porteeLabel(parent.type_portee, parent.code_portee) }}</strong>
+              <strong><app-portees-display [disposition]="parent" /></strong>
               <app-tag-badge [variant]="store.regimeVariant(parent.regime)" [label]="parent.regime" />
             </div>
 
@@ -243,9 +241,7 @@
 
             @if (parent.attributs.length > 0) {
               <div class="disp-attributs">
-                @for (a of parent.attributs; track a.code) {
-                  <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                }
+                <app-attributs-display [attributs]="parent.attributs" />
               </div>
             }
 
@@ -310,7 +306,7 @@
                         @if (sib.article) {
                           <span class="tag tag--primary">{{ sib.article }}</span>
                         }
-                        <strong>{{ store.porteeLabel(sib.type_portee, sib.code_portee) }}</strong>
+                        <strong><app-portees-display [disposition]="sib" /></strong>
                         <app-tag-badge [variant]="store.regimeVariant(sib.regime)" [label]="sib.regime" />
                       </div>
 
@@ -331,9 +327,7 @@
 
                       @if (sib.attributs.length > 0) {
                         <div class="disp-attributs">
-                          @for (a of sib.attributs; track a.code) {
-                            <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                          }
+                          <app-attributs-display [attributs]="sib.attributs" />
                         </div>
                       }
 
@@ -415,7 +409,7 @@
                     @if (k.article) {
                       <span class="tag tag--primary">{{ k.article }}</span>
                     }
-                    <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
+                    <strong><app-portees-display [disposition]="k" /></strong>
                     <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
                   </div>
 
@@ -436,9 +430,7 @@
 
                   @if (k.attributs.length > 0) {
                     <div class="disp-attributs">
-                      @for (a of k.attributs; track a.code) {
-                        <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                      }
+                      <app-attributs-display [attributs]="k.attributs" />
                     </div>
                   }
 
@@ -632,7 +624,7 @@
                 @if (d.article) {
                   <span class="tag tag--primary">{{ d.article }}</span>
                 }
-                <strong>{{ store.porteeLabel(d.type_portee, d.code_portee) }}</strong>
+                <strong><app-portees-display [disposition]="d" /></strong>
                 <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
               </div>
 
@@ -653,9 +645,7 @@
 
               @if (d.attributs.length > 0) {
                 <div class="disp-attributs">
-                  @for (a of d.attributs; track a.code) {
-                    <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                  }
+                  <app-attributs-display [attributs]="d.attributs" />
                 </div>
               }
 
@@ -732,7 +722,7 @@
                   @if (k.article) {
                     <span class="tag tag--primary">{{ k.article }}</span>
                   }
-                  <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
+                  <strong><app-portees-display [disposition]="k" /></strong>
                   <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
                 </div>
 
@@ -753,9 +743,7 @@
 
                 @if (k.attributs.length > 0) {
                   <div class="disp-attributs">
-                    @for (a of k.attributs; track a.code) {
-                      <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                    }
+                    <app-attributs-display [attributs]="k.attributs" />
                   </div>
                 }
 
