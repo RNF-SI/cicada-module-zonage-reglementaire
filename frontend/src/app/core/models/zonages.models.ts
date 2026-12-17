@@ -1,7 +1,8 @@
 export type ThemeColor = 'primary' | 'terra-cotta' | 'salmon' | 'yellow';
 export type ModuleViewMode = 'home' | 'explorer' | 'saisie' | 'texte-detail';
 export type TabName = 'textes' | 'zones' | 'dispositions';
-export type TexteDetailSection = 'overview' | 'zones' | 'dispositions' | 'edit-texte';
+export type TexteDetailSection = 'overview' | 'zones' | 'dispositions' | 'edit-texte' | 'exports';
+export type ExportFormat = 'geojson' | 'kml' | 'zones-csv' | 'docx' | 'csv' | 'json';
 export type IntegrationStatusFilter = 'all' | 'in_progress' | 'validated';
 export type TypePortee = 'Activité' | 'Thème' | 'Texte';
 export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'none';

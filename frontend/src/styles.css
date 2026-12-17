@@ -6039,6 +6039,259 @@ textarea {
   gap: 8px;
 }
 
+/* --- Sous-vue Exports (identique à Plans de gestion · Kit UI CICADA) --- */
+
+.texte-detail-layout--exports {
+  gap: 0;
+  background-color: #E4E4E4;
+}
+
+.texte-detail-main--exports {
+  flex: 1;
+  padding: 22px 29px 40px;
+  max-width: 1100px;
+}
+
+.texte-exports {
+  width: 100%;
+}
+
+.exports-header {
+  margin-bottom: 22px;
+}
+
+.exports-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 11px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-family: var(--font-family);
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.exports-back-link:hover {
+  text-decoration: underline;
+}
+
+.exports-header h1 {
+  margin: 0 0 7px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #343433;
+}
+
+.exports-header h1 i {
+  font-size: 36px;
+  color: #343433;
+  line-height: 1;
+}
+
+.exports-texte-name {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 23px;
+  color: var(--primary);
+}
+
+.exports-subtitle {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 23px;
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  color: #746F6E;
+  max-width: 720px;
+}
+
+.exports-intro {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  color: #746F6E;
+  max-width: 720px;
+}
+
+.exports-scope-inline {
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exports-scope-label {
+  font-size: 13px;
+  font-weight: 400;
+  color: #746F6E;
+}
+
+.exports-scope-select {
+  min-width: 260px;
+  max-width: 100%;
+  padding: 5px 10px;
+  font-family: var(--font-family);
+  font-size: 13.5px;
+  color: #343433;
+  background: var(--white);
+  border: 1px solid #C6C6C6;
+  border-radius: 4px;
+}
+
+.exports-scope-select:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.exports-section {
+  margin-bottom: 22px;
+  padding: 16px 20px 20px;
+  background: var(--white);
+  border-radius: 7px;
+}
+
+.exports-section-title {
+  margin: 0 0 12px;
+  font-size: 29px;
+  font-weight: 700;
+  line-height: 40px;
+  color: var(--primary);
+}
+
+.exports-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.export-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 20px;
+  border-radius: 22px;
+  border: 1.5px solid var(--primary);
+  background: transparent;
+  color: var(--primary);
+  font-family: var(--font-family);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.export-btn i {
+  font-size: 15px;
+  color: var(--primary);
+  transition: color var(--transition-fast);
+}
+
+.export-btn:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--white);
+}
+
+.export-btn:hover:not(:disabled) i {
+  color: var(--white);
+}
+
+.export-btn:disabled {
+  border-color: #C6C6C6;
+  color: #C6C6C6;
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.export-btn:disabled i {
+  color: #C6C6C6;
+}
+
+.export-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(2, 83, 89, 0.25);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: exportSpin 0.75s linear infinite;
+}
+
+@keyframes exportSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.export-hint {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  color: #746F6E;
+}
+
+.export-hint-warn {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-weight: 600;
+  color: #B74D5D;
+}
+
+.dropdown-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--gray-light);
+}
+
+.dropdown-item--action {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .texte-detail-main--exports {
+    padding: 16px;
+  }
+
+  .exports-header h1 {
+    font-size: 26px;
+  }
+
+  .exports-header h1 i {
+    font-size: 24px;
+  }
+
+  .exports-section-title {
+    font-size: 22px;
+    line-height: 30px;
+  }
+}
+
 /* --- Responsive Fiche Texte --- */
 
 @media (max-width: 1120px) {

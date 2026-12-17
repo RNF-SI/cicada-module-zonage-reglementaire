@@ -1,5 +1,6 @@
 """
-Services d'export standard ZPF : JSON (5 tables MCD), CSV (Excel) et GeoJSON (QGIS).
+Services d'export standard ZPF : JSON (5 tables MCD), CSV (dispositions & zones),
+GeoJSON (QGIS), KML (Google Earth / SIG) et fiche de synthèse Word (.docx).
 Miroir de `backend/apps/plans/services_export_*.py` dans le noyau CICADA.
 Exports publics pour tous les utilisateurs connectés.
 """
@@ -7,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -16,11 +18,69 @@ from apps.core.db import now_iso
 from apps.referentiel import ACTIVITES_BY_CODE
 from config import settings
 
-from . import repository
+from . import docx_writer, repository
+
+GEOMETRY_TYPE_LABELS_FR = {
+    'Polygon': 'Polygone',
+    'MultiPolygon': 'Multi-polygone',
+    'LineString': 'Ligne',
+    'MultiLineString': 'Multi-ligne',
+    'Point': 'Point',
+    'MultiPoint': 'Multi-point',
+    'GeometryCollection': 'Collection',
+}
+
+# Couleurs KML (format aabbggrr) cohérentes avec la palette de zones CICADA
+KML_ZONE_COLORS = [
+    ('ff595302', '4d595302'),  # #025359 (primary)
+    ('ff5a72dd', '4d5a72dd'),  # #dd725a (terra-cotta)
+    ('ff7f8ef2', '4d7f8ef2'),  # #f28e7f (salmon)
+    ('ff3ab7e5', '4d3ab7e5'),  # #e5b73a (yellow)
+    ('ff897730', '4d897730'),  # #307789
+    ('ff549e6b', '4d549e6b'),  # #6b9e54
+]
 
 
-def build_json_export(conn: psycopg.Connection, id_texte: int | None = None) -> dict[str, Any]:
+def _portee_label(d: dict[str, Any]) -> str:
+    if d.get('type_portee') == 'Activité' and d.get('code_portee') in ACTIVITES_BY_CODE:
+        return ACTIVITES_BY_CODE[d['code_portee']]['libelle']
+    return str(d.get('code_portee') or '')
+
+
+def _filter_zones(
+    conn: psycopg.Connection,
+    id_texte: int | None = None,
+    id_zone: int | None = None,
+) -> list[dict[str, Any]]:
+    zones = repository.list_zones(conn, id_texte=id_texte)
+    if id_zone is not None:
+        zones = [z for z in zones if int(z['id_zone']) == id_zone]
+    return zones
+
+
+def build_json_export(
+    conn: psycopg.Connection,
+    id_texte: int | None = None,
+    id_zone: int | None = None,
+) -> dict[str, Any]:
     tables = repository.export_all_tables(conn, id_texte=id_texte)
+    if id_zone is not None:
+        zones = [z for z in tables.get('2_Zone', []) if int(z['id_zone']) == id_zone]
+        cor_tz = [r for r in tables.get('3_Texte_Zone', []) if int(r['id_zone']) == id_zone]
+        linked_tids = {int(r['id_texte']) for r in cor_tz}
+        if id_texte is not None:
+            linked_tids.add(id_texte)
+        textes = [t for t in tables.get('1_Texte', []) if int(t['id_texte']) in linked_tids]
+        cor_dz = [r for r in tables.get('5_Disposition_Zone', []) if int(r['id_zone']) == id_zone]
+        linked_dids = {int(r['id_disposition']) for r in cor_dz}
+        disps = [d for d in tables.get('4_Disposition', []) if int(d['id_disposition']) in linked_dids]
+        tables = {
+            '1_Texte': textes,
+            '2_Zone': zones,
+            '3_Texte_Zone': cor_tz,
+            '4_Disposition': disps,
+            '5_Disposition_Zone': cor_dz,
+        }
     return {
         'standard': 'zonages_reglementaires_zpf_2026',
         'schema': settings.DB_SCHEMA,
@@ -32,9 +92,10 @@ def build_json_export(conn: psycopg.Connection, id_texte: int | None = None) -> 
 def build_csv_export_bytes(
     conn: psycopg.Connection,
     id_texte: int | None = None,
+    id_zone: int | None = None,
 ) -> bytes:
     textes = {t['id_texte']: t for t in repository.list_textes(conn)}
-    disps = repository.list_dispositions(conn, id_texte=id_texte)
+    disps = repository.list_dispositions(conn, id_texte=id_texte, id_zone=id_zone)
 
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=';')
@@ -46,11 +107,7 @@ def build_csv_export_bytes(
     ])
     for d in disps:
         t = textes.get(d['id_texte'], {})
-        lib = (
-            ACTIVITES_BY_CODE[d['code_portee']]['libelle']
-            if d['type_portee'] == 'Activité' and d['code_portee'] in ACTIVITES_BY_CODE
-            else d['code_portee']
-        )
+        lib = _portee_label(d)
         attrs_txt = ' | '.join(
             f"{a.get('attribut', '')}: {a.get('valeur', '')} ({a.get('code', '')})"
             for a in d.get('attributs', [])
@@ -79,11 +136,51 @@ def build_csv_export_bytes(
     return ('\ufeff' + buf.getvalue()).encode('utf-8')
 
 
+def build_zones_csv_export_bytes(
+    conn: psycopg.Connection,
+    id_texte: int | None = None,
+    id_zone: int | None = None,
+) -> bytes:
+    zones = _filter_zones(conn, id_texte=id_texte, id_zone=id_zone)
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=';')
+    writer.writerow([
+        'ID_ZONE', 'NOM_ZONE', 'DESCRIPTION', 'SURFACE_HA', 'TYPE_GEOMETRIE',
+        'TEXTES', 'NB_DISPOSITIONS', 'REGIMES', 'DISPOSITIONS',
+    ])
+    for z in zones:
+        disps = repository.list_dispositions(conn, id_texte=id_texte, id_zone=z['id_zone'])
+        geom = z.get('geom_json')
+        geom_type = geom.get('type', '') if isinstance(geom, dict) else ''
+        textes_txt = ' | '.join(t.get('nom_reglementation', '') for t in z.get('textes', []))
+        regimes = sorted({str(d.get('regime') or '').strip() for d in disps if d.get('regime')})
+        disps_resume = ' | '.join(
+            (f"{d['article']} — " if d.get('article') else '')
+            + f"{_portee_label(d)} ({d.get('regime', '')})"
+            for d in disps
+        )
+        writer.writerow([
+            z['id_zone'],
+            z.get('nom_zone', ''),
+            z.get('description', ''),
+            '' if z.get('surface_ha') is None else z['surface_ha'],
+            GEOMETRY_TYPE_LABELS_FR.get(geom_type, geom_type) if geom_type else 'Sans géométrie',
+            textes_txt,
+            len(disps),
+            ' | '.join(regimes),
+            disps_resume,
+        ])
+
+    return ('\ufeff' + buf.getvalue()).encode('utf-8')
+
+
 def build_geojson_export(
     conn: psycopg.Connection,
     id_texte: int | None = None,
+    id_zone: int | None = None,
 ) -> dict[str, Any]:
-    zones = repository.list_zones(conn, id_texte=id_texte)
+    zones = _filter_zones(conn, id_texte=id_texte, id_zone=id_zone)
     features = []
     for z in zones:
         if not z.get('geom_json'):
@@ -116,3 +213,351 @@ def build_geojson_export(
             },
         })
     return {'type': 'FeatureCollection', 'features': features}
+
+
+def _coords_to_kml_str(coords: list[Any]) -> str:
+    parts = []
+    for pt in coords:
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+            parts.append(f'{pt[0]},{pt[1]},0')
+    return ' '.join(parts)
+
+
+def _append_kml_geometry(parent: ET.Element, geom: dict[str, Any]) -> bool:
+    gtype = geom.get('type')
+    coords = geom.get('coordinates')
+
+    if gtype == 'Point' and isinstance(coords, (list, tuple)) and len(coords) >= 2:
+        el = ET.SubElement(parent, 'Point')
+        ET.SubElement(el, 'coordinates').text = f'{coords[0]},{coords[1]},0'
+        return True
+
+    if gtype == 'MultiPoint' and isinstance(coords, list):
+        mg = ET.SubElement(parent, 'MultiGeometry')
+        added = False
+        for pt in coords:
+            if _append_kml_geometry(mg, {'type': 'Point', 'coordinates': pt}):
+                added = True
+        return added
+
+    if gtype == 'LineString' and isinstance(coords, list):
+        el = ET.SubElement(parent, 'LineString')
+        ET.SubElement(el, 'tessellate').text = '1'
+        ET.SubElement(el, 'coordinates').text = _coords_to_kml_str(coords)
+        return True
+
+    if gtype == 'MultiLineString' and isinstance(coords, list):
+        mg = ET.SubElement(parent, 'MultiGeometry')
+        added = False
+        for line in coords:
+            if _append_kml_geometry(mg, {'type': 'LineString', 'coordinates': line}):
+                added = True
+        return added
+
+    if gtype == 'Polygon' and isinstance(coords, list) and coords:
+        poly = ET.SubElement(parent, 'Polygon')
+        ET.SubElement(poly, 'tessellate').text = '1'
+        outer = ET.SubElement(poly, 'outerBoundaryIs')
+        outer_ring = ET.SubElement(outer, 'LinearRing')
+        ET.SubElement(outer_ring, 'coordinates').text = _coords_to_kml_str(coords[0])
+        for hole in coords[1:]:
+            inner = ET.SubElement(poly, 'innerBoundaryIs')
+            inner_ring = ET.SubElement(inner, 'LinearRing')
+            ET.SubElement(inner_ring, 'coordinates').text = _coords_to_kml_str(hole)
+        return True
+
+    if gtype == 'MultiPolygon' and isinstance(coords, list):
+        mg = ET.SubElement(parent, 'MultiGeometry')
+        added = False
+        for poly_coords in coords:
+            if _append_kml_geometry(mg, {'type': 'Polygon', 'coordinates': poly_coords}):
+                added = True
+        return added
+
+    if gtype == 'GeometryCollection' and isinstance(geom.get('geometries'), list):
+        mg = ET.SubElement(parent, 'MultiGeometry')
+        added = False
+        for sub in geom['geometries']:
+            if isinstance(sub, dict) and _append_kml_geometry(mg, sub):
+                added = True
+        return added
+
+    return False
+
+
+def build_kml_export_bytes(
+    conn: psycopg.Connection,
+    id_texte: int | None = None,
+    id_zone: int | None = None,
+) -> bytes:
+    zones = _filter_zones(conn, id_texte=id_texte, id_zone=id_zone)
+    texte = (
+        next((t for t in repository.list_textes(conn) if int(t['id_texte']) == id_texte), None)
+        if id_texte is not None
+        else None
+    )
+
+    kml = ET.Element('kml', xmlns='http://www.opengis.net/kml/2.2')
+    doc = ET.SubElement(kml, 'Document')
+    doc_name = (
+        f"Zones réglementaires — {texte['nom_reglementation']}"
+        if texte
+        else 'Zones réglementaires · CICADA'
+    )
+    ET.SubElement(doc, 'name').text = doc_name
+
+    for idx, (stroke, fill) in enumerate(KML_ZONE_COLORS):
+        style = ET.SubElement(doc, 'Style', id=f'zoneStyle{idx}')
+        line_style = ET.SubElement(style, 'LineStyle')
+        ET.SubElement(line_style, 'color').text = stroke
+        ET.SubElement(line_style, 'width').text = '2.5'
+        poly_style = ET.SubElement(style, 'PolyStyle')
+        ET.SubElement(poly_style, 'color').text = fill
+
+    for idx, z in enumerate(zones):
+        geom = z.get('geom_json')
+        if not isinstance(geom, dict):
+            continue
+        disps = repository.list_dispositions(conn, id_texte=id_texte, id_zone=z['id_zone'])
+        pm = ET.SubElement(doc, 'Placemark')
+        ET.SubElement(pm, 'name').text = str(z.get('nom_zone') or f"Zone #{z['id_zone']}")
+        ET.SubElement(pm, 'styleUrl').text = f'#zoneStyle{idx % len(KML_ZONE_COLORS)}'
+
+        desc_lines: list[str] = []
+        if z.get('description'):
+            desc_lines.append(str(z['description']))
+        if z.get('surface_ha') is not None:
+            desc_lines.append(f"Surface : {z['surface_ha']} ha")
+        if z.get('textes'):
+            desc_lines.append(
+                'Textes : ' + ', '.join(t.get('nom_reglementation', '') for t in z['textes'])
+            )
+        if disps:
+            desc_lines.append(f'Dispositions ({len(disps)}) :')
+            for d in disps:
+                prefix = f"{d['article']} — " if d.get('article') else ''
+                desc_lines.append(f"• {prefix}{_portee_label(d)} : {d.get('regime', '')}")
+        ET.SubElement(pm, 'description').text = '\n'.join(desc_lines)
+
+        ext = ET.SubElement(pm, 'ExtendedData')
+        for k, v in (
+            ('id_zone', str(z['id_zone'])),
+            ('surface_ha', '' if z.get('surface_ha') is None else str(z['surface_ha'])),
+            ('nb_dispositions', str(len(disps))),
+        ):
+            data_el = ET.SubElement(ext, 'Data', name=k)
+            ET.SubElement(data_el, 'value').text = v
+
+        _append_kml_geometry(pm, geom)
+
+    xml_bytes = ET.tostring(kml, encoding='utf-8', xml_declaration=True)
+    return xml_bytes
+
+
+def _regime_color_hex(regime: str) -> str:
+    low = (regime or '').lower()
+    if 'interdit' in low:
+        return docx_writer.TERRA_HEX
+    if 'autoris' in low or 'réglement' in low or 'reglement' in low:
+        return docx_writer.PRIMARY_HEX
+    return docx_writer.TEXT_HEX
+
+
+def build_fiche_docx_export_bytes(
+    conn: psycopg.Connection,
+    id_texte: int | None = None,
+    id_zone: int | None = None,
+) -> bytes:
+    all_textes = repository.list_textes(conn)
+    textes_by_id = {int(t['id_texte']): t for t in all_textes}
+    texte = textes_by_id.get(id_texte) if id_texte is not None else None
+    zones = _filter_zones(conn, id_texte=id_texte, id_zone=id_zone)
+    all_disps = repository.list_dispositions(conn, id_texte=id_texte, id_zone=id_zone)
+
+    exported_at = now_iso()
+    page_title = (
+        f"Fiche réglementaire — {texte['nom_reglementation']}"
+        if texte
+        else 'Fiche de synthèse — Zonages réglementaires'
+    )
+    if id_zone is not None and zones:
+        page_title = f"{page_title} ({zones[0]['nom_zone']})"
+
+    doc = docx_writer.SimpleDocxBuilder(title=page_title, created_iso=exported_at)
+    doc.add_banner(
+        kicker='CICADA · Zonages réglementaires (Standard ZPF)',
+        title=page_title,
+        summary=(
+            f"{len(zones)} zone(s) géographique(s) · {len(all_disps)} disposition(s) · "
+            f"Exporté le {exported_at[:10]}"
+        ),
+    )
+
+    if texte:
+        meta_rows: list[tuple[str, str]] = []
+        for label, val in (
+            ('Titre officiel', texte.get('titre_texte')),
+            ('Type de réglementation', texte.get('type_reglementation')),
+            ('Forme juridique', texte.get('type_texte')),
+            ('Autorité émettrice', texte.get('autorite')),
+            ('Référence / NOR', texte.get('ref')),
+            ('Statut', texte.get('statut_texte')),
+            ('Entrée en vigueur', texte.get('date_entree_vigueur')),
+            (
+                'Application',
+                'Permanent'
+                if texte.get('permanent_temporaire')
+                else f"Temporaire (fin : {texte.get('date_fin') or '—'})",
+            ),
+            ('Sites associés', texte.get('nom_site')),
+        ):
+            if val:
+                meta_rows.append((label, str(val)))
+        if meta_rows:
+            doc.add_heading('Informations du texte', level=1)
+            doc.add_kv_table(meta_rows)
+
+    doc.add_heading(f'Zones géographiques ({len(zones)})', level=1)
+    if zones:
+        zones_summary_rows = []
+        zone_disps_cache: list[tuple[dict[str, Any], list[dict[str, Any]], str]] = []
+        for idx, z in enumerate(zones):
+            z_disps = repository.list_dispositions(conn, id_texte=id_texte, id_zone=z['id_zone'])
+            geom = z.get('geom_json')
+            gtype = geom.get('type', '') if isinstance(geom, dict) else ''
+            gtype_label = GEOMETRY_TYPE_LABELS_FR.get(gtype, gtype) if gtype else 'Sans géométrie'
+            surf_txt = f"{z['surface_ha']} ha" if z.get('surface_ha') is not None else '—'
+            zone_disps_cache.append((z, z_disps, surf_txt))
+            fill = docx_writer.ROW_ALT_BG_HEX if idx % 2 == 1 else None
+            zones_summary_rows.append((
+                [
+                    [(str(z.get('nom_zone') or ''), True, False, 9.0, docx_writer.PRIMARY_HEX)],
+                    [(gtype_label, False, False, 8.5, docx_writer.TEXT_HEX)],
+                    [(surf_txt, False, False, 8.5, docx_writer.TEXT_HEX)],
+                    [(str(len(z_disps)), True, False, 8.5, docx_writer.TEXT_HEX)],
+                    [(str(z.get('description') or '—'), False, False, 8.5, docx_writer.GRAY_HEX)],
+                ],
+                fill,
+            ))
+
+        # Total = CONTENT_WIDTH_TWIPS (9866)
+        doc.add_data_table(
+            headers=['Zone', 'Géométrie', 'Surface', 'Disp.', 'Description'],
+            col_widths=[2500, 1400, 1100, 766, 4100],
+            rows=zones_summary_rows,
+        )
+
+        doc.add_heading('Détail des dispositions par zone', level=1)
+        for z, z_disps, surf_txt in zone_disps_cache:
+            doc.add_heading(
+                str(z.get('nom_zone') or f"Zone #{z['id_zone']}"),
+                level=2,
+                subtitle=f'{surf_txt} · {len(z_disps)} disposition(s)',
+            )
+            if z.get('description'):
+                doc.add_paragraph(
+                    str(z['description']),
+                    italic=True,
+                    size_pt=9.0,
+                    color_hex=docx_writer.GRAY_HEX,
+                    space_after=80,
+                )
+            if not z_disps:
+                doc.add_paragraph(
+                    'Aucune disposition rattachée à cette zone.',
+                    italic=True,
+                    size_pt=9.0,
+                    color_hex=docx_writer.GRAY_HEX,
+                )
+                continue
+
+            disp_rows = []
+            for d in z_disps:
+                is_exc = bool(d.get('id_disposition_parente'))
+                attrs_txt = ', '.join(
+                    f"{a.get('attribut', '')} : {a.get('valeur', '')}"
+                    for a in d.get('attributs', [])
+                )
+                conds = [
+                    c
+                    for c in (
+                        f"Période : {d['condition_temporelle']}" if d.get('condition_temporelle') else '',
+                        f"Seuil : {d['condition_quantitative']}" if d.get('condition_quantitative') else '',
+                        d.get('condition_autre') or '',
+                    )
+                    if c
+                ]
+                portee_runs = [
+                    (
+                        ('↳ ' if is_exc else '') + _portee_label(d),
+                        True,
+                        False,
+                        8.5,
+                        docx_writer.TEXT_HEX,
+                    ),
+                ]
+                if d.get('type_portee'):
+                    portee_runs.append(
+                        (f"\n{d['type_portee']}", False, True, 7.5, docx_writer.GRAY_HEX)
+                    )
+                regime = str(d.get('regime') or '—')
+                disp_rows.append((
+                    [
+                        [(str(d.get('article') or '—'), False, False, 8.5, docx_writer.TEXT_HEX)],
+                        portee_runs,
+                        [(regime, True, False, 8.5, _regime_color_hex(regime))],
+                        [(attrs_txt or '—', False, False, 8.0, docx_writer.TEXT_HEX)],
+                        [(' · '.join(conds) or '—', False, False, 8.0, docx_writer.TEXT_HEX)],
+                        [(str(d.get('verbatim') or '—'), False, False, 8.0, docx_writer.GRAY_HEX)],
+                    ],
+                    docx_writer.ROW_ALT_BG_HEX if is_exc else None,
+                ))
+
+            # Total = CONTENT_WIDTH_TWIPS (9866)
+            doc.add_data_table(
+                headers=['Article', 'Portée / Activité ZPF', 'Régime', 'Attributs', 'Conditions', 'Verbatim'],
+                col_widths=[900, 2100, 1250, 1450, 1650, 2516],
+                rows=disp_rows,
+            )
+    else:
+        doc.add_paragraph(
+            'Aucune zone géographique rattachée.',
+            italic=True,
+            size_pt=9.5,
+            color_hex=docx_writer.GRAY_HEX,
+        )
+
+    unlinked_disps = [d for d in all_disps if not d.get('zone_ids')] if id_zone is None else []
+    if unlinked_disps:
+        doc.add_heading(
+            f'Dispositions générales sans zone dédiée ({len(unlinked_disps)})',
+            level=1,
+        )
+        unlinked_rows = []
+        for idx, d in enumerate(unlinked_disps):
+            regime = str(d.get('regime') or '—')
+            unlinked_rows.append((
+                [
+                    [(str(d.get('article') or '—'), False, False, 8.5, docx_writer.TEXT_HEX)],
+                    [(_portee_label(d), True, False, 8.5, docx_writer.TEXT_HEX)],
+                    [(regime, True, False, 8.5, _regime_color_hex(regime))],
+                    [(str(d.get('verbatim') or '—'), False, False, 8.0, docx_writer.GRAY_HEX)],
+                ],
+                docx_writer.ROW_ALT_BG_HEX if idx % 2 == 1 else None,
+            ))
+        doc.add_data_table(
+            headers=['Article', 'Portée / Activité ZPF', 'Régime', 'Verbatim'],
+            col_widths=[1200, 2800, 1600, 4266],
+            rows=unlinked_rows,
+        )
+
+    doc.add_paragraph(
+        'Fiche générée depuis le module Zonages réglementaires · CICADA',
+        italic=True,
+        size_pt=8.5,
+        color_hex=docx_writer.GRAY_HEX,
+        space_before=120,
+        space_after=0,
+        align='right',
+    )
+    return doc.to_bytes()

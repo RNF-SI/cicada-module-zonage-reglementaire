@@ -20,6 +20,7 @@ import { attachBaseLayers, escapeHtml, getLeaflet } from '../../../shared/map-la
 import { DispositionsTabComponent } from '../../dispositions/dispositions-tab.component';
 import { ZonesTabComponent } from '../../zones/zones-tab.component';
 import { TexteFormComponent } from '../texte-form.component';
+import { TexteExportsComponent } from './texte-exports.component';
 import { TexteSidebarComponent } from './texte-sidebar.component';
 
 interface SyntheseDispositionGroup {
@@ -43,6 +44,7 @@ const GEOMETRY_TYPE_LABELS: Record<string, string> = {
   imports: [
     TagBadgeComponent,
     TexteSidebarComponent,
+    TexteExportsComponent,
     TexteFormComponent,
     ZonesTabComponent,
     DispositionsTabComponent,
@@ -154,6 +156,8 @@ export class TexteDetailComponent implements OnDestroy {
         return 'Dispositions & Exceptions';
       case 'edit-texte':
         return 'Paramétrage du texte';
+      case 'exports':
+        return 'Exports';
       default:
         return null;
     }
@@ -221,6 +225,11 @@ export class TexteDetailComponent implements OnDestroy {
 
   exportUrl(format: 'json' | 'csv' | 'geojson', idTexte: number): string {
     return `./api/export/${format}?id_texte=${idTexte}`;
+  }
+
+  openExportsSection(): void {
+    this.exportMenuOpen.set(false);
+    this.store.switchTexteSection('exports');
   }
 
   openAddZone(): void {
