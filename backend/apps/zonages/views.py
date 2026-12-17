@@ -644,43 +644,123 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'items': items})
             return
 
-        if path == '/api/export/json':
+        if path in (
+            '/api/export/json',
+            '/api/export/csv',
+            '/api/export/zones-csv',
+            '/api/export/geojson',
+            '/api/export/kml',
+            '/api/export/docx',
+        ):
             id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
-            with LOCK, db.get_conn() as conn:
-                payload = services_export.build_json_export(conn, id_texte=id_texte)
-            filename = (
-                f'zonage_texte_{id_texte}_standard.json'
-                if id_texte is not None
-                else 'zonages_reglementaires_standard.json'
-            )
-            self._send_json(
-                payload,
-                extra_headers={
-                    'Content-Disposition': f'attachment; filename="{filename}"'
-                },
-            )
-            return
+            id_zone = clean_int_or_none((qs.get('id_zone') or [None])[0])
+            scope_suffix = ''
+            if id_texte is not None:
+                scope_suffix += f'_texte_{id_texte}'
+            if id_zone is not None:
+                scope_suffix += f'_zone_{id_zone}'
 
-        if path == '/api/export/csv':
-            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
-            with LOCK, db.get_conn() as conn:
-                raw = services_export.build_csv_export_bytes(conn, id_texte=id_texte)
-            self._send_bytes(
-                raw,
-                'text/csv; charset=utf-8',
-                extra_headers={'Content-Disposition': 'attachment; filename="dispositions_reglementaires.csv"'},
-            )
-            return
+            if path == '/api/export/json':
+                with LOCK, db.get_conn() as conn:
+                    payload = services_export.build_json_export(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = (
+                    f'zonage{scope_suffix}_standard.json'
+                    if scope_suffix
+                    else 'zonages_reglementaires_standard.json'
+                )
+                self._send_json(
+                    payload,
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
 
-        if path == '/api/export/geojson':
-            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
-            with LOCK, db.get_conn() as conn:
-                fc = services_export.build_geojson_export(conn, id_texte=id_texte)
-            self._send_json(
-                fc,
-                extra_headers={'Content-Disposition': 'attachment; filename="zones_reglementaires.geojson"'},
-            )
-            return
+            if path == '/api/export/csv':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_export.build_csv_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'dispositions_reglementaires{scope_suffix}.csv'
+                self._send_bytes(
+                    raw,
+                    'text/csv; charset=utf-8',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/zones-csv':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_export.build_zones_csv_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'zones_reglementaires{scope_suffix}.csv'
+                self._send_bytes(
+                    raw,
+                    'text/csv; charset=utf-8',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/geojson':
+                with LOCK, db.get_conn() as conn:
+                    fc = services_export.build_geojson_export(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'zones_reglementaires{scope_suffix}.geojson'
+                self._send_json(
+                    fc,
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/kml':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_export.build_kml_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'zones_reglementaires{scope_suffix}.kml'
+                self._send_bytes(
+                    raw,
+                    'application/vnd.google-earth.kml+xml; charset=utf-8',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+
+            if path == '/api/export/docx':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_export.build_fiche_docx_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = f'fiche_zonage{scope_suffix}.docx'
+                self._send_bytes(
+                    raw,
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
 
         if not path.startswith('/api/') and not path.startswith('/_cicada/'):
             rel = unquote(path).lstrip('/')

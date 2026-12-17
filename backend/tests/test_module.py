@@ -5,10 +5,12 @@ Exécution : python3 -m unittest discover -s backend/tests -v
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import sys
 import threading
 import unittest
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -555,12 +557,48 @@ class _FakeConn:
                 lst.append(zid)
             return _FakeCursor([])
         if norm.startswith('SELECT dz.* FROM cor_disposition_zone'):
-            return _FakeCursor([])
-        if norm.startswith('SELECT * FROM cor_texte_zone') or norm.startswith('SELECT * FROM cor_disposition_zone'):
-            return _FakeCursor([])
+            d_zones = self.state.setdefault('disp_zones', {})
+            disps_map = self.state.setdefault('dispositions', {})
+            tid_filter = int(params[0]) if 'WHERE d.id_texte = %s' in norm and params else None
+            rows = [
+                {'id_disposition': did, 'id_zone': zid}
+                for did, zids in sorted(d_zones.items())
+                if tid_filter is None or (did in disps_map and int(disps_map[did]['id_texte']) == tid_filter)
+                for zid in sorted(zids)
+            ]
+            return _FakeCursor(rows)
+        if norm.startswith('SELECT * FROM cor_texte_zone'):
+            t_zones = self.state.setdefault('texte_zones', {})
+            tid_filter = int(params[0]) if 'WHERE id_texte = %s' in norm and params else None
+            rows = [
+                {'id_texte': tid, 'id_zone': zid}
+                for tid, zids in sorted(t_zones.items())
+                if tid_filter is None or tid == tid_filter
+                for zid in sorted(zids)
+            ]
+            return _FakeCursor(rows)
+        if norm.startswith('SELECT * FROM cor_disposition_zone'):
+            d_zones = self.state.setdefault('disp_zones', {})
+            rows = [
+                {'id_disposition': did, 'id_zone': zid}
+                for did, zids in sorted(d_zones.items())
+                for zid in sorted(zids)
+            ]
+            return _FakeCursor(rows)
         if norm.startswith('SELECT * FROM t_disposition') or norm.startswith('SELECT d.* FROM t_disposition'):
             disps_map = self.state.setdefault('dispositions', {})
-            return _FakeCursor([dict(d) for d in disps_map.values()])
+            d_zones = self.state.setdefault('disp_zones', {})
+            items = [dict(d) for d in disps_map.values()]
+            p_idx = 0
+            if 'dz.id_zone = %s' in norm:
+                target_zid = int(params[p_idx])
+                p_idx += 1
+                items = [d for d in items if target_zid in d_zones.get(int(d['id_disposition']), [])]
+            if 'd.id_texte = %s' in norm or 'WHERE id_texte = %s' in norm:
+                target_tid = int(params[p_idx])
+                p_idx += 1
+                items = [d for d in items if int(d['id_texte']) == target_tid]
+            return _FakeCursor(items)
         if norm.startswith('SELECT COUNT('):
             if 'FROM cor_texte_zone' in norm and 'WHERE tz.id_texte = %s' in norm:
                 tid = int(params[0])
@@ -1715,6 +1753,148 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 [(d['type_portee'], d['code_portee']) for d in res_legacy['created']],
                 [('Activité', 'A.1'), ('Activité', 'A.2')],
             )
+
+    def test_zone_scoped_exports_all_formats(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '42',
+            'X-Cicada-User-Name': 'Lecteur Simple',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            code, z1 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Cœur Nord',
+                    'description': 'Secteur protégé nord',
+                    'geom': json.dumps({
+                        'type': 'Polygon',
+                        'coordinates': [[[4.5, 43.5], [4.6, 43.5], [4.6, 43.6], [4.5, 43.6], [4.5, 43.5]]],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z1_id = int(z1['id_zone'])
+
+            code, z2 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Tampon Sud',
+                    'description': 'Secteur périphérique sud',
+                    'geom': json.dumps({
+                        'type': 'Point',
+                        'coordinates': [4.55, 43.45],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z2_id = int(z2['id_zone'])
+
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'type_portee': 'Activité',
+                    'code_portee': 'A.1',
+                    'regime': 'Interdit strict',
+                    'article': 'Art. 4',
+                    'verbatim': 'Interdiction stricte en cœur nord',
+                    'zone_ids': [z1_id],
+                },
+            )
+            self.assertEqual(code, 201)
+
+            def _raw_get(path: str) -> tuple[int, str, str, bytes]:
+                conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+                conn.request('GET', path, headers=viewer_hdrs)
+                resp = conn.getresponse()
+                body = resp.read()
+                ctype = resp.getheader('Content-Type') or ''
+                cdisp = resp.getheader('Content-Disposition') or ''
+                conn.close()
+                return resp.status, ctype, cdisp, body
+
+            # 1. GeoJSON filtré sur z1
+            status, _, cdisp, raw = _raw_get(f'/api/export/geojson?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn(f'zones_reglementaires_texte_1_zone_{z1_id}.geojson', cdisp)
+            fc = json.loads(raw.decode('utf-8'))
+            self.assertEqual([f['id'] for f in fc['features']], [z1_id])
+            self.assertEqual(fc['features'][0]['properties']['nb_dispositions'], 1)
+
+            # 2. KML filtré sur z1 et sur tout le texte
+            status, ctype, cdisp, raw = _raw_get(f'/api/export/kml?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn('application/vnd.google-earth.kml+xml', ctype)
+            self.assertIn(f'zones_reglementaires_texte_1_zone_{z1_id}.kml', cdisp)
+            kml_txt = raw.decode('utf-8')
+            self.assertIn('Zone Cœur Nord', kml_txt)
+            self.assertNotIn('Zone Tampon Sud', kml_txt)
+            self.assertIn('<Polygon>', kml_txt)
+
+            status, _, _, raw_all_kml = _raw_get('/api/export/kml?id_texte=1')
+            self.assertEqual(status, 200)
+            all_kml_txt = raw_all_kml.decode('utf-8')
+            self.assertIn('Zone Cœur Nord', all_kml_txt)
+            self.assertIn('Zone Tampon Sud', all_kml_txt)
+
+            # 3. CSV des zones filtré sur z1
+            status, ctype, cdisp, raw = _raw_get(f'/api/export/zones-csv?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn('text/csv', ctype)
+            self.assertIn(f'zones_reglementaires_texte_1_zone_{z1_id}.csv', cdisp)
+            self.assertTrue(raw.startswith(b'\xef\xbb\xbf'))
+            csv_txt = raw.decode('utf-8-sig')
+            self.assertIn('ID_ZONE;NOM_ZONE;DESCRIPTION;SURFACE_HA;TYPE_GEOMETRIE', csv_txt)
+            self.assertIn('Zone Cœur Nord', csv_txt)
+            self.assertNotIn('Zone Tampon Sud', csv_txt)
+
+            # 4. CSV des dispositions filtré sur z2 (aucune disposition) vs z1 (1 disposition)
+            status, _, _, raw_z1_csv = _raw_get(f'/api/export/csv?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn('Interdiction stricte en cœur nord', raw_z1_csv.decode('utf-8-sig'))
+            status, _, _, raw_z2_csv = _raw_get(f'/api/export/csv?id_texte=1&id_zone={z2_id}')
+            self.assertEqual(status, 200)
+            self.assertNotIn('Interdiction stricte en cœur nord', raw_z2_csv.decode('utf-8-sig'))
+
+            # 5. Fiche Word (.docx) filtrée sur z1
+            status, ctype, cdisp, raw = _raw_get(f'/api/export/docx?id_texte=1&id_zone={z1_id}')
+            self.assertEqual(status, 200)
+            self.assertIn(
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                ctype,
+            )
+            self.assertIn(f'fiche_zonage_texte_1_zone_{z1_id}.docx', cdisp)
+            with zipfile.ZipFile(io.BytesIO(raw), 'r') as zf:
+                names = set(zf.namelist())
+                self.assertTrue(
+                    {'[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/styles.xml'}.issubset(names)
+                )
+                doc_xml = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('Zone Cœur Nord', doc_xml)
+            self.assertIn('Interdiction stricte en cœur nord', doc_xml)
+            self.assertNotIn('Zone Tampon Sud', doc_xml)
+
+            # 6. JSON standard ZPF filtré sur z1
+            code, exported = self._req('GET', f'/api/export/json?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual([z['id_zone'] for z in exported['tables']['2_Zone']], [z1_id])
+            self.assertEqual(len(exported['tables']['4_Disposition']), 1)
 
 
 if __name__ == '__main__':

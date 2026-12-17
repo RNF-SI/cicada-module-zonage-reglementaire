@@ -9,6 +9,7 @@ import {
   CicadaSite,
   Disposition,
   DispositionPayload,
+  ExportFormat,
   ModuleContext,
   ReferentielPayload,
   Texte,
@@ -187,6 +188,50 @@ export class ApiService {
 
   deleteDisposition(id: number): Promise<void> {
     return this.delete(`./api/dispositions/${id}`);
+  }
+
+  async downloadExport(
+    format: ExportFormat,
+    params: { id_texte?: number | null; id_zone?: number | null } = {},
+  ): Promise<{ blob: Blob; filename: string }> {
+    const qs = new URLSearchParams();
+    if (params.id_texte !== null && params.id_texte !== undefined) {
+      qs.set('id_texte', String(params.id_texte));
+    }
+    if (params.id_zone !== null && params.id_zone !== undefined) {
+      qs.set('id_zone', String(params.id_zone));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const url = `./api/export/${format}${suffix}`;
+    try {
+      const response = await firstValueFrom(
+        this.http.get(url, {
+          withCredentials: true,
+          responseType: 'blob',
+          observe: 'response',
+        }),
+      );
+      const blob = response.body;
+      if (!blob) {
+        throw new Error('Réponse de téléchargement vide.');
+      }
+      const disposition = response.headers.get('Content-Disposition') || '';
+      const match = /filename="([^"]+)"/i.exec(disposition);
+      const fallbackExt: Record<ExportFormat, string> = {
+        geojson: 'zones_reglementaires.geojson',
+        kml: 'zones_reglementaires.kml',
+        'zones-csv': 'zones_reglementaires.csv',
+        docx: 'fiche_zonage.docx',
+        csv: 'dispositions_reglementaires.csv',
+        json: 'zonages_reglementaires_standard.json',
+      };
+      return {
+        blob,
+        filename: match?.[1] || fallbackExt[format],
+      };
+    } catch (err) {
+      this.handleError(err);
+    }
   }
 
   resetDemo(): Promise<unknown> {

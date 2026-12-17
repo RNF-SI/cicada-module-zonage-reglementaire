@@ -62,6 +62,10 @@ export class TexteSidebarComponent {
     this.store.switchTexteSection('dispositions');
   }
 
+  openExports(): void {
+    this.store.switchTexteSection('exports');
+  }
+
   backToList(): void {
     this.store.backToTextesList();
   }

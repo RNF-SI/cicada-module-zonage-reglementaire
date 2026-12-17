@@ -92,6 +92,17 @@
       }
     </div>
 
+    <!-- Exports (identique à Plans de gestion) -->
+    <button
+      type="button"
+      class="menu-item"
+      [class.active]="activeSection === 'exports'"
+      (click)="openExports()"
+    >
+      <i class="fi fi-rr-download" aria-hidden="true"></i>
+      <span>Exports</span>
+    </button>
+
     <!-- Retour à la liste -->
     <div class="sidebar-footer-nav">
       <button type="button" class="menu-item menu-item--back" (click)="backToList()">
