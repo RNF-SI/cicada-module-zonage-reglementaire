@@ -617,7 +617,7 @@ export class ZonagesStoreService {
     if (typePortee === 'Texte') return 'Texte général';
     if (typePortee === 'Activité') {
       const act = this.zpfByCode()[codePortee];
-      return act ? `${act.code} — ${act.libelle}` : codePortee;
+      return act ? act.libelle : codePortee;
     }
     return codePortee;
   }

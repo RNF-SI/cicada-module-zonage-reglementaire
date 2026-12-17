@@ -70,11 +70,11 @@
           <div>
             <div class="disp-focus-banner__title">
               @if (focusedParent(); as p) {
-                Exception #{{ focused.id_disposition }} sélectionnée
+                Exception sélectionnée
                 <span class="disp-focus-banner__sep">·</span>
-                <span class="muted">rattachée à la règle #{{ p.id_disposition }}</span>
+                <span class="muted">rattachée à : {{ store.porteeLabel(p.type_portee, p.code_portee) }}</span>
               } @else {
-                Disposition #{{ focused.id_disposition }} sélectionnée
+                Disposition sélectionnée
               }
             </div>
             @if (otherDispositionsCount() > 0) {
@@ -104,16 +104,14 @@
       >
         <div class="disp-focus-card__head">
           <div class="disp-meta">
-            <span class="mono" style="color:var(--gray-dark);">#{{ focused.id_disposition }}</span>
-            @if (focusedParent(); as p) {
-              <span class="tag tag--terra">Exception (parent #{{ p.id_disposition }})</span>
+            @if (focusedParent()) {
+              <span class="tag tag--terra">Exception</span>
             } @else {
               <span class="tag tag--primary">Règle principale</span>
             }
             @if (focused.article) {
               <span class="tag tag--primary">{{ focused.article }}</span>
             }
-            <span class="tag tag--info">{{ focused.type_portee }}</span>
             <app-tag-badge [variant]="store.regimeVariant(focused.regime)" [label]="focused.regime" />
           </div>
 
@@ -158,13 +156,21 @@
           <div class="disp-verbatim disp-verbatim--featured">« {{ focused.verbatim }} »</div>
         }
 
-        @if (focused.attributs.length > 0 || focused.zones.length > 0) {
-          <div class="disp-focus-card__tags">
+        @if (focused.zones.length > 0) {
+          <div class="disp-zones disp-focus-card__tags">
+            @for (z of focused.zones; track z.id_zone) {
+              <span class="tag tag--zone">
+                <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                {{ z.nom_zone }}
+              </span>
+            }
+          </div>
+        }
+
+        @if (focused.attributs.length > 0) {
+          <div class="disp-attributs">
             @for (a of focused.attributs; track a.code) {
               <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-            }
-            @for (z of focused.zones; track z.id_zone) {
-              <span class="tag">{{ z.nom_zone }}</span>
             }
           </div>
         }
@@ -189,7 +195,7 @@
         <section class="disp-focus-context" aria-label="Règle mère associée">
           <div class="disp-focus-context__header">
             <span class="disp-focus-section-label">
-              Règle mère associée (#{{ parent.id_disposition }})
+              Règle mère associée
             </span>
             <div class="disp-focus-context__actions">
               <button
@@ -213,11 +219,9 @@
 
           <div class="disp-focus-context__body">
             <div class="disp-meta">
-              <span class="mono" style="color:var(--gray-dark);">#{{ parent.id_disposition }}</span>
               @if (parent.article) {
                 <span class="tag tag--primary">{{ parent.article }}</span>
               }
-              <span class="tag tag--info">{{ parent.type_portee }}</span>
               <strong>{{ store.porteeLabel(parent.type_portee, parent.code_portee) }}</strong>
               <app-tag-badge [variant]="store.regimeVariant(parent.regime)" [label]="parent.regime" />
             </div>
@@ -226,13 +230,21 @@
               <div class="disp-verbatim">« {{ parent.verbatim }} »</div>
             }
 
-            @if (parent.attributs.length > 0 || parent.zones.length > 0) {
-              <div class="disp-meta" style="margin-top:6px;">
+            @if (parent.zones.length > 0) {
+              <div class="disp-zones">
+                @for (z of parent.zones; track z.id_zone) {
+                  <span class="tag tag--zone">
+                    <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                    {{ z.nom_zone }}
+                  </span>
+                }
+              </div>
+            }
+
+            @if (parent.attributs.length > 0) {
+              <div class="disp-attributs">
                 @for (a of parent.attributs; track a.code) {
                   <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                }
-                @for (z of parent.zones; track z.id_zone) {
-                  <span class="tag">{{ z.nom_zone }}</span>
                 }
               </div>
             }
@@ -270,7 +282,7 @@
                   aria-hidden="true"
                 ></i>
                 <span>
-                  Autres exceptions de la règle #{{ parent.id_disposition }}
+                  Autres exceptions de la règle
                   ({{ focusedRelatedExceptions().length }})
                 </span>
               </span>
@@ -294,12 +306,10 @@
 
                     <div>
                       <div class="disp-meta">
-                        <span class="mono" style="color:var(--gray-dark);">#{{ sib.id_disposition }}</span>
-                        <span class="tag tag--terra">Exception (parent #{{ sib.id_disposition_parente }})</span>
+                        <span class="tag tag--terra">Exception</span>
                         @if (sib.article) {
                           <span class="tag tag--primary">{{ sib.article }}</span>
                         }
-                        <span class="tag tag--info">{{ sib.type_portee }}</span>
                         <strong>{{ store.porteeLabel(sib.type_portee, sib.code_portee) }}</strong>
                         <app-tag-badge [variant]="store.regimeVariant(sib.regime)" [label]="sib.regime" />
                       </div>
@@ -308,13 +318,21 @@
                         <div class="disp-verbatim">« {{ sib.verbatim }} »</div>
                       }
 
-                      @if (sib.attributs.length > 0 || sib.zones.length > 0) {
-                        <div class="disp-meta" style="margin-top:6px;">
+                      @if (sib.zones.length > 0) {
+                        <div class="disp-zones">
+                          @for (z of sib.zones; track z.id_zone) {
+                            <span class="tag tag--zone">
+                              <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                              {{ z.nom_zone }}
+                            </span>
+                          }
+                        </div>
+                      }
+
+                      @if (sib.attributs.length > 0) {
+                        <div class="disp-attributs">
                           @for (a of sib.attributs; track a.code) {
                             <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                          }
-                          @for (z of sib.zones; track z.id_zone) {
-                            <span class="tag">{{ z.nom_zone }}</span>
                           }
                         </div>
                       }
@@ -393,12 +411,10 @@
 
                 <div>
                   <div class="disp-meta">
-                    <span class="mono" style="color:var(--gray-dark);">#{{ k.id_disposition }}</span>
-                    <span class="tag tag--terra">Exception (parent #{{ k.id_disposition_parente }})</span>
+                    <span class="tag tag--terra">Exception</span>
                     @if (k.article) {
                       <span class="tag tag--primary">{{ k.article }}</span>
                     }
-                    <span class="tag tag--info">{{ k.type_portee }}</span>
                     <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
                     <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
                   </div>
@@ -407,13 +423,21 @@
                     <div class="disp-verbatim">« {{ k.verbatim }} »</div>
                   }
 
-                  @if (k.attributs.length > 0 || k.zones.length > 0) {
-                    <div class="disp-meta" style="margin-top:6px;">
+                  @if (k.zones.length > 0) {
+                    <div class="disp-zones">
+                      @for (z of k.zones; track z.id_zone) {
+                        <span class="tag tag--zone">
+                          <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                          {{ z.nom_zone }}
+                        </span>
+                      }
+                    </div>
+                  }
+
+                  @if (k.attributs.length > 0) {
+                    <div class="disp-attributs">
                       @for (a of k.attributs; track a.code) {
                         <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                      }
-                      @for (z of k.zones; track z.id_zone) {
-                        <span class="tag">{{ z.nom_zone }}</span>
                       }
                     </div>
                   }
@@ -554,10 +578,14 @@
     </div>
   </div>
 
-  @if (validSelectedParentIds().length >= 2) {
+  @if (validSelectedParentIds().length >= 1) {
     <div class="selection-bar">
       <div>
-        <strong>{{ validSelectedParentIds().length }}</strong> règle(s) mère(s) sélectionnée(s) — idéal pour appliquer une même exception à plusieurs thèmes/activités.
+        @if (validSelectedParentIds().length === 1) {
+          <strong>1</strong> règle mère sélectionnée — cochez d'autres règles pour créer une exception commune, ou lancez directement la saisie.
+        } @else {
+          <strong>{{ validSelectedParentIds().length }}</strong> règles mères sélectionnées — idéal pour appliquer une même exception à plusieurs thèmes/activités.
+        }
       </div>
       <div style="display:flex; gap:8px;">
         <button
@@ -565,7 +593,7 @@
           class="btn btn-terra btn-sm"
           (click)="openMultiParentExceptionForm()"
         >
-          + Créer une exception commune
+          {{ validSelectedParentIds().length > 1 ? '+ Créer une exception commune' : '+ Créer une exception' }}
         </button>
         <button
           type="button"
@@ -601,29 +629,32 @@
 
             <div>
               <div class="disp-meta">
-                <span class="mono" style="color:var(--gray-dark);">#{{ d.id_disposition }}</span>
                 @if (d.article) {
                   <span class="tag tag--primary">{{ d.article }}</span>
                 }
-                <span class="tag tag--info">{{ d.type_portee }}</span>
                 <strong>{{ store.porteeLabel(d.type_portee, d.code_portee) }}</strong>
                 <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
-                @if (!store.dispFilterTexteId() && texteName(d.id_texte); as tName) {
-                  <span class="muted">· {{ tName }}</span>
-                }
               </div>
 
               @if (d.verbatim) {
                 <div class="disp-verbatim">« {{ d.verbatim }} »</div>
               }
 
-              @if (d.attributs.length > 0 || d.zones.length > 0) {
-                <div class="disp-meta" style="margin-top:6px;">
+              @if (d.zones.length > 0) {
+                <div class="disp-zones">
+                  @for (z of d.zones; track z.id_zone) {
+                    <span class="tag tag--zone">
+                      <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                      {{ z.nom_zone }}
+                    </span>
+                  }
+                </div>
+              }
+
+              @if (d.attributs.length > 0) {
+                <div class="disp-attributs">
                   @for (a of d.attributs; track a.code) {
                     <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                  }
-                  @for (z of d.zones; track z.id_zone) {
-                    <span class="tag">{{ z.nom_zone }}</span>
                   }
                 </div>
               }
@@ -697,30 +728,33 @@
 
               <div>
                 <div class="disp-meta">
-                  <span class="mono" style="color:var(--gray-dark);">#{{ k.id_disposition }}</span>
-                  <span class="tag tag--terra">Exception (parent #{{ k.id_disposition_parente }})</span>
+                  <span class="tag tag--terra">Exception</span>
                   @if (k.article) {
                     <span class="tag tag--primary">{{ k.article }}</span>
                   }
-                  <span class="tag tag--info">{{ k.type_portee }}</span>
                   <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
                   <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
-                  @if (!store.dispFilterTexteId() && texteName(k.id_texte); as kTName) {
-                    <span class="muted">· {{ kTName }}</span>
-                  }
                 </div>
 
                 @if (k.verbatim) {
                   <div class="disp-verbatim">« {{ k.verbatim }} »</div>
                 }
 
-                @if (k.attributs.length > 0 || k.zones.length > 0) {
-                  <div class="disp-meta" style="margin-top:6px;">
+                @if (k.zones.length > 0) {
+                  <div class="disp-zones">
+                    @for (z of k.zones; track z.id_zone) {
+                      <span class="tag tag--zone">
+                        <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+                        {{ z.nom_zone }}
+                      </span>
+                    }
+                  </div>
+                }
+
+                @if (k.attributs.length > 0) {
+                  <div class="disp-attributs">
                     @for (a of k.attributs; track a.code) {
                       <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                    }
-                    @for (z of k.zones; track z.id_zone) {
-                      <span class="tag">{{ z.nom_zone }}</span>
                     }
                   </div>
                 }
@@ -777,6 +811,19 @@
       }
     }
   </div>
+
+  @if (canEditScoped()) {
+    <div class="disp-list-footer">
+      <button
+        type="button"
+        class="btn btn-primary"
+        (click)="openForm({})"
+      >
+        <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+        <span>Ajouter une disposition</span>
+      </button>
+    </div>
+  }
   }
 
   <!-- Fin de chaîne : bascule vers la synthèse pour relecture et validation -->

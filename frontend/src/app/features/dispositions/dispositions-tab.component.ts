@@ -261,10 +261,6 @@ export class DispositionsTabComponent {
     this.selectedParentIds.set([]);
   }
 
-  texteName(idTexte: number): string | null {
-    return this.store.textesById()[idTexte]?.nom_reglementation ?? null;
-  }
-
   openForm(ctx: DispositionFormContext): void {
     if (this.lockedSig() || ctx.disposition?.is_locked || ctx.parent?.is_locked) {
       this.ui.showToast(
@@ -296,13 +292,15 @@ export class DispositionsTabComponent {
 
   private heroTitleForContext(ctx: DispositionFormContext): string {
     if (ctx.disposition) {
-      return `Modifier la disposition #${ctx.disposition.id_disposition}`;
+      return 'Modifier la disposition';
     }
     if (ctx.multiParents?.length) {
-      return `Créer une exception commune (${ctx.multiParents.length} règles mères)`;
+      return ctx.multiParents.length > 1
+        ? `Nouvelle exception commune (${ctx.multiParents.length} dispositions mères)`
+        : 'Nouvelle exception';
     }
     if (ctx.parent) {
-      return `Nouvelle exception à la règle #${ctx.parent.id_disposition}`;
+      return 'Nouvelle exception';
     }
     return 'Nouvelle disposition réglementaire';
   }
