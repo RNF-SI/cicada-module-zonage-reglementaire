@@ -385,28 +385,55 @@ export class DispositionFormComponent implements OnChanges {
     return this.store.dispositions().filter((d) => d.id_texte === tid);
   }
 
+  private normalizeSearchText(raw: string | null | undefined): string {
+    return (raw || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  }
+
+  private normalizeArticleKey(raw: string | null | undefined): string {
+    return this.normalizeSearchText(this.store.formatArticle(raw));
+  }
+
+  private normalizeAlineaKey(raw: string | null | undefined): string {
+    return this.normalizeSearchText(this.store.formatAlinea(raw));
+  }
+
   get existingArticleOptions(): RefSuggestion[] {
-    const map = new Map<string, { value: string; count: number; alineas: Set<string> }>();
+    const map = new Map<
+      string,
+      { value: string; label: string; count: number; alineas: Set<string> }
+    >();
     for (const d of this.texteDispositions) {
       const raw = (d.article || '').trim();
       if (!raw) continue;
-      const key = raw.toLowerCase();
+      const label = this.store.formatArticle(raw);
+      const key = this.normalizeArticleKey(raw);
       let entry = map.get(key);
       if (!entry) {
-        entry = { value: raw, count: 0, alineas: new Set<string>() };
+        entry = { value: raw, label, count: 0, alineas: new Set<string>() };
         map.set(key, entry);
+      } else if (
+        raw.toLowerCase() === label.toLowerCase() &&
+        entry.value.toLowerCase() !== entry.label.toLowerCase()
+      ) {
+        entry.value = raw;
+        entry.label = label;
       }
       entry.count += 1;
-      const ali = (d.alinea || '').trim();
-      if (ali) {
-        entry.alineas.add(ali.toLowerCase());
+      const aliKey = this.normalizeAlineaKey(d.alinea);
+      if (aliKey) {
+        entry.alineas.add(aliKey);
       }
     }
     return [...map.values()]
-      .sort((a, b) => a.value.localeCompare(b.value, 'fr', { numeric: true, sensitivity: 'base' }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'fr', { numeric: true, sensitivity: 'base' }))
       .map((entry) => ({
         value: entry.value,
-        label: this.store.formatArticle(entry.value),
+        label: entry.label,
         count: entry.count,
         alineaCount: entry.alineas.size,
       }));
@@ -415,21 +442,19 @@ export class DispositionFormComponent implements OnChanges {
   get filteredArticleOptions(): RefSuggestion[] {
     const all = this.existingArticleOptions;
     if (!this.articleFilterDirty) return all;
-    const q = this.article.trim().toLowerCase();
+    const q = this.normalizeSearchText(this.article);
     if (!q) return all;
     return all.filter(
-      (opt) => opt.value.toLowerCase().includes(q) || opt.label.toLowerCase().includes(q),
+      (opt) =>
+        this.normalizeSearchText(opt.value).includes(q) ||
+        this.normalizeSearchText(opt.label).includes(q),
     );
   }
 
   get articleExactMatchExists(): boolean {
-    const raw = this.article.trim();
-    if (!raw) return true;
-    const norm = raw.toLowerCase();
-    const fmt = this.store.formatArticle(raw).toLowerCase();
-    return this.existingArticleOptions.some(
-      (opt) => opt.value.toLowerCase() === norm || opt.label.toLowerCase() === fmt,
-    );
+    const key = this.normalizeArticleKey(this.article);
+    if (!key) return true;
+    return this.existingArticleOptions.some((opt) => this.normalizeArticleKey(opt.value) === key);
   }
 
   get showArticleDropdown(): boolean {
@@ -437,60 +462,68 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   get existingAlineaGroups(): { forArticle: RefSuggestion[]; others: RefSuggestion[] } {
-    const currentArtRaw = this.article.trim();
-    const currentArtNorm = currentArtRaw.toLowerCase();
-    const currentArtFmt = this.store.formatArticle(currentArtRaw).toLowerCase();
+    const currentArtKey = this.normalizeArticleKey(this.article);
 
-    const forArticleMap = new Map<string, { value: string; count: number }>();
-    const allMap = new Map<string, { value: string; count: number }>();
+    const forArticleMap = new Map<string, { value: string; label: string; count: number }>();
+    const allMap = new Map<string, { value: string; label: string; count: number }>();
 
     for (const d of this.texteDispositions) {
       const aliRaw = (d.alinea || '').trim();
       if (!aliRaw) continue;
-      const aliKey = aliRaw.toLowerCase();
+      const aliLabel = this.store.formatAlinea(aliRaw);
+      const aliKey = this.normalizeAlineaKey(aliRaw);
 
       let allEntry = allMap.get(aliKey);
       if (!allEntry) {
-        allEntry = { value: aliRaw, count: 0 };
+        allEntry = { value: aliRaw, label: aliLabel, count: 0 };
         allMap.set(aliKey, allEntry);
+      } else if (
+        aliRaw.toLowerCase() === aliLabel.toLowerCase() &&
+        allEntry.value.toLowerCase() !== allEntry.label.toLowerCase()
+      ) {
+        allEntry.value = aliRaw;
+        allEntry.label = aliLabel;
       }
       allEntry.count += 1;
 
-      if (currentArtRaw) {
-        const dArtRaw = (d.article || '').trim();
-        const sameArt =
-          Boolean(dArtRaw) &&
-          (dArtRaw.toLowerCase() === currentArtNorm ||
-            this.store.formatArticle(dArtRaw).toLowerCase() === currentArtFmt);
-        if (sameArt) {
+      if (currentArtKey) {
+        const dArtKey = this.normalizeArticleKey(d.article);
+        if (dArtKey && dArtKey === currentArtKey) {
           let artEntry = forArticleMap.get(aliKey);
           if (!artEntry) {
-            artEntry = { value: aliRaw, count: 0 };
+            artEntry = { value: aliRaw, label: aliLabel, count: 0 };
             forArticleMap.set(aliKey, artEntry);
+          } else if (
+            aliRaw.toLowerCase() === aliLabel.toLowerCase() &&
+            artEntry.value.toLowerCase() !== artEntry.label.toLowerCase()
+          ) {
+            artEntry.value = aliRaw;
+            artEntry.label = aliLabel;
           }
           artEntry.count += 1;
         }
       }
     }
 
-    const sortFn = (a: { value: string }, b: { value: string }) =>
-      a.value.localeCompare(b.value, 'fr', { numeric: true, sensitivity: 'base' });
+    const sortFn = (a: { label: string }, b: { label: string }) =>
+      a.label.localeCompare(b.label, 'fr', { numeric: true, sensitivity: 'base' });
 
     const forArticle: RefSuggestion[] = [...forArticleMap.values()]
       .sort(sortFn)
       .map((entry) => ({
         value: entry.value,
-        label: this.store.formatAlinea(entry.value),
+        label: entry.label,
         count: entry.count,
       }));
-    const forArticleKeys = new Set(forArticle.map((x) => x.value.toLowerCase()));
+    const forArticleKeys = new Set(forArticleMap.keys());
 
-    const others: RefSuggestion[] = [...allMap.values()]
-      .filter((entry) => !forArticleKeys.has(entry.value.toLowerCase()))
+    const others: RefSuggestion[] = [...allMap.entries()]
+      .filter(([key]) => !forArticleKeys.has(key))
+      .map(([, entry]) => entry)
       .sort(sortFn)
       .map((entry) => ({
         value: entry.value,
-        label: this.store.formatAlinea(entry.value),
+        label: entry.label,
         count: entry.count,
       }));
 
@@ -505,10 +538,11 @@ export class DispositionFormComponent implements OnChanges {
   get filteredAlineaGroups(): { forArticle: RefSuggestion[]; others: RefSuggestion[] } {
     const groups = this.existingAlineaGroups;
     if (!this.alineaFilterDirty) return groups;
-    const q = this.alinea.trim().toLowerCase();
+    const q = this.normalizeSearchText(this.alinea);
     if (!q) return groups;
     const pred = (opt: RefSuggestion) =>
-      opt.value.toLowerCase().includes(q) || opt.label.toLowerCase().includes(q);
+      this.normalizeSearchText(opt.value).includes(q) ||
+      this.normalizeSearchText(opt.label).includes(q);
     return {
       forArticle: groups.forArticle.filter(pred),
       others: groups.others.filter(pred),
@@ -521,13 +555,11 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   get alineaExactMatchExists(): boolean {
-    const raw = this.alinea.trim();
-    if (!raw) return true;
-    const norm = raw.toLowerCase();
-    const fmt = this.store.formatAlinea(raw).toLowerCase();
+    const key = this.normalizeAlineaKey(this.alinea);
+    if (!key) return true;
     const g = this.existingAlineaGroups;
     return [...g.forArticle, ...g.others].some(
-      (opt) => opt.value.toLowerCase() === norm || opt.label.toLowerCase() === fmt,
+      (opt) => this.normalizeAlineaKey(opt.value) === key,
     );
   }
 
@@ -595,12 +627,9 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   isArticleSelected(opt: RefSuggestion): boolean {
-    const raw = this.article.trim();
-    if (!raw) return false;
-    return (
-      opt.value.toLowerCase() === raw.toLowerCase() ||
-      opt.label.toLowerCase() === this.store.formatArticle(raw).toLowerCase()
-    );
+    const key = this.normalizeArticleKey(this.article);
+    if (!key) return false;
+    return this.normalizeArticleKey(opt.value) === key;
   }
 
   onArticleKeydown(event: KeyboardEvent): void {
@@ -688,12 +717,9 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   isAlineaSelected(opt: RefSuggestion): boolean {
-    const raw = this.alinea.trim();
-    if (!raw) return false;
-    return (
-      opt.value.toLowerCase() === raw.toLowerCase() ||
-      opt.label.toLowerCase() === this.store.formatAlinea(raw).toLowerCase()
-    );
+    const key = this.normalizeAlineaKey(this.alinea);
+    if (!key) return false;
+    return this.normalizeAlineaKey(opt.value) === key;
   }
 
   onAlineaKeydown(event: KeyboardEvent): void {
