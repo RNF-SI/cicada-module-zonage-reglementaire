@@ -61,13 +61,16 @@ def _charger_activites_zpf(csv_path: Path = ZPF_CSV_PATH) -> list[dict]:
 
 ACTIVITES_ZPF: list[dict] = _charger_activites_zpf()
 ACTIVITES_BY_CODE: dict[str, dict] = {a['code']: a for a in ACTIVITES_ZPF}
-QUALIFICATIFS_BY_CODE: dict[str, dict[str, str]] = {
+QUALIFICATIFS_BY_CODE: dict[str, dict[str, str | int]] = {
     **{
-        a['code']: {
-            'attribut': a['attribut'],
-            'code': a['code'],
-            'valeur': a['valeur'],
-            'description': a.get('description', ''),
+        str(a['code']): {
+            'attribut': str(a['attribut']),
+            'code': str(a['code']),
+            'valeur': str(a['valeur']),
+            'description': str(a.get('description', '')),
+            'niveau': int(a.get('niveau', 1)),
+            'parent_code': str(a.get('parent_code', '')),
+            'parent_valeur': str(a.get('parent_valeur', '')),
             'type': 'transversal',
         }
         for a in ATTRIBUTS_TRANSVERSAUX
@@ -171,10 +174,13 @@ def export_cicada_referentiel_csv(ref_code: str) -> tuple[bytes, str] | None:
                 'Attribut transversal',
                 '',
                 '',
-                a['attribut'],
-                a['code'],
-                a['valeur'],
-                a['description'],
+                str(a['attribut']),
+                int(a.get('niveau', 1)),
+                str(a.get('parent_code', '')),
+                str(a.get('parent_valeur', '')),
+                str(a['code']),
+                str(a['valeur']),
+                str(a.get('description', '')),
             ]
             for a in ATTRIBUTS_TRANSVERSAUX
         ]
@@ -185,6 +191,9 @@ def export_cicada_referentiel_csv(ref_code: str) -> tuple[bytes, str] | None:
                     p['branche'],
                     p['branche_label'],
                     p['attribut'],
+                    1,
+                    '',
+                    '',
                     p['code'],
                     p['valeur'],
                     '',
@@ -194,7 +203,18 @@ def export_cicada_referentiel_csv(ref_code: str) -> tuple[bytes, str] | None:
         )
         return (
             _render_csv(
-                ['type', 'branche_code', 'branche_libelle', 'attribut', 'code', 'valeur', 'description'],
+                [
+                    'type',
+                    'branche_code',
+                    'branche_libelle',
+                    'attribut',
+                    'niveau',
+                    'code_parent',
+                    'valeur_parente',
+                    'code',
+                    'valeur',
+                    'description',
+                ],
                 rows,
             ),
             'zpf_attributs_pratiques_v1.csv',

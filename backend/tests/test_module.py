@@ -41,11 +41,13 @@ from config import settings  # noqa: E402
 
 class ReferentielTests(unittest.TestCase):
     def test_zpf_activities_loaded_from_csv(self) -> None:
-        self.assertGreaterEqual(len(ACTIVITES_ZPF), 400)
+        self.assertEqual(len(ACTIVITES_ZPF), 420)
         self.assertIn('A', ACTIVITES_BY_CODE)
         self.assertIn('A.1.1.1', ACTIVITES_BY_CODE)
         self.assertEqual(ACTIVITES_BY_CODE['A.1.1.1']['niveau'], 3)
         self.assertEqual(ACTIVITES_BY_CODE['A.1.1.1']['parent'], 'A.1.1')
+        self.assertIn('hors pratique agricole', ACTIVITES_BY_CODE['A']['definition'])
+        self.assertIn('libre évolution', ACTIVITES_BY_CODE['J.2.1']['definition'])
 
     def test_payload_contains_all_sections(self) -> None:
         payload = get_referentiel_payload()
@@ -61,6 +63,53 @@ class ReferentielTests(unittest.TestCase):
         )
         self.assertIn('REGIME', payload['nomenclatures'])
         self.assertIn('THEME', payload['nomenclatures'])
+
+        theme_codes = [t['code'] for t in payload['nomenclatures']['THEME']]
+        self.assertEqual(len(theme_codes), 28)
+        for new_theme in (
+            "Détention, port et recel d'armes à feu et munitions",
+            'Activités industrielles',
+            'Activités commerciales',
+            "Gestion de l'aire protégée",
+        ):
+            self.assertIn(new_theme, theme_codes)
+            self.assertIn(new_theme, payload['matrice_theme_zpf'])
+        for theme, zpf_codes in payload['matrice_theme_zpf'].items():
+            self.assertIn(theme, theme_codes)
+            for zc in zpf_codes:
+                self.assertIn(zc, ACTIVITES_BY_CODE, f'Code ZPF inconnu dans matrice {theme}: {zc}')
+
+        attrs = payload['attributs_transversaux']
+        attr_codes = [a['code'] for a in attrs]
+        self.assertEqual(len(attr_codes), len(set(attr_codes)), 'Codes doublons dans attributs_transversaux')
+        attrs_by_code = {a['code']: a for a in attrs}
+        for i in range(1, 9):
+            self.assertIn(f'ANI.{i}', attrs_by_code)
+            self.assertEqual(attrs_by_code[f'ANI.{i}']['attribut'], 'Animaux')
+            self.assertEqual(attrs_by_code[f'ANI.{i}']['niveau'], 1)
+        for i in range(1, 5):
+            code = f'ATCHIEN.{i}'
+            self.assertIn(code, attrs_by_code)
+            self.assertEqual(attrs_by_code[code]['attribut'], 'Animaux')
+            self.assertEqual(attrs_by_code[code]['niveau'], 2)
+            self.assertEqual(attrs_by_code[code]['parent_code'], 'ANI.8')
+            self.assertEqual(attrs_by_code[code]['parent_valeur'], 'Chien')
+        self.assertEqual(
+            attrs_by_code['ATCHIEN.4']['valeur'],
+            'Accompagnant des personnes non voyantes',
+        )
+
+        pratiques = payload['pratiques_associees']
+        prat_codes = [p['code'] for p in pratiques]
+        self.assertEqual(len(prat_codes), len(set(prat_codes)), 'Codes doublons dans pratiques_associees')
+        self.assertTrue(
+            any(p['branche'] == 'A.1' and p['attribut'] == 'Cheptel' and p['valeur'] == 'Équins' for p in pratiques)
+        )
+        self.assertEqual(
+            len(set(attr_codes) & set(prat_codes)),
+            0,
+            'Collision de code entre attributs_transversaux et pratiques_associees',
+        )
 
     def test_cicada_referentiels_catalog_and_csv_exports(self) -> None:
         refs = list_cicada_referentiels()
@@ -545,8 +594,9 @@ class _FakeConn:
                 'condition_quantitative': params[7],
                 'condition_autre': params[8],
                 'article': params[9],
-                'verbatim': params[10],
-                'id_disposition_parente': params[11],
+                'alinea': params[10],
+                'verbatim': params[11],
+                'id_disposition_parente': params[12],
                 'created_at': '2026-12-10T12:00:00Z',
                 'updated_at': '2026-12-10T12:00:00Z',
             }
@@ -572,8 +622,9 @@ class _FakeConn:
             d['condition_quantitative'] = params[6]
             d['condition_autre'] = params[7]
             d['article'] = params[8]
-            d['verbatim'] = params[9]
-            d['id_disposition_parente'] = params[10]
+            d['alinea'] = params[9]
+            d['verbatim'] = params[10]
+            d['id_disposition_parente'] = params[11]
             d['updated_at'] = '2026-12-11T12:00:00Z'
             return _FakeCursor([dict(d)])
         if norm.startswith('DELETE FROM cor_disposition_zone WHERE id_disposition = %s'):
@@ -1989,8 +2040,8 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(
-                [(a['code'], a['connecteur']) for a in q_disp['attributs']],
-                [('ATCHIEN.1', None), ('ATCHIEN.3', 'OU')],
+                [(a['code'], a['attribut'], a['connecteur']) for a in q_disp['attributs']],
+                [('ATCHIEN.1', 'Animaux — Chien', None), ('ATCHIEN.3', 'Animaux — Chien', 'OU')],
             )
 
             code, res_legacy = self._req(
@@ -2167,14 +2218,313 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             # 6. JSON standard ZPF filtré sur z1
             code, exported = self._req('GET', f'/api/export/json?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
             self.assertEqual(code, 200)
-            self.assertEqual([z['id_zone'] for z in exported['tables']['2_Zone']], [z1_id])
-            self.assertEqual(len(exported['tables']['4_Disposition']), 1)
-            self.assertEqual(len(exported['tables']['4_Disposition'][0]['portees']), 2)
-            self.assertEqual(exported['tables']['4_Disposition'][0]['portees'][1]['connecteur'], 'ET')
             self.assertEqual(
-                [a['connecteur'] for a in exported['tables']['4_Disposition'][0]['attributs']],
+                set(exported['tables'].keys()),
+                {'1_Texte', '2_Zone', '3_Cor_Zone_Texte', '4_Dispositions', '5_Cor_Zone_Disposition'},
+            )
+            self.assertEqual([z['id_zone'] for z in exported['tables']['2_Zone']], [z1_id])
+            self.assertEqual(len(exported['tables']['4_Dispositions']), 1)
+            self.assertEqual(len(exported['tables']['4_Dispositions'][0]['portees']), 2)
+            self.assertEqual(exported['tables']['4_Dispositions'][0]['portees'][1]['connecteur'], 'ET')
+            self.assertEqual(
+                [a['connecteur'] for a in exported['tables']['4_Dispositions'][0]['attributs']],
                 [None, 'OU', 'ET'],
             )
+
+    def test_dispositions_portees_parentheses_validation_and_exports(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '42',
+            'X-Cicada-User-Name': 'Lecteur Simple',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            code, z1 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Parenthèses',
+                    'description': 'Test parenthèses',
+                    'geom': json.dumps({
+                        'type': 'Polygon',
+                        'coordinates': [[[4.5, 43.5], [4.6, 43.5], [4.6, 43.6], [4.5, 43.6], [4.5, 43.5]]],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z1_id = int(z1['id_zone'])
+
+            # 1. Création avec parenthèses imbriquées : ((A.1 OU A.5) ET Feu) OU ATMIL.2
+            code, res = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'zone_ids': [z1_id],
+                    'article': 'Art. 9',
+                    'verbatim': 'Expression parenthésée de test.',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None, 'open_parens': 2},
+                        {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU', 'close_parens': 1},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'close_parens': 1},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'OU', 'open_parens': 0, 'close_parens': 0},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            disp = res['created'][0]
+            self.assertEqual(
+                disp['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None, 'open_parens': 2},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU', 'close_parens': 1},
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'close_parens': 1},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'OU'},
+                ],
+            )
+
+            # 2. Réorganisation des portées, connecteurs et déplacement des parenthèses via PUT : A.5 ET (Feu OU A.1)
+            code, updated = self._req(
+                'PUT',
+                f"/api/dispositions/{disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Interdit strict',
+                    'zone_ids': [z1_id],
+                    'article': 'Art. 9',
+                    'verbatim': 'Expression réorganisée.',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'open_parens': 1},
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'OU', 'close_parens': 1},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['type_portee'], 'Activité')
+            self.assertEqual(updated['code_portee'], 'A.5')
+            self.assertEqual(
+                updated['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': None},
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'open_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'OU', 'close_parens': 1},
+                ],
+            )
+
+            # 3. Exports CSV, JSON, GeoJSON et DOCX avec parenthèses
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/csv?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            csv_txt = resp.read().decode('utf-8-sig')
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn('A.5 ET (Feu OU A.1)', csv_txt)
+
+            code, geojson = self._req('GET', f'/api/export/geojson?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            geo_disp = geojson['features'][0]['properties']['dispositions'][0]
+            self.assertEqual(geo_disp['portees'][1]['open_parens'], 1)
+            self.assertEqual(geo_disp['portees'][2]['close_parens'], 1)
+            self.assertIn('ET (Feu OU ', geo_disp['libelle_portee'])
+            self.assertTrue(geo_disp['libelle_portee'].endswith(')'))
+
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/docx?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            docx_raw = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            with zipfile.ZipFile(io.BytesIO(docx_raw), 'r') as zf:
+                doc_xml = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('ET (Feu OU ', doc_xml)
+
+            # 4. Rejets 400 : parenthèses non équilibrées ou invalides
+            invalid_cases = [
+                # Parenthèse ouvrante non refermée
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'ET'},
+                ],
+                # Parenthèse fermante avant ouvrante
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'close_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'ET', 'open_parens': 1},
+                ],
+                # Valeur négative
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': -1},
+                ],
+                # Valeur booléenne
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': True},
+                ],
+            ]
+            for bad_portees in invalid_cases:
+                code, err = self._req(
+                    'POST',
+                    '/api/dispositions',
+                    headers=admin_hdrs,
+                    body={
+                        'id_texte': 1,
+                        'regime': 'Interdit strict',
+                        'verbatim': 'Test invalide',
+                        'portees': bad_portees,
+                    },
+                )
+                self.assertEqual(code, 400, f'Attendu 400 pour {bad_portees}, reçu {code}: {err}')
+                self.assertIn('parenth', err['detail'].lower())
+
+    def test_dispositions_article_and_alinea_crud_and_exports(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '42',
+            'X-Cicada-User-Name': 'Lecteur Simple',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            code, z1 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Articles',
+                    'description': 'Test article et alinéa',
+                    'geom': json.dumps({
+                        'type': 'Polygon',
+                        'coordinates': [[[4.5, 43.5], [4.6, 43.5], [4.6, 43.6], [4.5, 43.6], [4.5, 43.5]]],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z1_id = int(z1['id_zone'])
+
+            # 1. Création de deux dispositions partageant le même article et alinéa, plus une troisième sur un autre article/alinéa
+            code, r1 = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'zone_ids': [z1_id],
+                    'article': 'Article 1',
+                    'alinea': 'Alinéa 1',
+                    'verbatim': 'Première règle de l’article 1 alinéa 1.',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
+                },
+            )
+            self.assertEqual(code, 201)
+            d1 = r1['created'][0]
+            self.assertEqual(d1['article'], 'Article 1')
+            self.assertEqual(d1['alinea'], 'Alinéa 1')
+
+            code, r2 = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé sous conditions',
+                    'zone_ids': [z1_id],
+                    'article': 'Article 1',
+                    'alinea': 'Alinéa 1',
+                    'verbatim': 'Seconde règle sur le même article et le même alinéa.',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.5'}],
+                },
+            )
+            self.assertEqual(code, 201)
+            d2 = r2['created'][0]
+            self.assertEqual(d2['article'], 'Article 1')
+            self.assertEqual(d2['alinea'], 'Alinéa 1')
+
+            # 2. Modification vers un autre article / alinéa numérique court
+            code, updated = self._req(
+                'PUT',
+                f"/api/dispositions/{d2['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Autorisé sous conditions',
+                    'zone_ids': [z1_id],
+                    'article': '2',
+                    'alinea': '2',
+                    'verbatim': 'Seconde règle déplacée sur article 2 alinéa 2.',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.5'}],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['article'], '2')
+            self.assertEqual(updated['alinea'], '2')
+
+            # 3. Exports CSV, JSON, GeoJSON, KML et DOCX
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/csv?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            csv_txt = resp.read().decode('utf-8-sig')
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn(';ARTICLE;ALINEA;', csv_txt)
+            self.assertIn(';Article 1;Alinéa 1;', csv_txt)
+            self.assertIn(';2;2;', csv_txt)
+
+            code, export_json = self._req('GET', '/api/export/json?id_texte=1', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            exported_disps = export_json['tables']['4_Dispositions']
+            self.assertEqual(
+                [(d['article'], d['alinea']) for d in exported_disps],
+                [('Article 1', 'Alinéa 1'), ('2', '2')],
+            )
+
+            code, geojson = self._req('GET', f'/api/export/geojson?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            geo_disps = geojson['features'][0]['properties']['dispositions']
+            self.assertEqual(
+                [(d['article'], d['alinea']) for d in geo_disps],
+                [('Article 1', 'Alinéa 1'), ('2', '2')],
+            )
+
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/kml?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            kml_txt = resp.read().decode('utf-8')
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn('Article 1, Alinéa 1', kml_txt)
+            self.assertIn('Article 2, Alinéa 2', kml_txt)
+
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/docx?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            docx_raw = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            with zipfile.ZipFile(io.BytesIO(docx_raw), 'r') as zf:
+                doc_xml = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('Article / Alinéa', doc_xml)
+            self.assertIn('Article 1', doc_xml)
+            self.assertIn('Alinéa 1', doc_xml)
+            self.assertIn('Article 2', doc_xml)
+            self.assertIn('Alinéa 2', doc_xml)
 
 
 if __name__ == '__main__':

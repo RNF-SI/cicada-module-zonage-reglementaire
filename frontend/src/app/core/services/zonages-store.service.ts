@@ -28,6 +28,7 @@ import {
 import { ApiService } from './api.service';
 import { UiService } from './ui.service';
 import { getCicadaHostOrigin, setCicadaHostOrigin } from '../utils/cicada-host';
+import { normalizeParenCount } from '../../shared/portees-logic';
 
 export const ZONE_COLORS = ['#025359', '#B74D5D', '#04854B', '#C97B2B', '#4E6B8A', '#8A4F7D'] as const;
 
@@ -643,7 +644,8 @@ export class ZonagesStoreService {
     if (typePortee === 'Qualificatif') {
       const q = this.qualificatifsByCode()[codePortee];
       if (q) {
-        return q.attribut ? `${q.attribut} : ${q.valeur}` : q.valeur;
+        const attrLabel = q.parent_valeur ? `${q.attribut} — ${q.parent_valeur}` : q.attribut;
+        return attrLabel ? `${attrLabel} : ${q.valeur}` : q.valeur;
       }
       const attr = (attributs || []).find((a) => a.code === codePortee);
       if (attr) {
@@ -667,17 +669,24 @@ export class ZonagesStoreService {
     d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'>,
   ): DispositionPorteeSelection[] {
     if (Array.isArray(d.portees) && d.portees.length > 0) {
-      return d.portees.map((p, idx) => ({
-        type_portee: p.type_portee,
-        code_portee: (p.type_portee as string) === 'Texte' ? '' : p.code_portee,
-        connecteur:
-          idx === 0
-            ? null
-            : this.effectiveConnector(
-                p.connecteur,
-                p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
-              ),
-      }));
+      return d.portees.map((p, idx) => {
+        const openP = normalizeParenCount(p.open_parens);
+        const closeP = normalizeParenCount(p.close_parens);
+        const item: DispositionPorteeSelection = {
+          type_portee: p.type_portee,
+          code_portee: (p.type_portee as string) === 'Texte' ? '' : p.code_portee,
+          connecteur:
+            idx === 0
+              ? null
+              : this.effectiveConnector(
+                  p.connecteur,
+                  p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
+                ),
+        };
+        if (openP > 0) item.open_parens = openP;
+        if (closeP > 0) item.close_parens = closeP;
+        return item;
+      });
     }
     if (!d.type_portee) return [];
     return [
@@ -726,7 +735,9 @@ export class ZonagesStoreService {
     }
     return portees
       .map((p, idx) => {
-        const lbl = this.porteeLabel(p.type_portee, p.code_portee, d.attributs);
+        const openStr = '('.repeat(normalizeParenCount(p.open_parens));
+        const closeStr = ')'.repeat(normalizeParenCount(p.close_parens));
+        const lbl = `${openStr}${this.porteeLabel(p.type_portee, p.code_portee, d.attributs)}${closeStr}`;
         if (idx === 0) return lbl;
         const fallback: LogicalConnector = p.type_portee === 'Qualificatif' ? 'ET' : 'OU';
         return `${this.effectiveConnector(p.connecteur, fallback)} ${lbl}`;
@@ -736,6 +747,29 @@ export class ZonagesStoreService {
 
   regimeVariant(regime: string): TagVariant {
     return this.regimeVariants()[regime] || 'neutral';
+  }
+
+  formatArticle(article: string | null | undefined): string {
+    const raw = (article || '').trim();
+    if (!raw) return '';
+    if (/^art(\.|icle)?\b/i.test(raw)) return raw;
+    return `Article ${raw}`;
+  }
+
+  formatAlinea(alinea: string | null | undefined): string {
+    const raw = (alinea || '').trim();
+    if (!raw) return '';
+    if (/^al(\.|in[eé]a)?\b/i.test(raw)) return raw;
+    return `Alinéa ${raw}`;
+  }
+
+  formatArticleAlinea(
+    d: Pick<Disposition, 'article' | 'alinea'> | null | undefined,
+  ): string {
+    const art = this.formatArticle(d?.article);
+    const ali = this.formatAlinea(d?.alinea);
+    if (art && ali) return `${art}, ${ali}`;
+    return art || ali;
   }
 
   navigateHome(): void {

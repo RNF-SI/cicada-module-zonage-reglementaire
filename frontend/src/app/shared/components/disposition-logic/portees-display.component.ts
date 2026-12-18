@@ -7,6 +7,7 @@ import {
   LogicalConnector,
 } from '../../../core/models/zonages.models';
 import { ZonagesStoreService } from '../../../core/services/zonages-store.service';
+import { parenRange } from '../../portees-logic';
 
 @Component({
   selector: 'app-portees-display',
@@ -26,9 +27,15 @@ import { ZonagesStoreService } from '../../../core/services/zonages-store.servic
               {{ op }}
             </span>
           }
+          @for (_o of openParens(p); track $index) {
+            <span class="logic-paren" [class.logic-paren--sm]="compact">(</span>
+          }
           <span class="portees-expr__item">
             {{ store.porteeLabel(p.type_portee, p.code_portee, disposition.attributs) }}
           </span>
+          @for (_c of closeParens(p); track $index) {
+            <span class="logic-paren" [class.logic-paren--sm]="compact">)</span>
+          }
         }
       } @else if (fallbackAttributs.length > 0) {
         @for (a of fallbackAttributs; track a.code || $index; let idx = $index) {
@@ -68,6 +75,14 @@ export class PorteesDisplayComponent {
 
   get fallbackAttributs(): DispositionAttribut[] {
     return this.disposition.attributs || [];
+  }
+
+  openParens(p: DispositionPorteeSelection): number[] {
+    return parenRange(p.open_parens);
+  }
+
+  closeParens(p: DispositionPorteeSelection): number[] {
+    return parenRange(p.close_parens);
   }
 
   connector(p: DispositionPorteeSelection): LogicalConnector {

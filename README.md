@@ -117,8 +117,8 @@ python3 -m unittest discover -s backend/tests -v
 ## 4. Fonctionnalités incluses
 
 - **Étape 1 — Textes (`1_Texte`)** : formulaire complet (21 champs), gestion Permanent / Temporaire (`DATE_FIN`), lien vers texte modifié (`ID_TEXTE_MODIFIE`), pièce jointe (`DOCUMENT`), validation.
-- **Étape 2 — Zones (`2_Zone` & `3_Texte_Zone`)** : carte Leaflet + Leaflet.draw embarquée en local (dessin polygone/rectangle/ligne/point + import GeoJSON), validation WGS84 (EPSG:4326), relation n-n avec les textes.
-- **Étapes 3 & 4 — Dispositions & Exceptions (`4_Disposition` & `5_Disposition_Zone`)** :
+- **Étape 2 — Zones (`2_Zone` & `3_Cor_Zone_Texte`)** : carte Leaflet + Leaflet.draw embarquée en local (dessin polygone/rectangle/ligne/point + import GeoJSON), validation WGS84 (EPSG:4326), relation n-n avec les textes.
+- **Étapes 3 & 4 — Dispositions & Exceptions (`4_Dispositions` & `5_Cor_Zone_Disposition`)** :
   - Saisie article par article avec verbatim justificatif.
   - Sélection multiple sur la portée (Activités ZPF 4 niveaux ou Thèmes) pour créer automatiquement une disposition par code sélectionné.
   - Gestion hiérarchique des exceptions (`ID_DISPOSITION_PARENTE`), avec **suggestions automatiques de la matrice Thème ↔ ZPF** et **réplication d'une même exception sur plusieurs règles mères sélectionnées**.

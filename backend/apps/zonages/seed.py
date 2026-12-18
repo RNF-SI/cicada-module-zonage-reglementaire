@@ -179,6 +179,7 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
         verbatim: str,
         parent_id: int | None,
         zone_ids: list[int],
+        alinea: str = '',
     ) -> int:
         portees_payload = [{
             'type_portee': type_portee,
@@ -190,8 +191,8 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
             INSERT INTO t_disposition (
                 id_texte, type_portee, code_portee, portees, regime, attributs,
                 condition_temporelle, condition_quantitative, condition_autre,
-                article, verbatim, id_disposition_parente
-            ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
+                article, alinea, verbatim, id_disposition_parente
+            ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s)
             RETURNING id_disposition
             """,
             (
@@ -199,7 +200,7 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
                 json.dumps(portees_payload, ensure_ascii=False),
                 regime,
                 json.dumps(attributs, ensure_ascii=False),
-                cond_temp, cond_quant, cond_autre, article, verbatim, parent_id,
+                cond_temp, cond_quant, cond_autre, article, alinea, verbatim, parent_id,
             ),
         ).fetchone()['id_disposition']
         for zid in zone_ids:
@@ -214,13 +215,14 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
     )
     _add_disp(
         t1_id, 'Thème', "Introduction d'animaux domestiques", 'Autorisé conformément au droit commun',
-        [], '', '', "Pour des chiens guides d'aveugles et d'assistance",
+        [{'attribut': 'Animaux — Chien', 'code': 'ATCHIEN.4', 'valeur': 'Accompagnant des personnes non voyantes', 'type': 'transversal'}],
+        '', '', "Pour des chiens guides d'aveugles et d'assistance",
         'Article 7', "à l'exception des chiens guides d'aveugles et d'assistance",
         d_anim, [z_ids[0], z_ids[1], z_ids[2]],
     )
     _add_disp(
         t1_id, 'Thème', "Introduction d'animaux domestiques", 'Autorisé conformément au droit commun',
-        [{'attribut': 'Chien', 'code': 'ATCHIEN.1', 'valeur': 'Avec laisse', 'type': 'transversal'}],
+        [{'attribut': 'Animaux — Chien', 'code': 'ATCHIEN.1', 'valeur': 'Avec laisse', 'type': 'transversal'}],
         '', '', 'Sur les itinéraires ouverts à la circulation des personnes',
         'Article 7', 'des chiens tenus en laisse sur les itinéraires ouverts à la circulation des personnes',
         d_anim, [z_ids[1], z_ids[2]],
@@ -264,6 +266,7 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
         'Article 15',
         "Le bivouac est strictement interdit en zone cœur de l'étang du Vaccarès ainsi que sur le secteur littoral.",
         None, [z_ids[0], z_ids[1]],
+        alinea='Alinéa 1',
     )
     _add_disp(
         t1_id, 'Activité', 'L.1.11.4', 'Autorisé sous conditions',
@@ -273,6 +276,7 @@ def seed_demo_data(conn: psycopg.Connection) -> None:
         'Article 15',
         "Le bivouac léger sans feu est autorisé sur le secteur périphérique nord entre 19h et 9h pour une seule nuit.",
         None, [z_ids[2]],
+        alinea='Alinéa 2',
     )
     _add_disp(
         t1_id, 'Activité', 'J.3.5', 'Soumis à autorisation',

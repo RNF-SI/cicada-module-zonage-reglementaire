@@ -18,6 +18,7 @@ from apps.core.http_utils import clean_int_or_none, clean_str
 VALID_TYPES_PORTEE = frozenset({'Activité', 'Thème', 'Qualificatif'})
 READ_TYPES_PORTEE = VALID_TYPES_PORTEE | frozenset({'Texte'})
 VALID_CONNECTORS = frozenset({'ET', 'OU'})
+MAX_PARENS_PER_ITEM = 10
 
 
 def normalize_connector(raw: Any, default: str = 'OU') -> str:
@@ -25,6 +26,32 @@ def normalize_connector(raw: Any, default: str = 'OU') -> str:
     if val in VALID_CONNECTORS:
         return val
     return default
+
+
+def normalize_paren_count(raw: Any) -> int:
+    if raw is None or isinstance(raw, bool):
+        return 0
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    if val < 0:
+        return 0
+    return min(val, MAX_PARENS_PER_ITEM)
+
+
+def validate_portees_parentheses(portees: list[dict[str, Any]]) -> str | None:
+    depth = 0
+    for item in portees:
+        open_p = normalize_paren_count(item.get('open_parens'))
+        close_p = normalize_paren_count(item.get('close_parens'))
+        depth += open_p
+        depth -= close_p
+        if depth < 0:
+            return "Parenthèses non équilibrées dans l'expression des portées (parenthèse fermante en trop)."
+    if depth != 0:
+        return "Parenthèses non équilibrées dans l'expression des portées (parenthèse ouvrante non fermée)."
+    return None
 
 
 def normalize_portees(
@@ -58,11 +85,18 @@ def normalize_portees(
         seen.add(pair)
         default_conn = 'ET' if tp == 'Qualificatif' else 'OU'
         conn_val = None if len(result) == 0 else normalize_connector(item.get('connecteur'), default=default_conn)
-        result.append({
+        entry: dict[str, Any] = {
             'type_portee': tp,
             'code_portee': cp,
             'connecteur': conn_val,
-        })
+        }
+        open_p = normalize_paren_count(item.get('open_parens'))
+        close_p = normalize_paren_count(item.get('close_parens'))
+        if open_p > 0:
+            entry['open_parens'] = open_p
+        if close_p > 0:
+            entry['close_parens'] = close_p
+        result.append(entry)
 
     if not result:
         fb_tp = clean_str(fallback_type, 50)
@@ -294,6 +328,8 @@ def serialize_zone(
     editable_texte_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     d = dict(row)
+    d['article'] = d.get('article') or ''
+    d['alinea'] = d.get('alinea') or ''
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
     geom_str = d.get('geom') or ''
@@ -390,6 +426,8 @@ def serialize_disposition(
     locked_texte_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     d = dict(row)
+    d['article'] = d.get('article') or ''
+    d['alinea'] = d.get('alinea') or ''
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
     d['portees'] = normalize_portees(
@@ -479,10 +517,10 @@ def list_dispositions(
         wheres.append(
             '(d.code_portee ILIKE %s OR d.portees::text ILIKE %s '
             'OR d.attributs::text ILIKE %s OR d.verbatim ILIKE %s '
-            'OR d.article ILIKE %s OR d.condition_autre ILIKE %s '
+            'OR d.article ILIKE %s OR d.alinea ILIKE %s OR d.condition_autre ILIKE %s '
             'OR d.condition_temporelle ILIKE %s)'
         )
-        params.extend([like, like, like, like, like, like, like])
+        params.extend([like, like, like, like, like, like, like, like])
 
     if wheres:
         sql += ' WHERE ' + ' AND '.join(wheres)
@@ -562,6 +600,8 @@ def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> 
     disps = []
     for r in disp_rows:
         d = dict(r)
+        d['article'] = d.get('article') or ''
+        d['alinea'] = d.get('alinea') or ''
         d['portees'] = normalize_portees(
             d.get('portees'),
             fallback_type=str(d.get('type_portee') or ''),
@@ -581,7 +621,7 @@ def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> 
     return {
         '1_Texte': textes,
         '2_Zone': zones,
-        '3_Texte_Zone': [dict(r) for r in cor_tz],
-        '4_Disposition': disps,
-        '5_Disposition_Zone': [dict(r) for r in cor_dz],
+        '3_Cor_Zone_Texte': [dict(r) for r in cor_tz],
+        '4_Dispositions': disps,
+        '5_Cor_Zone_Disposition': [dict(r) for r in cor_dz],
     }

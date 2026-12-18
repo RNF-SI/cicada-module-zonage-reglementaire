@@ -425,9 +425,10 @@ export class ExplorerMapComponent implements OnDestroy {
 
     const list: Array<{ code: string; label: string; usedCount: number }> = [];
     for (const a of ref.attributs_transversaux || []) {
+      const attrLabel = a.parent_valeur ? `${a.attribut} — ${a.parent_valeur}` : a.attribut;
       list.push({
         code: a.code,
-        label: `${a.attribut} : ${a.valeur}`,
+        label: `${attrLabel} : ${a.valeur}`,
         usedCount: counts[a.code] || 0,
       });
     }
@@ -536,13 +537,23 @@ export class ExplorerMapComponent implements OnDestroy {
       return allowedRegimes.has(d.regime);
     };
 
+    const matchingAttrCodes = new Set<string>();
+    if (attrCode) {
+      matchingAttrCodes.add(attrCode);
+      for (const a of ref?.attributs_transversaux || []) {
+        if (a.parent_code === attrCode) {
+          matchingAttrCodes.add(a.code);
+        }
+      }
+    }
+
     const matchesAttr = (d: Disposition): boolean => {
       if (!attrCode) return true;
       return (
-        (d.attributs || []).some((a) => a.code === attrCode) ||
+        (d.attributs || []).some((a) => matchingAttrCodes.has(a.code)) ||
         this.store
           .dispositionPortees(d)
-          .some((p) => p.type_portee === 'Qualificatif' && p.code_portee === attrCode)
+          .some((p) => p.type_portee === 'Qualificatif' && matchingAttrCodes.has(p.code_portee))
       );
     };
 
@@ -561,7 +572,7 @@ export class ExplorerMapComponent implements OnDestroy {
         .map((p) => p.code_portee)
         .join(' ');
       const hay = this.normalizeText(
-        `${d.article} ${porteeCodes} ${this.store.dispositionPorteeSummary(d)} ${d.regime} ${d.verbatim} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre} ${attrStr} ${tName}`,
+        `${d.article} ${d.alinea || ''} ${this.store.formatArticleAlinea(d)} ${porteeCodes} ${this.store.dispositionPorteeSummary(d)} ${d.regime} ${d.verbatim} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre} ${attrStr} ${tName}`,
       );
       return hay.includes(normSearch);
     };

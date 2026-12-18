@@ -1,6 +1,7 @@
 import {
   Component,
   EventEmitter,
+  HostListener,
   Input,
   OnChanges,
   Output,
@@ -25,6 +26,31 @@ import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { PorteesDisplayComponent } from '../../shared/components/disposition-logic/portees-display.component';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
+import {
+  ParenAnalysis,
+  ParenSide,
+  addParenthesisPair,
+  analyzeParentheses,
+  clearAllParentheses,
+  moveParen,
+  normalizeParenCount,
+  parenKey,
+  parenRange,
+  removeParenAt,
+  removePorteeAt,
+  reorderConnectorSlot,
+  reorderPorteeItem,
+} from '../../shared/portees-logic';
+
+type DragPayload =
+  | { kind: 'portee'; index: number }
+  | { kind: 'connector'; index: number }
+  | { kind: 'paren'; side: ParenSide; itemIndex: number; parenIndex: number };
+
+type DropHint =
+  | { kind: 'portee'; targetIndex: number; placement: 'before' | 'after' }
+  | { kind: 'connector'; targetIndex: number }
+  | { kind: 'paren'; side: ParenSide; targetIndex: number };
 
 export interface DispositionFormContext {
   disposition?: Disposition | null;
@@ -38,6 +64,9 @@ interface QualificatifOption {
   code: string;
   valeur: string;
   description?: string;
+  niveau?: number;
+  parent_code?: string;
+  parent_valeur?: string;
   branche?: string;
   branche_label?: string;
   type: 'transversal' | 'pratique';
@@ -46,6 +75,13 @@ interface QualificatifOption {
 interface QualificatifGroup {
   title: string;
   items: QualificatifOption[];
+}
+
+interface RefSuggestion {
+  value: string;
+  label: string;
+  count: number;
+  alineaCount?: number;
 }
 
 @Component({
@@ -69,6 +105,13 @@ export class DispositionFormComponent implements OnChanges {
 
   idTexte = '';
   article = '';
+  alinea = '';
+  articleDropdownOpen = false;
+  articleFilterDirty = false;
+  articleActiveIndex = -1;
+  alineaDropdownOpen = false;
+  alineaFilterDirty = false;
+  alineaActiveIndex = -1;
   regime = 'Interdit strict';
   regimeTouched = false;
   idParent = '';
@@ -88,6 +131,9 @@ export class DispositionFormComponent implements OnChanges {
   selectedPortees: DispositionPorteeSelection[] = [];
   legacyAttrByCode: Record<string, DispositionAttribut> = {};
   selectedZoneIds = new Set<number>();
+  dragState: DragPayload | null = null;
+  dropHint: DropHint | null = null;
+  hoveredParenKey: string | null = null;
 
   ngOnChanges(): void {
     const { disposition, parent, multiParents, defaultZoneIds } = this.context || {};
@@ -126,8 +172,25 @@ export class DispositionFormComponent implements OnChanges {
     this.showParentPicker = this.selectedParentIds.length > 0;
     this.regimeTouched = false;
     this.article = disposition
-      ? disposition.article
+      ? disposition.article || ''
       : (parent?.article || multiParents?.[0]?.article || '');
+    const sharedMultiAlinea =
+      multiParents && multiParents.length > 0
+        ? multiParents.every((p) => (p.alinea || '') === (multiParents[0].alinea || ''))
+          ? multiParents[0].alinea || ''
+          : ''
+        : '';
+    this.alinea = disposition
+      ? disposition.alinea || ''
+      : parent
+        ? parent.alinea || ''
+        : sharedMultiAlinea;
+    this.articleDropdownOpen = false;
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+    this.alineaDropdownOpen = false;
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
     this.regime = disposition
       ? disposition.regime
       : this.selectedParentIds.length > 0
@@ -162,6 +225,8 @@ export class DispositionFormComponent implements OnChanges {
                     p.connecteur,
                     p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
                   ),
+            open_parens: normalizeParenCount(p.open_parens),
+            close_parens: normalizeParenCount(p.close_parens),
           }))
       : [];
 
@@ -179,11 +244,16 @@ export class DispositionFormComponent implements OnChanges {
             initialPortees.length === 0
               ? null
               : this.store.effectiveConnector(a.connecteur, 'ET'),
+          open_parens: 0,
+          close_parens: 0,
         });
       }
     }
 
     this.selectedPortees = this.normalizePorteesConnectors(initialPortees);
+    this.dragState = null;
+    this.dropHint = null;
+    this.hoveredParenKey = null;
     this.activePorteeTab = this.selectedPortees[0]?.type_portee ?? 'Activité';
 
     const preZones = disposition
@@ -255,7 +325,7 @@ export class DispositionFormComponent implements OnChanges {
         .map((p) => p.code_portee)
         .join(' ');
       const hay =
-        `${c.article} ${porteesCodes} ${this.store.dispositionPorteeSummary(c)} ${c.regime} ${c.verbatim}`.toLowerCase();
+        `${c.article} ${c.alinea || ''} ${this.store.formatArticleAlinea(c)} ${porteesCodes} ${this.store.dispositionPorteeSummary(c)} ${c.regime} ${c.verbatim}`.toLowerCase();
       return hay.includes(q);
     });
   }
@@ -307,6 +377,387 @@ export class DispositionFormComponent implements OnChanges {
     return this.store.dispositions().filter(
       (d) => d.id_texte === tid && !d.id_disposition_parente && d.id_disposition !== editId,
     );
+  }
+
+  private get texteDispositions(): Disposition[] {
+    const tid = Number(this.idTexte);
+    if (!tid) return [];
+    return this.store.dispositions().filter((d) => d.id_texte === tid);
+  }
+
+  private normalizeSearchText(raw: string | null | undefined): string {
+    return (raw || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  }
+
+  private normalizeArticleKey(raw: string | null | undefined): string {
+    return this.normalizeSearchText(this.store.formatArticle(raw));
+  }
+
+  private normalizeAlineaKey(raw: string | null | undefined): string {
+    return this.normalizeSearchText(this.store.formatAlinea(raw));
+  }
+
+  get existingArticleOptions(): RefSuggestion[] {
+    const map = new Map<
+      string,
+      { value: string; label: string; count: number; alineas: Set<string> }
+    >();
+    for (const d of this.texteDispositions) {
+      const raw = (d.article || '').trim();
+      if (!raw) continue;
+      const label = this.store.formatArticle(raw);
+      const key = this.normalizeArticleKey(raw);
+      let entry = map.get(key);
+      if (!entry) {
+        entry = { value: raw, label, count: 0, alineas: new Set<string>() };
+        map.set(key, entry);
+      } else if (
+        raw.toLowerCase() === label.toLowerCase() &&
+        entry.value.toLowerCase() !== entry.label.toLowerCase()
+      ) {
+        entry.value = raw;
+        entry.label = label;
+      }
+      entry.count += 1;
+      const aliKey = this.normalizeAlineaKey(d.alinea);
+      if (aliKey) {
+        entry.alineas.add(aliKey);
+      }
+    }
+    return [...map.values()]
+      .sort((a, b) => a.label.localeCompare(b.label, 'fr', { numeric: true, sensitivity: 'base' }))
+      .map((entry) => ({
+        value: entry.value,
+        label: entry.label,
+        count: entry.count,
+        alineaCount: entry.alineas.size,
+      }));
+  }
+
+  get filteredArticleOptions(): RefSuggestion[] {
+    const all = this.existingArticleOptions;
+    if (!this.articleFilterDirty) return all;
+    const q = this.normalizeSearchText(this.article);
+    if (!q) return all;
+    return all.filter(
+      (opt) =>
+        this.normalizeSearchText(opt.value).includes(q) ||
+        this.normalizeSearchText(opt.label).includes(q),
+    );
+  }
+
+  get articleExactMatchExists(): boolean {
+    const key = this.normalizeArticleKey(this.article);
+    if (!key) return true;
+    return this.existingArticleOptions.some((opt) => this.normalizeArticleKey(opt.value) === key);
+  }
+
+  get showArticleDropdown(): boolean {
+    return this.articleDropdownOpen && this.existingArticleOptions.length > 0;
+  }
+
+  get existingAlineaGroups(): { forArticle: RefSuggestion[]; others: RefSuggestion[] } {
+    const currentArtKey = this.normalizeArticleKey(this.article);
+
+    const forArticleMap = new Map<string, { value: string; label: string; count: number }>();
+    const allMap = new Map<string, { value: string; label: string; count: number }>();
+
+    for (const d of this.texteDispositions) {
+      const aliRaw = (d.alinea || '').trim();
+      if (!aliRaw) continue;
+      const aliLabel = this.store.formatAlinea(aliRaw);
+      const aliKey = this.normalizeAlineaKey(aliRaw);
+
+      let allEntry = allMap.get(aliKey);
+      if (!allEntry) {
+        allEntry = { value: aliRaw, label: aliLabel, count: 0 };
+        allMap.set(aliKey, allEntry);
+      } else if (
+        aliRaw.toLowerCase() === aliLabel.toLowerCase() &&
+        allEntry.value.toLowerCase() !== allEntry.label.toLowerCase()
+      ) {
+        allEntry.value = aliRaw;
+        allEntry.label = aliLabel;
+      }
+      allEntry.count += 1;
+
+      if (currentArtKey) {
+        const dArtKey = this.normalizeArticleKey(d.article);
+        if (dArtKey && dArtKey === currentArtKey) {
+          let artEntry = forArticleMap.get(aliKey);
+          if (!artEntry) {
+            artEntry = { value: aliRaw, label: aliLabel, count: 0 };
+            forArticleMap.set(aliKey, artEntry);
+          } else if (
+            aliRaw.toLowerCase() === aliLabel.toLowerCase() &&
+            artEntry.value.toLowerCase() !== artEntry.label.toLowerCase()
+          ) {
+            artEntry.value = aliRaw;
+            artEntry.label = aliLabel;
+          }
+          artEntry.count += 1;
+        }
+      }
+    }
+
+    const sortFn = (a: { label: string }, b: { label: string }) =>
+      a.label.localeCompare(b.label, 'fr', { numeric: true, sensitivity: 'base' });
+
+    const forArticle: RefSuggestion[] = [...forArticleMap.values()]
+      .sort(sortFn)
+      .map((entry) => ({
+        value: entry.value,
+        label: entry.label,
+        count: entry.count,
+      }));
+    const forArticleKeys = new Set(forArticleMap.keys());
+
+    const others: RefSuggestion[] = [...allMap.entries()]
+      .filter(([key]) => !forArticleKeys.has(key))
+      .map(([, entry]) => entry)
+      .sort(sortFn)
+      .map((entry) => ({
+        value: entry.value,
+        label: entry.label,
+        count: entry.count,
+      }));
+
+    return { forArticle, others };
+  }
+
+  get totalExistingAlineasCount(): number {
+    const groups = this.existingAlineaGroups;
+    return groups.forArticle.length + groups.others.length;
+  }
+
+  get filteredAlineaGroups(): { forArticle: RefSuggestion[]; others: RefSuggestion[] } {
+    const groups = this.existingAlineaGroups;
+    if (!this.alineaFilterDirty) return groups;
+    const q = this.normalizeSearchText(this.alinea);
+    if (!q) return groups;
+    const pred = (opt: RefSuggestion) =>
+      this.normalizeSearchText(opt.value).includes(q) ||
+      this.normalizeSearchText(opt.label).includes(q);
+    return {
+      forArticle: groups.forArticle.filter(pred),
+      others: groups.others.filter(pred),
+    };
+  }
+
+  get flatFilteredAlineaOptions(): RefSuggestion[] {
+    const g = this.filteredAlineaGroups;
+    return [...g.forArticle, ...g.others];
+  }
+
+  get alineaExactMatchExists(): boolean {
+    const key = this.normalizeAlineaKey(this.alinea);
+    if (!key) return true;
+    const g = this.existingAlineaGroups;
+    return [...g.forArticle, ...g.others].some(
+      (opt) => this.normalizeAlineaKey(opt.value) === key,
+    );
+  }
+
+  get showAlineaDropdown(): boolean {
+    return this.alineaDropdownOpen && this.totalExistingAlineasCount > 0;
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.field-combobox--article')) {
+      this.articleDropdownOpen = false;
+      this.articleActiveIndex = -1;
+    }
+    if (!target?.closest('.field-combobox--alinea')) {
+      this.alineaDropdownOpen = false;
+      this.alineaActiveIndex = -1;
+    }
+  }
+
+  onArticleFocus(): void {
+    this.alineaDropdownOpen = false;
+    this.alineaActiveIndex = -1;
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+    if (this.existingArticleOptions.length > 0) {
+      this.articleDropdownOpen = true;
+    }
+  }
+
+  onArticleInput(val: string): void {
+    this.article = val;
+    this.articleFilterDirty = true;
+    this.articleActiveIndex = -1;
+    if (this.existingArticleOptions.length > 0) {
+      this.articleDropdownOpen = true;
+    }
+  }
+
+  toggleArticleDropdown(inputEl?: HTMLInputElement): void {
+    this.alineaDropdownOpen = false;
+    this.articleDropdownOpen = !this.articleDropdownOpen;
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+    if (this.articleDropdownOpen) {
+      inputEl?.focus();
+    }
+  }
+
+  selectArticle(value: string): void {
+    this.article = value;
+    this.articleDropdownOpen = false;
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+  }
+
+  clearArticle(inputEl?: HTMLInputElement): void {
+    this.article = '';
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+    if (this.existingArticleOptions.length > 0) {
+      this.articleDropdownOpen = true;
+    }
+    inputEl?.focus();
+  }
+
+  isArticleSelected(opt: RefSuggestion): boolean {
+    const key = this.normalizeArticleKey(this.article);
+    if (!key) return false;
+    return this.normalizeArticleKey(opt.value) === key;
+  }
+
+  onArticleKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      this.articleDropdownOpen = false;
+      this.articleActiveIndex = -1;
+      return;
+    }
+    const opts = this.filteredArticleOptions;
+    if (event.key === 'ArrowDown') {
+      if (this.existingArticleOptions.length > 0) {
+        event.preventDefault();
+        if (!this.articleDropdownOpen) {
+          this.articleDropdownOpen = true;
+          this.articleActiveIndex = opts.length > 0 ? 0 : -1;
+        } else if (opts.length > 0) {
+          this.articleActiveIndex = (this.articleActiveIndex + 1) % opts.length;
+        }
+      }
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      if (this.articleDropdownOpen && opts.length > 0) {
+        event.preventDefault();
+        this.articleActiveIndex =
+          this.articleActiveIndex <= 0 ? opts.length - 1 : this.articleActiveIndex - 1;
+      }
+      return;
+    }
+    if (event.key === 'Enter' && this.articleDropdownOpen) {
+      event.preventDefault();
+      if (this.articleActiveIndex >= 0 && this.articleActiveIndex < opts.length) {
+        this.selectArticle(opts[this.articleActiveIndex].value);
+      } else {
+        this.articleDropdownOpen = false;
+        this.articleActiveIndex = -1;
+      }
+    }
+  }
+
+  onAlineaFocus(): void {
+    this.articleDropdownOpen = false;
+    this.articleActiveIndex = -1;
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
+    if (this.totalExistingAlineasCount > 0) {
+      this.alineaDropdownOpen = true;
+    }
+  }
+
+  onAlineaInput(val: string): void {
+    this.alinea = val;
+    this.alineaFilterDirty = true;
+    this.alineaActiveIndex = -1;
+    if (this.totalExistingAlineasCount > 0) {
+      this.alineaDropdownOpen = true;
+    }
+  }
+
+  toggleAlineaDropdown(inputEl?: HTMLInputElement): void {
+    this.articleDropdownOpen = false;
+    this.alineaDropdownOpen = !this.alineaDropdownOpen;
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
+    if (this.alineaDropdownOpen) {
+      inputEl?.focus();
+    }
+  }
+
+  selectAlinea(value: string): void {
+    this.alinea = value;
+    this.alineaDropdownOpen = false;
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
+  }
+
+  clearAlinea(inputEl?: HTMLInputElement): void {
+    this.alinea = '';
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
+    if (this.totalExistingAlineasCount > 0) {
+      this.alineaDropdownOpen = true;
+    }
+    inputEl?.focus();
+  }
+
+  isAlineaSelected(opt: RefSuggestion): boolean {
+    const key = this.normalizeAlineaKey(this.alinea);
+    if (!key) return false;
+    return this.normalizeAlineaKey(opt.value) === key;
+  }
+
+  onAlineaKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      this.alineaDropdownOpen = false;
+      this.alineaActiveIndex = -1;
+      return;
+    }
+    const opts = this.flatFilteredAlineaOptions;
+    if (event.key === 'ArrowDown') {
+      if (this.totalExistingAlineasCount > 0) {
+        event.preventDefault();
+        if (!this.alineaDropdownOpen) {
+          this.alineaDropdownOpen = true;
+          this.alineaActiveIndex = opts.length > 0 ? 0 : -1;
+        } else if (opts.length > 0) {
+          this.alineaActiveIndex = (this.alineaActiveIndex + 1) % opts.length;
+        }
+      }
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      if (this.alineaDropdownOpen && opts.length > 0) {
+        event.preventDefault();
+        this.alineaActiveIndex =
+          this.alineaActiveIndex <= 0 ? opts.length - 1 : this.alineaActiveIndex - 1;
+      }
+      return;
+    }
+    if (event.key === 'Enter' && this.alineaDropdownOpen) {
+      event.preventDefault();
+      if (this.alineaActiveIndex >= 0 && this.alineaActiveIndex < opts.length) {
+        this.selectAlinea(opts[this.alineaActiveIndex].value);
+      } else {
+        this.alineaDropdownOpen = false;
+        this.alineaActiveIndex = -1;
+      }
+    }
   }
 
   get availableZones(): Zone[] {
@@ -372,7 +823,8 @@ export class DispositionFormComponent implements OnChanges {
     const transMap: Record<string, QualificatifOption[]> = {};
     for (const a of ref.attributs_transversaux || []) {
       if (q) {
-        const hay = `${a.code} ${a.attribut} ${a.valeur} ${a.description || ''} transversal`.toLowerCase();
+        const hay =
+          `${a.code} ${a.attribut} ${a.parent_code || ''} ${a.parent_valeur || ''} ${a.valeur} ${a.description || ''} transversal`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       (transMap[a.attribut] ??= []).push({ ...a, type: 'transversal' });
@@ -426,6 +878,8 @@ export class DispositionFormComponent implements OnChanges {
     this.selectedParentIds = [];
     this.parentSearch = '';
     this.showParentPicker = false;
+    this.articleDropdownOpen = false;
+    this.alineaDropdownOpen = false;
   }
 
   isParentSelected(id: number): boolean {
@@ -510,7 +964,44 @@ export class DispositionFormComponent implements OnChanges {
               p.connecteur,
               p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
             ),
+      open_parens: normalizeParenCount(p.open_parens),
+      close_parens: normalizeParenCount(p.close_parens),
     }));
+  }
+
+  get parenAnalysis(): ParenAnalysis {
+    return analyzeParentheses(this.selectedPortees);
+  }
+
+  openParensRange(p: DispositionPorteeSelection): number[] {
+    return parenRange(p.open_parens);
+  }
+
+  closeParensRange(p: DispositionPorteeSelection): number[] {
+    return parenRange(p.close_parens);
+  }
+
+  isParenUnmatched(side: ParenSide, itemIndex: number, parenIndex: number): boolean {
+    const key = parenKey(side, itemIndex, parenIndex);
+    const analysis = this.parenAnalysis;
+    return side === 'open'
+      ? analysis.unmatchedOpenKeys.has(key)
+      : analysis.unmatchedCloseKeys.has(key);
+  }
+
+  isParenHighlighted(side: ParenSide, itemIndex: number, parenIndex: number): boolean {
+    if (!this.hoveredParenKey) return false;
+    const key = parenKey(side, itemIndex, parenIndex);
+    if (this.hoveredParenKey === key) return true;
+    return this.parenAnalysis.pairPartnerMap.get(this.hoveredParenKey) === key;
+  }
+
+  setHoveredParen(side: ParenSide, itemIndex: number, parenIndex: number): void {
+    this.hoveredParenKey = parenKey(side, itemIndex, parenIndex);
+  }
+
+  clearHoveredParen(): void {
+    this.hoveredParenKey = null;
   }
 
   porteeConnector(p: DispositionPorteeSelection): LogicalConnector {
@@ -552,20 +1043,82 @@ export class DispositionFormComponent implements OnChanges {
             type_portee: type,
             code_portee: code,
             connecteur: defaultConn,
+            open_parens: 0,
+            close_parens: 0,
           },
         ]);
       }
     } else {
-      this.selectedPortees = this.normalizePorteesConnectors(
-        this.selectedPortees.filter((p) => !(p.type_portee === type && p.code_portee === code)),
+      const idx = this.selectedPortees.findIndex(
+        (p) => p.type_portee === type && p.code_portee === code,
       );
+      if (idx >= 0) {
+        this.selectedPortees = this.normalizePorteesConnectors(
+          removePorteeAt(this.selectedPortees, idx),
+        );
+      }
     }
   }
 
   removePortee(type: TypePortee, code: string): void {
-    this.selectedPortees = this.normalizePorteesConnectors(
-      this.selectedPortees.filter((p) => !(p.type_portee === type && p.code_portee === code)),
+    const idx = this.selectedPortees.findIndex(
+      (p) => p.type_portee === type && p.code_portee === code,
     );
+    if (idx < 0) return;
+    this.selectedPortees = this.normalizePorteesConnectors(
+      removePorteeAt(this.selectedPortees, idx),
+    );
+  }
+
+  movePorteeBy(index: number, delta: -1 | 1): void {
+    const target = index + delta;
+    if (target < 0 || target >= this.selectedPortees.length) return;
+    this.selectedPortees = this.normalizePorteesConnectors(
+      reorderPorteeItem(this.selectedPortees, index, target),
+    );
+  }
+
+  movePorteeTo(fromIdx: number, toIdx: number): void {
+    this.selectedPortees = this.normalizePorteesConnectors(
+      reorderPorteeItem(this.selectedPortees, fromIdx, toIdx),
+    );
+  }
+
+  addParentheses(): void {
+    if (this.selectedPortees.length < 2) return;
+    this.selectedPortees = this.normalizePorteesConnectors(
+      addParenthesisPair(this.selectedPortees),
+    );
+  }
+
+  clearParentheses(): void {
+    this.selectedPortees = this.normalizePorteesConnectors(
+      clearAllParentheses(this.selectedPortees),
+    );
+    this.hoveredParenKey = null;
+  }
+
+  moveParenBy(side: ParenSide, itemIndex: number, delta: -1 | 1): void {
+    const target = itemIndex + delta;
+    if (target < 0 || target >= this.selectedPortees.length) return;
+    this.selectedPortees = this.normalizePorteesConnectors(
+      moveParen(this.selectedPortees, side, itemIndex, target),
+    );
+    this.hoveredParenKey = null;
+  }
+
+  moveParenTo(side: ParenSide, fromIdx: number, toIdx: number): void {
+    this.selectedPortees = this.normalizePorteesConnectors(
+      moveParen(this.selectedPortees, side, fromIdx, toIdx),
+    );
+    this.hoveredParenKey = null;
+  }
+
+  removeParen(side: ParenSide, itemIndex: number, parenIndex: number): void {
+    this.selectedPortees = this.normalizePorteesConnectors(
+      removeParenAt(this.selectedPortees, side, itemIndex, parenIndex),
+    );
+    this.hoveredParenKey = null;
   }
 
   togglePorteeConnector(index: number): void {
@@ -582,6 +1135,209 @@ export class DispositionFormComponent implements OnChanges {
       ...p,
       connecteur: idx === 0 ? null : conn,
     }));
+  }
+
+  // ---- Drag & drop (portées, connecteurs & parenthèses) ----
+
+  onPorteeDragStart(event: DragEvent, index: number): void {
+    this.dragState = { kind: 'portee', index };
+    this.dropHint = null;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', `portee:${index}`);
+    }
+  }
+
+  onConnectorDragStart(event: DragEvent, index: number): void {
+    this.dragState = { kind: 'connector', index };
+    this.dropHint = null;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', `connector:${index}`);
+    }
+  }
+
+  onParenDragStart(event: DragEvent, side: ParenSide, itemIndex: number, parenIndex: number): void {
+    this.dragState = { kind: 'paren', side, itemIndex, parenIndex };
+    this.dropHint = null;
+    this.hoveredParenKey = null;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', `paren:${side}:${itemIndex}:${parenIndex}`);
+    }
+  }
+
+  onPorteeDragOver(event: DragEvent, targetIndex: number): void {
+    if (!this.dragState) return;
+    if (this.dragState.kind === 'connector') return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    const targetEl = event.currentTarget as HTMLElement | null;
+    const rect = targetEl?.getBoundingClientRect();
+    const isLeftHalf = rect ? event.clientX < rect.left + rect.width / 2 : true;
+
+    if (this.dragState.kind === 'portee') {
+      this.dropHint = {
+        kind: 'portee',
+        targetIndex,
+        placement: isLeftHalf ? 'before' : 'after',
+      };
+    } else if (this.dragState.kind === 'paren') {
+      const n = this.selectedPortees.length;
+      const computedTarget =
+        this.dragState.side === 'open'
+          ? isLeftHalf
+            ? targetIndex
+            : Math.min(targetIndex + 1, n - 1)
+          : isLeftHalf
+            ? Math.max(targetIndex - 1, 0)
+            : targetIndex;
+      this.dropHint = {
+        kind: 'paren',
+        side: this.dragState.side,
+        targetIndex: computedTarget,
+      };
+    }
+  }
+
+  onPorteeDrop(event: DragEvent, targetIndex: number): void {
+    if (!this.dragState) return;
+    event.preventDefault();
+    if (this.dragState.kind === 'portee') {
+      const placement =
+        this.dropHint?.kind === 'portee' && this.dropHint.targetIndex === targetIndex
+          ? this.dropHint.placement
+          : 'before';
+      const insertSlot = placement === 'before' ? targetIndex : targetIndex + 1;
+      const toIdx = this.dragState.index < insertSlot ? insertSlot - 1 : insertSlot;
+      this.movePorteeTo(this.dragState.index, toIdx);
+    } else if (this.dragState.kind === 'paren') {
+      const finalTarget =
+        this.dropHint?.kind === 'paren' ? this.dropHint.targetIndex : targetIndex;
+      this.moveParenTo(this.dragState.side, this.dragState.itemIndex, finalTarget);
+    }
+    this.onDragEnd();
+  }
+
+  onConnectorDragOver(event: DragEvent, targetIndex: number): void {
+    if (!this.dragState) return;
+    if (this.dragState.kind === 'portee') return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    if (this.dragState.kind === 'connector') {
+      this.dropHint = { kind: 'connector', targetIndex };
+    } else if (this.dragState.kind === 'paren') {
+      const target = this.dragState.side === 'open' ? targetIndex : Math.max(targetIndex - 1, 0);
+      this.dropHint = { kind: 'paren', side: this.dragState.side, targetIndex: target };
+    }
+  }
+
+  onConnectorDrop(event: DragEvent, targetIndex: number): void {
+    if (!this.dragState) return;
+    event.preventDefault();
+    if (this.dragState.kind === 'connector') {
+      this.selectedPortees = this.normalizePorteesConnectors(
+        reorderConnectorSlot(this.selectedPortees, this.dragState.index, targetIndex, (p) =>
+          this.porteeConnector(p),
+        ),
+      );
+    } else if (this.dragState.kind === 'paren') {
+      const target = this.dragState.side === 'open' ? targetIndex : Math.max(targetIndex - 1, 0);
+      this.moveParenTo(this.dragState.side, this.dragState.itemIndex, target);
+    }
+    this.onDragEnd();
+  }
+
+  onParenDragOver(event: DragEvent, targetSide: ParenSide, targetItemIndex: number): void {
+    if (!this.dragState) return;
+    if (this.dragState.kind === 'connector') return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    if (this.dragState.kind === 'paren') {
+      this.dropHint = {
+        kind: 'paren',
+        side: this.dragState.side,
+        targetIndex: targetItemIndex,
+      };
+    } else if (this.dragState.kind === 'portee') {
+      this.dropHint = {
+        kind: 'portee',
+        targetIndex: targetItemIndex,
+        placement: targetSide === 'open' ? 'before' : 'after',
+      };
+    }
+  }
+
+  onParenDrop(event: DragEvent, targetSide: ParenSide, targetItemIndex: number): void {
+    if (!this.dragState) return;
+    event.preventDefault();
+    if (this.dragState.kind === 'paren') {
+      this.moveParenTo(this.dragState.side, this.dragState.itemIndex, targetItemIndex);
+    } else if (this.dragState.kind === 'portee') {
+      const insertSlot = targetSide === 'open' ? targetItemIndex : targetItemIndex + 1;
+      const toIdx = this.dragState.index < insertSlot ? insertSlot - 1 : insertSlot;
+      this.movePorteeTo(this.dragState.index, toIdx);
+    }
+    this.onDragEnd();
+  }
+
+  onDragEnd(): void {
+    this.dragState = null;
+    this.dropHint = null;
+  }
+
+  isPorteeDragging(index: number): boolean {
+    return this.dragState?.kind === 'portee' && this.dragState.index === index;
+  }
+
+  isPorteeDropBefore(index: number): boolean {
+    return (
+      (this.dropHint?.kind === 'portee' &&
+        this.dropHint.targetIndex === index &&
+        this.dropHint.placement === 'before') ||
+      (this.dropHint?.kind === 'paren' &&
+        this.dropHint.side === 'open' &&
+        this.dropHint.targetIndex === index)
+    );
+  }
+
+  isPorteeDropAfter(index: number): boolean {
+    return (
+      (this.dropHint?.kind === 'portee' &&
+        this.dropHint.targetIndex === index &&
+        this.dropHint.placement === 'after') ||
+      (this.dropHint?.kind === 'paren' &&
+        this.dropHint.side === 'close' &&
+        this.dropHint.targetIndex === index)
+    );
+  }
+
+  isConnectorDragging(index: number): boolean {
+    return this.dragState?.kind === 'connector' && this.dragState.index === index;
+  }
+
+  isConnectorDropTarget(index: number): boolean {
+    return (
+      this.dropHint?.kind === 'connector' &&
+      this.dropHint.targetIndex === index &&
+      this.dragState?.kind === 'connector' &&
+      this.dragState.index !== index
+    );
+  }
+
+  isParenDragging(side: ParenSide, itemIndex: number, parenIndex: number): boolean {
+    return (
+      this.dragState?.kind === 'paren' &&
+      this.dragState.side === side &&
+      this.dragState.itemIndex === itemIndex &&
+      this.dragState.parenIndex === parenIndex
+    );
   }
 
   isZoneChecked(zoneId: number): boolean {
@@ -604,8 +1360,13 @@ export class DispositionFormComponent implements OnChanges {
     return qualifs.map((p, idx) => {
       const ref = byCode[p.code_portee];
       const legacy = this.legacyAttrByCode[p.code_portee];
+      const attrLabel = ref
+        ? ref.parent_valeur
+          ? `${ref.attribut} — ${ref.parent_valeur}`
+          : ref.attribut
+        : legacy?.attribut || 'Qualificatif';
       return {
-        attribut: ref?.attribut || legacy?.attribut || 'Qualificatif',
+        attribut: attrLabel,
         code: p.code_portee,
         valeur: ref?.valeur || legacy?.valeur || p.code_portee,
         type: ref?.type || legacy?.type || 'transversal',
@@ -629,15 +1390,31 @@ export class DispositionFormComponent implements OnChanges {
       return;
     }
 
+    const analysis = this.parenAnalysis;
+    if (!analysis.balanced) {
+      this.ui.showToast(
+        analysis.error || 'Les parenthèses doivent être équilibrées avant enregistrement.',
+        true,
+      );
+      return;
+    }
+
     const activeParentIds = this.isEdit
       ? []
       : this.selectedParents.map((p) => p.id_disposition);
 
-    const normalizedPortees = this.normalizePorteesConnectors(this.selectedPortees).map((p) => ({
-      type_portee: p.type_portee,
-      code_portee: p.code_portee,
-      connecteur: p.connecteur ?? null,
-    }));
+    const normalizedPortees = this.normalizePorteesConnectors(this.selectedPortees).map((p) => {
+      const entry: DispositionPorteeSelection = {
+        type_portee: p.type_portee,
+        code_portee: p.code_portee,
+        connecteur: p.connecteur ?? null,
+      };
+      const openP = normalizeParenCount(p.open_parens);
+      const closeP = normalizeParenCount(p.close_parens);
+      if (openP > 0) entry.open_parens = openP;
+      if (closeP > 0) entry.close_parens = closeP;
+      return entry;
+    });
     const normalizedAttrs = this.buildAttributsFromPortees(normalizedPortees);
     const first = normalizedPortees[0];
     const payload: DispositionPayload = {
@@ -657,6 +1434,7 @@ export class DispositionFormComponent implements OnChanges {
       condition_quantitative: this.conditionQuantitative.trim(),
       condition_autre: this.conditionAutre.trim(),
       article: this.article.trim(),
+      alinea: this.alinea.trim(),
       verbatim: trimmedVerbatim,
       id_disposition_parente: this.isEdit
         ? this.idParent || null

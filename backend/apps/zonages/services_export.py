@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any
 
@@ -41,6 +42,32 @@ KML_ZONE_COLORS = [
 ]
 
 
+def _format_article_label(val: Any) -> str:
+    raw = str(val or '').strip()
+    if not raw:
+        return ''
+    if re.match(r'^art(\.|icle)?\b', raw, re.IGNORECASE):
+        return raw
+    return f'Article {raw}'
+
+
+def _format_alinea_label(val: Any) -> str:
+    raw = str(val or '').strip()
+    if not raw:
+        return ''
+    if re.match(r'^al(\.|in[eé]a)?\b', raw, re.IGNORECASE):
+        return raw
+    return f'Alinéa {raw}'
+
+
+def _format_article_alinea(d: dict[str, Any]) -> str:
+    art = _format_article_label(d.get('article'))
+    ali = _format_alinea_label(d.get('alinea'))
+    if art and ali:
+        return f'{art}, {ali}'
+    return art or ali
+
+
 def _portee_item_label(item: dict[str, Any]) -> str:
     tp = item.get('type_portee')
     cp = str(item.get('code_portee') or '')
@@ -50,7 +77,9 @@ def _portee_item_label(item: dict[str, Any]) -> str:
         return ACTIVITES_BY_CODE[cp]['libelle']
     if tp == 'Qualificatif' and cp in QUALIFICATIFS_BY_CODE:
         q = QUALIFICATIFS_BY_CODE[cp]
-        return f"{q['attribut']} : {q['valeur']}"
+        parent_val = str(q.get('parent_valeur') or '')
+        attr_lbl = f"{q['attribut']} — {parent_val}" if parent_val else str(q['attribut'])
+        return f"{attr_lbl} : {q['valeur']}"
     return cp
 
 
@@ -62,13 +91,21 @@ def _disposition_portees(d: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
+def _wrap_parens(text: str, item: dict[str, Any]) -> str:
+    open_p = repository.normalize_paren_count(item.get('open_parens'))
+    close_p = repository.normalize_paren_count(item.get('close_parens'))
+    if not open_p and not close_p:
+        return text
+    return f"{'(' * open_p}{text}{')' * close_p}"
+
+
 def _portee_label(d: dict[str, Any]) -> str:
     portees = _disposition_portees(d)
     if not portees:
         return _portee_item_label(d)
     parts: list[str] = []
     for idx, p in enumerate(portees):
-        label = _portee_item_label(p)
+        label = _wrap_parens(_portee_item_label(p), p)
         if idx > 0:
             conn = p.get('connecteur') or 'OU'
             parts.append(f'{conn} {label}')
@@ -91,16 +128,20 @@ def _portees_types(d: dict[str, Any]) -> str:
 
 def _portees_codes(d: dict[str, Any]) -> str:
     portees = _disposition_portees(d)
-    if len(portees) <= 1:
+    if not portees:
         return str(d.get('code_portee') or '')
+    if len(portees) == 1:
+        code = str(d.get('code_portee') or '')
+        return _wrap_parens(code, portees[0]) if code else ''
     parts: list[str] = []
     for idx, p in enumerate(portees):
         code = 'Texte' if p.get('type_portee') == 'Texte' else str(p.get('code_portee') or '')
+        wrapped = _wrap_parens(code, p)
         if idx > 0:
             conn = p.get('connecteur') or 'OU'
-            parts.append(f'{conn} {code}')
+            parts.append(f'{conn} {wrapped}')
         else:
-            parts.append(code)
+            parts.append(wrapped)
     return ' '.join(parts)
 
 
@@ -140,20 +181,20 @@ def build_json_export(
     tables = repository.export_all_tables(conn, id_texte=id_texte)
     if id_zone is not None:
         zones = [z for z in tables.get('2_Zone', []) if int(z['id_zone']) == id_zone]
-        cor_tz = [r for r in tables.get('3_Texte_Zone', []) if int(r['id_zone']) == id_zone]
+        cor_tz = [r for r in tables.get('3_Cor_Zone_Texte', []) if int(r['id_zone']) == id_zone]
         linked_tids = {int(r['id_texte']) for r in cor_tz}
         if id_texte is not None:
             linked_tids.add(id_texte)
         textes = [t for t in tables.get('1_Texte', []) if int(t['id_texte']) in linked_tids]
-        cor_dz = [r for r in tables.get('5_Disposition_Zone', []) if int(r['id_zone']) == id_zone]
+        cor_dz = [r for r in tables.get('5_Cor_Zone_Disposition', []) if int(r['id_zone']) == id_zone]
         linked_dids = {int(r['id_disposition']) for r in cor_dz}
-        disps = [d for d in tables.get('4_Disposition', []) if int(d['id_disposition']) in linked_dids]
+        disps = [d for d in tables.get('4_Dispositions', []) if int(d['id_disposition']) in linked_dids]
         tables = {
             '1_Texte': textes,
             '2_Zone': zones,
-            '3_Texte_Zone': cor_tz,
-            '4_Disposition': disps,
-            '5_Disposition_Zone': cor_dz,
+            '3_Cor_Zone_Texte': cor_tz,
+            '4_Dispositions': disps,
+            '5_Cor_Zone_Disposition': cor_dz,
         }
     return {
         'standard': 'zonages_reglementaires_zpf_2026',
@@ -175,7 +216,7 @@ def build_csv_export_bytes(
     writer = csv.writer(buf, delimiter=';')
     writer.writerow([
         'ID_DISPOSITION', 'ID_DISPOSITION_PARENTE', 'ID_TEXTE', 'NOM_REGLEMENTATION',
-        'TYPE_TEXTE', 'STATUT_TEXTE', 'ARTICLE', 'TYPE_PORTEE', 'CODE_PORTEE',
+        'TYPE_TEXTE', 'STATUT_TEXTE', 'ARTICLE', 'ALINEA', 'TYPE_PORTEE', 'CODE_PORTEE',
         'LIBELLE_PORTEE', 'REGIME', 'ATTRIBUTS', 'ZONES',
         'CONDITION_TEMPORELLE', 'CONDITION_QUANTITATIVE', 'CONDITION_AUTRE', 'VERBATIM',
     ])
@@ -191,7 +232,8 @@ def build_csv_export_bytes(
             t.get('nom_reglementation', ''),
             t.get('type_texte', ''),
             t.get('statut_texte', ''),
-            d['article'],
+            d.get('article', ''),
+            d.get('alinea', ''),
             _portees_types(d),
             _portees_codes(d),
             lib,
@@ -227,7 +269,7 @@ def build_zones_csv_export_bytes(
         textes_txt = ' | '.join(t.get('nom_reglementation', '') for t in z.get('textes', []))
         regimes = sorted({str(d.get('regime') or '').strip() for d in disps if d.get('regime')})
         disps_resume = ' | '.join(
-            (f"{d['article']} — " if d.get('article') else '')
+            (f"{_format_article_alinea(d)} — " if _format_article_alinea(d) else '')
             + f"{_portee_label(d)} ({d.get('regime', '')})"
             for d in disps
         )
@@ -272,7 +314,8 @@ def build_geojson_export(
                     {
                         'id_disposition': d['id_disposition'],
                         'id_disposition_parente': d['id_disposition_parente'],
-                        'article': d['article'],
+                        'article': d.get('article', ''),
+                        'alinea': d.get('alinea', ''),
                         'type_portee': d['type_portee'],
                         'code_portee': d['code_portee'],
                         'portees': _disposition_portees(d),
@@ -409,7 +452,8 @@ def build_kml_export_bytes(
         if disps:
             desc_lines.append(f'Dispositions ({len(disps)}) :')
             for d in disps:
-                prefix = f"{d['article']} — " if d.get('article') else ''
+                art_ref = _format_article_alinea(d)
+                prefix = f"{art_ref} — " if art_ref else ''
                 desc_lines.append(f"• {prefix}{_portee_label(d)} : {d.get('regime', '')}")
         ET.SubElement(pm, 'description').text = '\n'.join(desc_lines)
 
@@ -574,9 +618,24 @@ def build_fiche_docx_export_bytes(
                         (f"\n{ptypes}", False, True, 7.5, docx_writer.GRAY_HEX)
                     )
                 regime = str(d.get('regime') or '—')
+                art_lbl = _format_article_label(d.get('article'))
+                ali_lbl = _format_alinea_label(d.get('alinea'))
+                art_runs: list[tuple[str, bool, bool, float, str]] = []
+                if art_lbl:
+                    art_runs.append((art_lbl, False, False, 8.5, docx_writer.TEXT_HEX))
+                if ali_lbl:
+                    art_runs.append((
+                        ('\n' if art_lbl else '') + ali_lbl,
+                        False,
+                        True,
+                        8.0,
+                        docx_writer.GRAY_HEX,
+                    ))
+                if not art_runs:
+                    art_runs.append(('—', False, False, 8.5, docx_writer.TEXT_HEX))
                 disp_rows.append((
                     [
-                        [(str(d.get('article') or '—'), False, False, 8.5, docx_writer.TEXT_HEX)],
+                        art_runs,
                         portee_runs,
                         [(regime, True, False, 8.5, _regime_color_hex(regime))],
                         [(attrs_txt or '—', False, False, 8.0, docx_writer.TEXT_HEX)],
@@ -588,8 +647,8 @@ def build_fiche_docx_export_bytes(
 
             # Total = CONTENT_WIDTH_TWIPS (9866)
             doc.add_data_table(
-                headers=['Article', 'Portée / Activité ZPF', 'Régime', 'Attributs', 'Conditions', 'Verbatim'],
-                col_widths=[900, 2100, 1250, 1450, 1650, 2516],
+                headers=['Article / Alinéa', 'Portée / Activité ZPF', 'Régime', 'Attributs', 'Conditions', 'Verbatim'],
+                col_widths=[1050, 2050, 1250, 1450, 1650, 2416],
                 rows=disp_rows,
             )
     else:
@@ -612,7 +671,7 @@ def build_fiche_docx_export_bytes(
             portee_txt = _portee_label(d) or _format_attributs_text(d.get('attributs', []), include_code=False) or '—'
             unlinked_rows.append((
                 [
-                    [(str(d.get('article') or '—'), False, False, 8.5, docx_writer.TEXT_HEX)],
+                    [(_format_article_alinea(d) or '—', False, False, 8.5, docx_writer.TEXT_HEX)],
                     [(portee_txt, True, False, 8.5, docx_writer.TEXT_HEX)],
                     [(regime, True, False, 8.5, _regime_color_hex(regime))],
                     [(str(d.get('verbatim') or '—'), False, False, 8.0, docx_writer.GRAY_HEX)],
@@ -620,8 +679,8 @@ def build_fiche_docx_export_bytes(
                 docx_writer.ROW_ALT_BG_HEX if idx % 2 == 1 else None,
             ))
         doc.add_data_table(
-            headers=['Article', 'Portée / Activité ZPF', 'Régime', 'Verbatim'],
-            col_widths=[1200, 2800, 1600, 4266],
+            headers=['Article / Alinéa', 'Portée / Activité ZPF', 'Régime', 'Verbatim'],
+            col_widths=[1400, 2700, 1600, 4166],
             rows=unlinked_rows,
         )
 

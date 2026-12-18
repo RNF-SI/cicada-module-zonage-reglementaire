@@ -2310,6 +2310,13 @@ i.fi {
   font-weight: 600;
 }
 
+.tag--alinea {
+  background-color: var(--primary-bg-subtle);
+  color: var(--primary);
+  border: 1px solid rgba(2, 83, 89, 0.24);
+  font-weight: 600;
+}
+
 /* ============================================================================
  * BOUTONS CICADA (pilules)
  * ============================================================================ */
@@ -2524,6 +2531,127 @@ i.fi {
 .field .hint {
   font-size: 12px;
   color: var(--gray-dark);
+}
+
+.field-combobox {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.field-combobox__input--has-actions {
+  padding-right: 58px !important;
+}
+
+.field-combobox__actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.field-combobox__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--gray-dark);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.field-combobox__btn:hover {
+  background-color: var(--primary-bg-light);
+  color: var(--primary);
+}
+
+.field-combobox__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 650;
+  max-height: 260px;
+  overflow-y: auto;
+  background-color: var(--white);
+  border: 1px solid var(--gray-light);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-dropdown);
+  padding: 6px;
+}
+
+.field-combobox__group-title {
+  padding: 5px 10px 3px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gray-dark);
+}
+
+.field-combobox__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-family);
+  font-size: 13px;
+  color: var(--black);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.field-combobox__item:hover,
+.field-combobox__item.active {
+  background-color: var(--primary-bg-subtle);
+}
+
+.field-combobox__item--create {
+  color: var(--primary);
+  font-weight: 700;
+  border-top: 1px solid var(--gray-light);
+  margin-top: 4px;
+  padding-top: 8px;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+.field-combobox__item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field-combobox__check {
+  color: var(--primary);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.field-combobox__item-meta {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--gray-dark);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 input[type="text"],
@@ -2889,6 +3017,10 @@ textarea {
   padding-left: 18px;
 }
 
+.picker-option--nested-lvl2 {
+  padding-left: 38px;
+}
+
 .lvl-0 .picker-option__label {
   font-weight: 700;
   color: var(--primary);
@@ -3097,8 +3229,218 @@ app-attributs-display {
 .logic-bulk-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   font-size: 12px;
+}
+
+.logic-paren {
+  display: inline-block;
+  margin: 0 2px;
+  font-size: 1.15em;
+  font-weight: 800;
+  color: var(--primary);
+  line-height: 1;
+}
+
+.logic-paren--sm {
+  margin: 0 1px;
+  font-size: 1.05em;
+}
+
+.chip-remove--draggable {
+  position: relative;
+  cursor: grab;
+  user-select: none;
+  transition: transform 0.12s ease, opacity 0.12s ease, box-shadow 0.12s ease;
+}
+
+.chip-remove--draggable:active {
+  cursor: grabbing;
+}
+
+.chip-remove--dragging {
+  opacity: 0.45;
+  transform: scale(0.97);
+}
+
+.chip-drop-before {
+  box-shadow: -3px 0 0 0 var(--primary);
+}
+
+.chip-drop-after {
+  box-shadow: 3px 0 0 0 var(--primary);
+}
+
+.chip-drag-handle {
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: -1px;
+  color: rgba(0, 0, 0, 0.38);
+  margin-right: -2px;
+  cursor: grab;
+}
+
+.chip-move-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.chip-remove button.chip-move-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  color: rgba(0, 0, 0, 0.62);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.chip-remove button.chip-move-btn:hover:not(:disabled) {
+  background-color: rgba(0, 0, 0, 0.1);
+  color: var(--black);
+}
+
+.chip-remove button.chip-move-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.logic-toggle--draggable {
+  cursor: grab;
+}
+
+.logic-toggle--dragging {
+  opacity: 0.45;
+  transform: scale(0.95);
+}
+
+.logic-toggle--drop-target {
+  box-shadow: 0 0 0 2px var(--primary);
+  transform: scale(1.06);
+}
+
+.logic-paren-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background-color: rgba(2, 83, 89, 0.1);
+  color: var(--primary);
+  border: 1.5px solid rgba(2, 83, 89, 0.38);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: grab;
+  user-select: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+}
+
+.logic-paren-chip:active {
+  cursor: grabbing;
+}
+
+.logic-paren-chip--highlighted {
+  background-color: rgba(2, 83, 89, 0.22);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(2, 83, 89, 0.18);
+}
+
+.logic-paren-chip--unbalanced {
+  background-color: rgba(185, 28, 28, 0.12);
+  color: #b91c1c;
+  border-color: rgba(185, 28, 28, 0.65);
+}
+
+.logic-paren-chip--dragging {
+  opacity: 0.45;
+  transform: scale(0.95);
+}
+
+.logic-paren-chip__glyph {
+  padding: 0 2px;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.logic-paren-chip__nav,
+.logic-paren-chip__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.logic-paren-chip__nav:hover:not(:disabled),
+.logic-paren-chip__remove:hover {
+  background-color: rgba(2, 83, 89, 0.16);
+  opacity: 1;
+}
+
+.logic-paren-chip--unbalanced .logic-paren-chip__nav:hover:not(:disabled),
+.logic-paren-chip--unbalanced .logic-paren-chip__remove:hover {
+  background-color: rgba(185, 28, 28, 0.18);
+}
+
+.logic-paren-chip__nav:disabled {
+  opacity: 0.22;
+  cursor: default;
+}
+
+.logic-paren-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(2, 83, 89, 0.35);
+  background-color: rgba(2, 83, 89, 0.08);
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.logic-paren-btn:hover {
+  background-color: var(--primary);
+  color: var(--white);
+  border-color: var(--primary);
+}
+
+.logic-paren-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background-color: rgba(185, 28, 28, 0.09);
+  border: 1px solid rgba(185, 28, 28, 0.35);
+  color: #991b1b;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .parent-picker-header {
