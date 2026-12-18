@@ -4,43 +4,6 @@
   </div>
 
   <nav class="sidebar-nav">
-    <!-- Paramétrage (réservé aux référents / éditeurs, comme Plans de gestion) -->
-    @if (texte.can_edit) {
-      <div class="menu-item-wrapper">
-        <button
-          type="button"
-          class="menu-item has-children"
-          [class.active]="activeSection === 'edit-texte'"
-          (click)="toggleParametrage()"
-        >
-          <i class="fi fi-rr-settings" aria-hidden="true"></i>
-          <span>Paramétrage</span>
-          <i
-            class="fi fi-rr-angle-small-up chevron"
-            [class.collapsed]="!parametrageExpanded()"
-            aria-hidden="true"
-          ></i>
-        </button>
-
-        @if (parametrageExpanded()) {
-          <div class="submenu">
-            <button
-              type="button"
-              class="submenu-item"
-              [class.active-sub]="activeSection === 'edit-texte'"
-              [class.is-locked]="isLocked"
-              (click)="openEditTexte()"
-            >
-              Informations du texte
-              @if (isLocked) {
-                <i class="fi fi-rr-lock submenu-lock-icon" title="Texte verrouillé" aria-hidden="true"></i>
-              }
-            </button>
-          </div>
-        }
-      </div>
-    }
-
     <!-- Vue d'ensemble (Synthèse) -->
     <button
       type="button"

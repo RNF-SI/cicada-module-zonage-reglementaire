@@ -33,17 +33,19 @@ export interface DispositionFormContext {
   defaultZoneIds?: number[] | null;
 }
 
-interface AttributOption {
+interface QualificatifOption {
   attribut: string;
   code: string;
   valeur: string;
   description?: string;
+  branche?: string;
+  branche_label?: string;
   type: 'transversal' | 'pratique';
 }
 
-interface AttributGroup {
+interface QualificatifGroup {
   title: string;
-  items: AttributOption[];
+  items: QualificatifOption[];
 }
 
 @Component({
@@ -61,10 +63,9 @@ export class DispositionFormComponent implements OnChanges {
   @Input() defaultTexteId = '';
   @Input() scopedTexteId: number | null = null;
   @Output() cancelled = new EventEmitter<void>();
-  @Output() saved = new EventEmitter<{ clearSelection: boolean; goToOverview: boolean }>();
+  @Output() saved = new EventEmitter<{ clearSelection: boolean }>();
 
   readonly saving = signal<boolean>(false);
-  submitGoToOverview = false;
 
   idTexte = '';
   article = '';
@@ -78,18 +79,18 @@ export class DispositionFormComponent implements OnChanges {
   activePorteeTab: TypePortee = 'Activité';
   activiteSearch = '';
   themeSearch = '';
+  qualificatifSearch = '';
   showAllPratiques = false;
   conditionTemporelle = '';
   conditionQuantitative = '';
   conditionAutre = '';
 
   selectedPortees: DispositionPorteeSelection[] = [];
-  selectedAttrs: DispositionAttribut[] = [];
+  legacyAttrByCode: Record<string, DispositionAttribut> = {};
   selectedZoneIds = new Set<number>();
 
   ngOnChanges(): void {
     const { disposition, parent, multiParents, defaultZoneIds } = this.context || {};
-    this.submitGoToOverview = false;
     const editableTextes = this.store.editableTextes();
     const defaultFilterTid = this.scopedTexteId ?? Number(this.defaultTexteId || 0);
     const defaultFilterEditable = editableTextes.some((t) => t.id_texte === defaultFilterTid);
@@ -136,23 +137,54 @@ export class DispositionFormComponent implements OnChanges {
     this.conditionTemporelle = disposition ? disposition.condition_temporelle : '';
     this.conditionQuantitative = disposition ? disposition.condition_quantitative : '';
     this.conditionAutre = disposition ? disposition.condition_autre : '';
-    this.activePorteeTab = disposition ? disposition.type_portee : 'Activité';
     this.activiteSearch = '';
     this.themeSearch = '';
+    this.qualificatifSearch = '';
     this.showAllPratiques = false;
-    this.selectedPortees = disposition
-      ? this.store.dispositionPortees(disposition).map((p, idx) => ({
-          type_portee: p.type_portee,
-          code_portee: p.type_portee === 'Texte' ? '' : p.code_portee,
-          connecteur: idx === 0 ? null : this.store.effectiveConnector(p.connecteur, 'OU'),
-        }))
+    this.legacyAttrByCode = {};
+    for (const a of disposition?.attributs || []) {
+      if (a.code) {
+        this.legacyAttrByCode[a.code] = a;
+      }
+    }
+
+    const initialPortees: DispositionPorteeSelection[] = disposition
+      ? this.store
+          .dispositionPortees(disposition)
+          .filter((p) => (p.type_portee as string) !== 'Texte')
+          .map((p, idx) => ({
+            type_portee: p.type_portee,
+            code_portee: p.code_portee,
+            connecteur:
+              idx === 0
+                ? null
+                : this.store.effectiveConnector(
+                    p.connecteur,
+                    p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
+                  ),
+          }))
       : [];
-    this.selectedAttrs = disposition
-      ? (disposition.attributs || []).map((a, idx) => ({
-          ...a,
-          connecteur: idx === 0 ? null : this.store.effectiveConnector(a.connecteur, 'ET'),
-        }))
-      : [];
+
+    for (const a of disposition?.attributs || []) {
+      if (!a.code) continue;
+      if (
+        !initialPortees.some(
+          (p) => p.type_portee === 'Qualificatif' && p.code_portee === a.code,
+        )
+      ) {
+        initialPortees.push({
+          type_portee: 'Qualificatif',
+          code_portee: a.code,
+          connecteur:
+            initialPortees.length === 0
+              ? null
+              : this.store.effectiveConnector(a.connecteur, 'ET'),
+        });
+      }
+    }
+
+    this.selectedPortees = this.normalizePorteesConnectors(initialPortees);
+    this.activePorteeTab = this.selectedPortees[0]?.type_portee ?? 'Activité';
 
     const preZones = disposition
       ? disposition.zone_ids
@@ -285,13 +317,17 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   get porteeSearch(): string {
-    return this.activePorteeTab === 'Thème' ? this.themeSearch : this.activiteSearch;
+    if (this.activePorteeTab === 'Thème') return this.themeSearch;
+    if (this.activePorteeTab === 'Qualificatif') return this.qualificatifSearch;
+    return this.activiteSearch;
   }
 
   set porteeSearch(value: string) {
     if (this.activePorteeTab === 'Thème') {
       this.themeSearch = value;
-    } else if (this.activePorteeTab === 'Activité') {
+    } else if (this.activePorteeTab === 'Qualificatif') {
+      this.qualificatifSearch = value;
+    } else {
       this.activiteSearch = value;
     }
   }
@@ -300,10 +336,6 @@ export class DispositionFormComponent implements OnChanges {
     return this.selectedPortees
       .filter((p) => p.type_portee === 'Activité')
       .map((p) => p.code_portee);
-  }
-
-  get isTexteGeneralSelected(): boolean {
-    return this.selectedPortees.some((p) => p.type_portee === 'Texte');
   }
 
   get filteredThemes(): NomenclatureItem[] {
@@ -330,13 +362,19 @@ export class DispositionFormComponent implements OnChanges {
     return Math.max(0, this.filteredActivites.length - 120);
   }
 
-  get attributGroups(): AttributGroup[] {
+  get filteredQualificatifGroups(): QualificatifGroup[] {
     const ref = this.store.referentiel();
     if (!ref) return [];
 
-    const groups: AttributGroup[] = [];
-    const transMap: Record<string, AttributOption[]> = {};
-    for (const a of ref.attributs_transversaux) {
+    const q = this.qualificatifSearch.trim().toLowerCase();
+    const groups: QualificatifGroup[] = [];
+
+    const transMap: Record<string, QualificatifOption[]> = {};
+    for (const a of ref.attributs_transversaux || []) {
+      if (q) {
+        const hay = `${a.code} ${a.attribut} ${a.valeur} ${a.description || ''} transversal`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
       (transMap[a.attribut] ??= []).push({ ...a, type: 'transversal' });
     }
     for (const [k, items] of Object.entries(transMap)) {
@@ -344,20 +382,25 @@ export class DispositionFormComponent implements OnChanges {
     }
 
     const selectedActs = this.selectedActiviteCodes;
-    const pratMap: Record<string, AttributOption[]> = {};
-    for (const p of ref.pratiques_associees) {
+    const pratMap: Record<string, QualificatifOption[]> = {};
+    for (const p of ref.pratiques_associees || []) {
       const matchBranch =
         this.showAllPratiques ||
+        Boolean(q) ||
+        this.isPorteeSelected('Qualificatif', p.code) ||
         selectedActs.some(
           (c) =>
             c === p.branche ||
             c.startsWith(p.branche + '.') ||
             p.branche.startsWith(c + '.'),
         );
-      if (matchBranch) {
-        const key = `${p.branche_label} — ${p.attribut}`;
-        (pratMap[key] ??= []).push({ ...p, type: 'pratique' });
+      if (!matchBranch) continue;
+      if (q) {
+        const hay = `${p.code} ${p.attribut} ${p.valeur} ${p.branche} ${p.branche_label} pratique`.toLowerCase();
+        if (!hay.includes(q)) continue;
       }
+      const key = `${p.branche_label} — ${p.attribut}`;
+      (pratMap[key] ??= []).push({ ...p, type: 'pratique' });
     }
     for (const [k, items] of Object.entries(pratMap)) {
       groups.push({ title: `Pratique · ${k}`, items });
@@ -446,8 +489,13 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   isPorteeSelected(type: TypePortee, code: string): boolean {
-    const normCode = type === 'Texte' ? '' : code;
-    return this.selectedPortees.some((p) => p.type_portee === type && p.code_portee === normCode);
+    return this.selectedPortees.some((p) => p.type_portee === type && p.code_portee === code);
+  }
+
+  private qualificatifAttributName(code: string): string {
+    const ref = this.store.qualificatifsByCode()[code];
+    if (ref?.attribut) return ref.attribut;
+    return this.legacyAttrByCode[code]?.attribut || '';
   }
 
   private normalizePorteesConnectors(
@@ -455,53 +503,68 @@ export class DispositionFormComponent implements OnChanges {
   ): DispositionPorteeSelection[] {
     return list.map((p, idx) => ({
       ...p,
-      connecteur: idx === 0 ? null : this.store.effectiveConnector(p.connecteur, 'OU'),
-    }));
-  }
-
-  private normalizeAttrsConnectors(list: DispositionAttribut[]): DispositionAttribut[] {
-    return list.map((a, idx) => ({
-      ...a,
-      connecteur: idx === 0 ? null : this.store.effectiveConnector(a.connecteur, 'ET'),
+      connecteur:
+        idx === 0
+          ? null
+          : this.store.effectiveConnector(
+              p.connecteur,
+              p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
+            ),
     }));
   }
 
   porteeConnector(p: DispositionPorteeSelection): LogicalConnector {
-    return this.store.effectiveConnector(p.connecteur, 'OU');
+    return this.store.effectiveConnector(
+      p.connecteur,
+      p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
+    );
   }
 
-  attrConnector(a: DispositionAttribut): LogicalConnector {
-    return this.store.effectiveConnector(a.connecteur, 'ET');
+  porteeDisplayLabel(p: DispositionPorteeSelection): string {
+    return this.store.porteeLabel(
+      p.type_portee,
+      p.code_portee,
+      Object.values(this.legacyAttrByCode),
+    );
   }
 
   togglePortee(type: TypePortee, code: string, checked: boolean): void {
-    const normCode = type === 'Texte' ? '' : code;
     if (checked) {
-      if (!this.isPorteeSelected(type, normCode)) {
+      if (!this.isPorteeSelected(type, code)) {
+        const prev = this.selectedPortees[this.selectedPortees.length - 1];
+        let defaultConn: LogicalConnector | null = null;
+        if (prev) {
+          if (type === 'Qualificatif') {
+            if (prev.type_portee === 'Qualificatif') {
+              const prevAttr = this.qualificatifAttributName(prev.code_portee);
+              const curAttr = this.qualificatifAttributName(code);
+              defaultConn = prevAttr && curAttr && prevAttr === curAttr ? 'OU' : 'ET';
+            } else {
+              defaultConn = 'ET';
+            }
+          } else {
+            defaultConn = 'OU';
+          }
+        }
         this.selectedPortees = this.normalizePorteesConnectors([
           ...this.selectedPortees,
           {
             type_portee: type,
-            code_portee: normCode,
-            connecteur: this.selectedPortees.length === 0 ? null : 'OU',
+            code_portee: code,
+            connecteur: defaultConn,
           },
         ]);
       }
     } else {
       this.selectedPortees = this.normalizePorteesConnectors(
-        this.selectedPortees.filter(
-          (p) => !(p.type_portee === type && p.code_portee === normCode),
-        ),
+        this.selectedPortees.filter((p) => !(p.type_portee === type && p.code_portee === code)),
       );
     }
   }
 
   removePortee(type: TypePortee, code: string): void {
-    const normCode = type === 'Texte' ? '' : code;
     this.selectedPortees = this.normalizePorteesConnectors(
-      this.selectedPortees.filter(
-        (p) => !(p.type_portee === type && p.code_portee === normCode),
-      ),
+      this.selectedPortees.filter((p) => !(p.type_portee === type && p.code_portee === code)),
     );
   }
 
@@ -533,55 +596,22 @@ export class DispositionFormComponent implements OnChanges {
     }
   }
 
-  isAttrSelected(code: string): boolean {
-    return this.selectedAttrs.some((a) => a.code === code);
-  }
-
-  toggleAttr(opt: AttributOption): void {
-    if (this.isAttrSelected(opt.code)) {
-      this.selectedAttrs = this.normalizeAttrsConnectors(
-        this.selectedAttrs.filter((a) => a.code !== opt.code),
-      );
-    } else {
-      const prev = this.selectedAttrs[this.selectedAttrs.length - 1];
-      const defaultConn: LogicalConnector | null = !prev
-        ? null
-        : prev.attribut === opt.attribut
-          ? 'OU'
-          : 'ET';
-      this.selectedAttrs = this.normalizeAttrsConnectors([
-        ...this.selectedAttrs,
-        {
-          attribut: opt.attribut,
-          code: opt.code,
-          valeur: opt.valeur,
-          type: opt.type,
-          connecteur: defaultConn,
-        },
-      ]);
-    }
-  }
-
-  removeAttr(code: string): void {
-    this.selectedAttrs = this.normalizeAttrsConnectors(
-      this.selectedAttrs.filter((a) => a.code !== code),
-    );
-  }
-
-  toggleAttrConnector(index: number): void {
-    if (index <= 0 || index >= this.selectedAttrs.length) return;
-    const current = this.attrConnector(this.selectedAttrs[index]);
-    const next: LogicalConnector = current === 'ET' ? 'OU' : 'ET';
-    this.selectedAttrs = this.selectedAttrs.map((a, idx) =>
-      idx === index ? { ...a, connecteur: next } : a,
-    );
-  }
-
-  setAllAttrsConnector(conn: LogicalConnector): void {
-    this.selectedAttrs = this.selectedAttrs.map((a, idx) => ({
-      ...a,
-      connecteur: idx === 0 ? null : conn,
-    }));
+  private buildAttributsFromPortees(
+    portees: DispositionPorteeSelection[],
+  ): DispositionAttribut[] {
+    const byCode = this.store.qualificatifsByCode();
+    const qualifs = portees.filter((p) => p.type_portee === 'Qualificatif');
+    return qualifs.map((p, idx) => {
+      const ref = byCode[p.code_portee];
+      const legacy = this.legacyAttrByCode[p.code_portee];
+      return {
+        attribut: ref?.attribut || legacy?.attribut || 'Qualificatif',
+        code: p.code_portee,
+        valeur: ref?.valeur || legacy?.valeur || p.code_portee,
+        type: ref?.type || legacy?.type || 'transversal',
+        connecteur: idx === 0 ? null : this.porteeConnector(p),
+      };
+    });
   }
 
   async onSubmit(): Promise<void> {
@@ -593,7 +623,7 @@ export class DispositionFormComponent implements OnChanges {
 
     if (!this.selectedPortees.length) {
       this.ui.showToast(
-        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou texte général).',
+        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).',
         true,
       );
       return;
@@ -605,18 +635,20 @@ export class DispositionFormComponent implements OnChanges {
 
     const normalizedPortees = this.normalizePorteesConnectors(this.selectedPortees).map((p) => ({
       type_portee: p.type_portee,
-      code_portee: p.type_portee === 'Texte' ? '' : p.code_portee,
+      code_portee: p.code_portee,
       connecteur: p.connecteur ?? null,
     }));
-    const normalizedAttrs = this.normalizeAttrsConnectors(this.selectedAttrs);
+    const normalizedAttrs = this.buildAttributsFromPortees(normalizedPortees);
     const first = normalizedPortees[0];
     const payload: DispositionPayload = {
       id_texte: Number(this.idTexte),
-      type_portee: first.type_portee,
-      code_portee: first.type_portee === 'Texte' ? '' : first.code_portee,
-      codes_portee: normalizedPortees
-        .filter((p) => p.type_portee === first.type_portee)
-        .map((p) => (p.type_portee === 'Texte' ? '' : p.code_portee)),
+      type_portee: first ? first.type_portee : '',
+      code_portee: first ? first.code_portee : '',
+      codes_portee: first
+        ? normalizedPortees
+            .filter((p) => p.type_portee === first.type_portee)
+            .map((p) => p.code_portee)
+        : [],
       portees: normalizedPortees,
       regime: this.regime,
       attributs: normalizedAttrs,
@@ -658,20 +690,7 @@ export class DispositionFormComponent implements OnChanges {
         }
       }
 
-      let goToOverview = false;
-      if (this.scopedTexteId !== null) {
-        goToOverview = await this.ui.confirm({
-          title: this.context.disposition
-            ? 'Disposition mise à jour — Étape suivante'
-            : 'Disposition enregistrée — Étape suivante',
-          message:
-            'La disposition a bien été enregistrée. Souhaitez-vous valider les dispositions et passer à la synthèse finale du texte ?',
-          confirmLabel: 'Passer à la synthèse',
-          cancelLabel: 'Continuer sur les dispositions',
-          danger: false,
-        });
-      }
-      this.saved.emit({ clearSelection, goToOverview });
+      this.saved.emit({ clearSelection });
     } catch (err) {
       this.ui.showToast(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.', true);
     } finally {

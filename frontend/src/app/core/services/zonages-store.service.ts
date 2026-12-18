@@ -6,6 +6,7 @@ import {
   CicadaPlan,
   CicadaSite,
   Disposition,
+  DispositionAttribut,
   DispositionPorteeSelection,
   IntegrationStatusFilter,
   LogicalConnector,
@@ -13,6 +14,7 @@ import {
   ModuleContext,
   ModuleViewMode,
   PendingRoleRequestItem,
+  QualificatifRef,
   ReferentielPayload,
   RequestableOrganismeItem,
   RequestableSiteItem,
@@ -169,6 +171,19 @@ export class ZonagesStoreService {
     const map: Record<string, ActiviteZpf> = {};
     for (const a of ref.activites_zpf) {
       map[a.code] = a;
+    }
+    return map;
+  });
+
+  readonly qualificatifsByCode = computed<Record<string, QualificatifRef>>(() => {
+    const ref = this.referentiel();
+    if (!ref) return {};
+    const map: Record<string, QualificatifRef> = {};
+    for (const a of ref.attributs_transversaux || []) {
+      map[a.code] = { ...a, type: 'transversal' };
+    }
+    for (const p of ref.pratiques_associees || []) {
+      map[p.code] = { ...p, type: 'pratique' };
     }
     return map;
   });
@@ -527,7 +542,7 @@ export class ZonagesStoreService {
     const ok = await this.ui.confirm({
       title: "Valider l'intégration du texte",
       message,
-      confirmLabel: "Valider l'intégration",
+      confirmLabel: "Valider l'intégration du texte",
       danger: false,
     });
     if (!ok) return false;
@@ -615,11 +630,26 @@ export class ZonagesStoreService {
     this.openRoleRequestModal();
   }
 
-  porteeLabel(typePortee: TypePortee | string, codePortee: string): string {
+  porteeLabel(
+    typePortee: TypePortee | string,
+    codePortee: string,
+    attributs?: DispositionAttribut[],
+  ): string {
     if (typePortee === 'Texte') return 'Texte général';
     if (typePortee === 'Activité') {
       const act = this.zpfByCode()[codePortee];
       return act ? act.libelle : codePortee;
+    }
+    if (typePortee === 'Qualificatif') {
+      const q = this.qualificatifsByCode()[codePortee];
+      if (q) {
+        return q.attribut ? `${q.attribut} : ${q.valeur}` : q.valeur;
+      }
+      const attr = (attributs || []).find((a) => a.code === codePortee);
+      if (attr) {
+        return attr.attribut ? `${attr.attribut} : ${attr.valeur}` : attr.valeur;
+      }
+      return codePortee;
     }
     return codePortee;
   }
@@ -639,32 +669,67 @@ export class ZonagesStoreService {
     if (Array.isArray(d.portees) && d.portees.length > 0) {
       return d.portees.map((p, idx) => ({
         type_portee: p.type_portee,
-        code_portee: p.type_portee === 'Texte' ? '' : p.code_portee,
-        connecteur: idx === 0 ? null : this.effectiveConnector(p.connecteur, 'OU'),
+        code_portee: (p.type_portee as string) === 'Texte' ? '' : p.code_portee,
+        connecteur:
+          idx === 0
+            ? null
+            : this.effectiveConnector(
+                p.connecteur,
+                p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
+              ),
       }));
     }
     if (!d.type_portee) return [];
     return [
       {
         type_portee: d.type_portee,
-        code_portee: d.type_portee === 'Texte' ? '' : d.code_portee,
+        code_portee: (d.type_portee as string) === 'Texte' ? '' : d.code_portee,
         connecteur: null,
       },
     ];
   }
 
+  unlistedAttributs(
+    d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+      attributs?: DispositionAttribut[];
+    },
+  ): DispositionAttribut[] {
+    const attrs = d.attributs || [];
+    if (!attrs.length) return [];
+    const listedCodes = new Set(
+      this.dispositionPortees(d)
+        .filter((p) => p.type_portee === 'Qualificatif')
+        .map((p) => p.code_portee),
+    );
+    if (!listedCodes.size) return attrs;
+    return attrs.filter((a) => !listedCodes.has(a.code));
+  }
+
   dispositionPorteeSummary(
-    d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'>,
+    d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+      attributs?: DispositionAttribut[];
+    },
   ): string {
     const portees = this.dispositionPortees(d);
     if (!portees.length) {
-      return this.porteeLabel(d.type_portee, d.code_portee);
+      const attrs = d.attributs || [];
+      if (attrs.length > 0) {
+        return attrs
+          .map((a, idx) => {
+            const lbl = a.attribut ? `${a.attribut} : ${a.valeur}` : a.valeur;
+            if (idx === 0) return lbl;
+            return `${this.effectiveConnector(a.connecteur, 'ET')} ${lbl}`;
+          })
+          .join(' ');
+      }
+      return this.porteeLabel(d.type_portee, d.code_portee, d.attributs) || 'Sans portée';
     }
     return portees
       .map((p, idx) => {
-        const lbl = this.porteeLabel(p.type_portee, p.code_portee);
+        const lbl = this.porteeLabel(p.type_portee, p.code_portee, d.attributs);
         if (idx === 0) return lbl;
-        return `${this.effectiveConnector(p.connecteur, 'OU')} ${lbl}`;
+        const fallback: LogicalConnector = p.type_portee === 'Qualificatif' ? 'ET' : 'OU';
+        return `${this.effectiveConnector(p.connecteur, fallback)} ${lbl}`;
       })
       .join(' ');
   }

@@ -28,6 +28,7 @@ from apps.core.http_utils import (
 )
 from apps.referentiel import (
     ACTIVITES_BY_CODE,
+    QUALIFICATIFS_BY_CODE,
     export_cicada_referentiel_csv,
     get_referentiel_payload,
     list_cicada_referentiels,
@@ -1653,8 +1654,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 tp = clean_str(item.get('type_portee'), 50)
                 if tp not in VALID_TYPES_PORTEE:
                     return [], f'Type de portée invalide : {tp or "(vide)"}.'
-                cp = '' if tp == 'Texte' else clean_str(item.get('code_portee'), 250)
-                if tp != 'Texte' and not cp:
+                cp = clean_str(item.get('code_portee'), 250)
+                if not cp:
                     continue
                 raw_conn = item.get('connecteur')
                 norm_conn: str | None = None
@@ -1666,26 +1667,24 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 pair = (tp, cp)
                 if pair not in seen_portees:
                     seen_portees.add(pair)
+                    default_conn = 'ET' if tp == 'Qualificatif' else 'OU'
                     portees.append({
                         'type_portee': tp,
                         'code_portee': cp,
-                        'connecteur': None if len(portees) == 0 else (norm_conn or 'OU'),
+                        'connecteur': None if len(portees) == 0 else (norm_conn or default_conn),
                     })
         else:
             type_portee = clean_str(data.get('type_portee'), 50)
-            if not type_portee:
-                return [], 'Les champs texte, type de portée et régime réglementaire sont obligatoires.'
-            if type_portee not in VALID_TYPES_PORTEE:
-                return [], f'Type de portée invalide : {type_portee}.'
-            if type_portee == 'Texte':
-                portees = [{'type_portee': 'Texte', 'code_portee': '', 'connecteur': None}]
-            else:
+            if type_portee:
+                if type_portee not in VALID_TYPES_PORTEE:
+                    return [], f'Type de portée invalide : {type_portee}.'
                 codes_portee_raw = data.get('codes_portee')
                 if isinstance(codes_portee_raw, list) and codes_portee_raw:
                     raw_codes = [clean_str(c, 250) for c in codes_portee_raw if clean_str(c, 250)]
                 else:
                     single = clean_str(data.get('code_portee'), 250)
                     raw_codes = [single] if single else []
+                default_conn = 'ET' if type_portee == 'Qualificatif' else 'OU'
                 for cp in raw_codes:
                     pair = (type_portee, cp)
                     if pair not in seen_portees:
@@ -1693,11 +1692,9 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         portees.append({
                             'type_portee': type_portee,
                             'code_portee': cp,
-                            'connecteur': None if len(portees) == 0 else 'OU',
+                            'connecteur': None if len(portees) == 0 else default_conn,
                         })
 
-        if not portees:
-            return [], 'Sélectionnez au moins une portée (activité ZPF, thème transversal ou texte général).'
         return portees, None
 
     @staticmethod
@@ -1736,13 +1733,74 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             })
         return attributs, None
 
+    @staticmethod
+    def _sync_qualificatif_attributs(
+        portees: list[dict[str, Any]],
+        attributs: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        qualif_portees = [p for p in portees if p.get('type_portee') == 'Qualificatif']
+        if not qualif_portees:
+            return attributs
+
+        attrs_by_code = {a['code']: a for a in attributs if a.get('code')}
+        synced: list[dict[str, Any]] = []
+        seen_codes: set[str] = set()
+        for qp in qualif_portees:
+            code = qp['code_portee']
+            if code in seen_codes:
+                continue
+            seen_codes.add(code)
+            existing = attrs_by_code.get(code)
+            ref = QUALIFICATIFS_BY_CODE.get(code)
+            conn = None if len(synced) == 0 else (
+                (existing.get('connecteur') if existing else None)
+                or qp.get('connecteur')
+                or 'ET'
+            )
+            if existing:
+                synced.append({
+                    'attribut': existing['attribut'],
+                    'code': code,
+                    'valeur': existing['valeur'],
+                    'type': existing['type'],
+                    'connecteur': conn,
+                })
+            elif ref:
+                synced.append({
+                    'attribut': ref['attribut'],
+                    'code': code,
+                    'valeur': ref['valeur'],
+                    'type': ref['type'],
+                    'connecteur': conn,
+                })
+            else:
+                synced.append({
+                    'attribut': 'Qualificatif',
+                    'code': code,
+                    'valeur': code,
+                    'type': 'transversal',
+                    'connecteur': conn,
+                })
+
+        for a in attributs:
+            code = a.get('code', '')
+            if code and code in seen_codes:
+                continue
+            if code:
+                seen_codes.add(code)
+            synced.append({
+                **a,
+                'connecteur': None if len(synced) == 0 else (a.get('connecteur') or 'ET'),
+            })
+        return synced
+
     def _create_dispositions(self, data: dict[str, Any], user: dict[str, Any]) -> None:
         id_texte = clean_int_or_none(data.get('id_texte'))
         regime = clean_str(data.get('regime'), 150)
         verbatim = clean_str(data.get('verbatim'), 5000)
         if id_texte is None or not regime:
             self._send_json(
-                {'detail': 'Les champs texte, portée, régime réglementaire et verbatim sont obligatoires.'},
+                {'detail': 'Les champs texte et régime réglementaire sont obligatoires.'},
                 code=400,
             )
             return
@@ -1763,6 +1821,19 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'detail': attrs_err}, code=400)
             return
 
+        attributs = self._sync_qualificatif_attributs(portees, attributs)
+
+        if not portees and not attributs:
+            self._send_json(
+                {
+                    'detail': (
+                        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).'
+                    )
+                },
+                code=400,
+            )
+            return
+
         parent_ids_raw = data.get('parent_ids')
         if isinstance(parent_ids_raw, list) and parent_ids_raw:
             parent_ids: list[int | None] = parse_int_list(parent_ids_raw)
@@ -1770,8 +1841,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             parent_ids = [clean_int_or_none(data.get('id_disposition_parente'))]
 
         zone_ids = parse_int_list(data.get('zone_ids'))
-        primary_tp = portees[0]['type_portee']
-        primary_cp = portees[0]['code_portee']
+        primary_tp = portees[0]['type_portee'] if portees else ''
+        primary_cp = portees[0]['code_portee'] if portees else ''
         portees_json = json.dumps(portees, ensure_ascii=False)
         attributs_json = json.dumps(attributs, ensure_ascii=False)
 
@@ -1824,7 +1895,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         regime = clean_str(data.get('regime'), 150)
         verbatim = clean_str(data.get('verbatim'), 5000)
         if not regime:
-            self._send_json({'detail': 'Type de portée, régime et verbatim obligatoires.'}, code=400)
+            self._send_json({'detail': 'Le régime réglementaire est obligatoire.'}, code=400)
             return
         if not verbatim:
             self._send_json(
@@ -1843,13 +1914,26 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'detail': attrs_err}, code=400)
             return
 
+        attributs = self._sync_qualificatif_attributs(portees, attributs)
+
+        if not portees and not attributs:
+            self._send_json(
+                {
+                    'detail': (
+                        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).'
+                    )
+                },
+                code=400,
+            )
+            return
+
         parent_id = clean_int_or_none(data.get('id_disposition_parente'))
         if parent_id == did:
             self._send_json({'detail': 'Une disposition ne peut pas être sa propre parente.'}, code=400)
             return
 
-        primary_tp = portees[0]['type_portee']
-        primary_cp = portees[0]['code_portee']
+        primary_tp = portees[0]['type_portee'] if portees else ''
+        primary_cp = portees[0]['code_portee'] if portees else ''
         portees_json = json.dumps(portees, ensure_ascii=False)
         attributs_json = json.dumps(attributs, ensure_ascii=False)
 

@@ -17,6 +17,7 @@ import { UiService } from '../../../core/services/ui.service';
 import { ZONE_COLORS, ZonagesStoreService } from '../../../core/services/zonages-store.service';
 import { PorteesDisplayComponent } from '../../../shared/components/disposition-logic/portees-display.component';
 import { TagBadgeComponent } from '../../../shared/components/tag-badge/tag-badge.component';
+import { TexteLifecycleTimelineComponent } from '../../../shared/components/texte-lifecycle-timeline/texte-lifecycle-timeline.component';
 import { attachBaseLayers, escapeHtml, getLeaflet } from '../../../shared/map-layers';
 import { DispositionsTabComponent } from '../../dispositions/dispositions-tab.component';
 import { ZonesTabComponent } from '../../zones/zones-tab.component';
@@ -35,6 +36,7 @@ interface SyntheseDispositionGroup {
   imports: [
     TagBadgeComponent,
     PorteesDisplayComponent,
+    TexteLifecycleTimelineComponent,
     TexteSidebarComponent,
     TexteExportsComponent,
     TexteFormComponent,
@@ -63,11 +65,6 @@ export class TexteDetailComponent implements OnDestroy {
   readonly texte = computed<Texte | null>(() => this.store.selectedTexte());
 
   readonly isLocked = computed<boolean>(() => this.store.isTexteLocked(this.texte()));
-
-  readonly hasTexteFilled = computed<boolean>(() => {
-    const t = this.texte();
-    return Boolean((t?.nom_reglementation || '').trim() && (t?.titre_texte || '').trim());
-  });
 
   readonly canValidate = computed<boolean>(() => this.store.canValidateTexte(this.texte()));
 
@@ -147,7 +144,7 @@ export class TexteDetailComponent implements OnDestroy {
       case 'dispositions':
         return 'Dispositions & Exceptions';
       case 'edit-texte':
-        return 'Paramétrage du texte';
+        return 'Modification du texte';
       case 'exports':
         return 'Exports';
       default:

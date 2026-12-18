@@ -93,10 +93,6 @@ export class DispositionsTabComponent {
     return all.filter((z) => (z.texte_ids || []).includes(scoped));
   });
 
-  readonly pendingValidationTextes = computed<Texte[]>(() =>
-    this.store.editableTextes().filter((t) => !t.date_validation),
-  );
-
   readonly dispositionsById = computed<Record<number, Disposition>>(() => {
     const map: Record<number, Disposition> = {};
     for (const d of this.store.dispositions()) {
@@ -168,7 +164,11 @@ export class DispositionsTabComponent {
     const matches = (d: Disposition): boolean => {
       if (tid && d.id_texte !== Number(tid)) return false;
       if (zid && !(d.zone_ids || []).includes(Number(zid))) return false;
-      if (tp && !this.store.dispositionPortees(d).some((p) => p.type_portee === tp)) return false;
+      if (tp) {
+        const matchPortee = this.store.dispositionPortees(d).some((p) => p.type_portee === tp);
+        const matchLegacyQualif = tp === 'Qualificatif' && (d.attributs || []).length > 0;
+        if (!matchPortee && !matchLegacyQualif) return false;
+      }
       if (reg && d.regime !== reg) return false;
       if (q) {
         const porteesCodes = this.store
@@ -340,7 +340,7 @@ export class DispositionsTabComponent {
     }
   }
 
-  async onFormSaved(ev: { clearSelection: boolean; goToOverview?: boolean }): Promise<void> {
+  async onFormSaved(ev: { clearSelection: boolean }): Promise<void> {
     const ctx = this.formContext();
     if (ev.clearSelection) {
       this.selectedParentIds.set([]);
@@ -352,28 +352,6 @@ export class DispositionsTabComponent {
     }
     this.closeForm();
     await this.store.refreshAllData();
-    if (ev.goToOverview && this.scopedTexteIdSig() !== null) {
-      this.store.switchTexteSection('overview');
-    }
-  }
-
-  async validateDispositionsAndContinue(): Promise<void> {
-    const t = this.activeTexte();
-    const nbDisps = this.totalScopedDispositionsCount();
-    const warning =
-      nbDisps === 0
-        ? " Attention : aucune disposition n'est encore saisie pour ce texte."
-        : ` (${nbDisps} disposition${nbDisps > 1 ? 's' : ''} saisie${nbDisps > 1 ? 's' : ''}).`;
-    const ok = await this.ui.confirm({
-      title: 'Valider les dispositions réglementaires',
-      message:
-        `Confirmez-vous la validation des dispositions${t ? ` du texte « ${t.nom_reglementation} »` : ''}${warning} pour passer à la synthèse et validation finale ?`,
-      confirmLabel: 'Valider et passer à la synthèse',
-      cancelLabel: 'Rester sur les dispositions',
-      danger: false,
-    });
-    if (!ok) return;
-    this.store.switchTexteSection('overview');
   }
 
   async deleteDisposition(disp: Disposition): Promise<void> {

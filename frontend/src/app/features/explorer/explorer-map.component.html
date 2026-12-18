@@ -587,9 +587,10 @@
                         </div>
                       }
 
-                      @if (d.attributs.length > 0) {
+                      @let matchExtraAttrs = store.unlistedAttributs(d);
+                      @if (matchExtraAttrs.length > 0) {
                         <div class="explorer-disp-card__tags">
-                          <app-attributs-display [attributs]="d.attributs" [compact]="true" />
+                          <app-attributs-display [attributs]="matchExtraAttrs" [compact]="true" />
                         </div>
                       }
 
@@ -651,9 +652,10 @@
                         <div class="explorer-disp-card__portee">
                           <app-portees-display [disposition]="d" [compact]="true" />
                         </div>
-                        @if (d.attributs.length > 0) {
+                        @let allExtraAttrs = store.unlistedAttributs(d);
+                        @if (allExtraAttrs.length > 0) {
                           <div class="explorer-disp-card__tags">
-                            <app-attributs-display [attributs]="d.attributs" [compact]="true" />
+                            <app-attributs-display [attributs]="allExtraAttrs" [compact]="true" />
                           </div>
                         }
                         @if (d.condition_temporelle || d.condition_quantitative || d.condition_autre) {
@@ -684,9 +686,10 @@
                                 <div class="explorer-disp-card__portee">
                                   <app-portees-display [disposition]="kid" [compact]="true" />
                                 </div>
-                                @if (kid.attributs.length > 0) {
+                                @let kidExtraAttrs = store.unlistedAttributs(kid);
+                                @if (kidExtraAttrs.length > 0) {
                                   <div class="explorer-disp-card__tags">
-                                    <app-attributs-display [attributs]="kid.attributs" [compact]="true" />
+                                    <app-attributs-display [attributs]="kidExtraAttrs" [compact]="true" />
                                   </div>
                                 }
                                 @if (kid.condition_temporelle || kid.condition_autre) {

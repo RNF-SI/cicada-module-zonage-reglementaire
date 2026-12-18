@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     import psycopg
 
 from apps.core.db import now_iso
-from apps.referentiel import ACTIVITES_BY_CODE
+from apps.referentiel import ACTIVITES_BY_CODE, QUALIFICATIFS_BY_CODE
 from config import settings
 
 from . import docx_writer, repository
@@ -48,6 +48,9 @@ def _portee_item_label(item: dict[str, Any]) -> str:
         return 'Texte général'
     if tp == 'Activité' and cp in ACTIVITES_BY_CODE:
         return ACTIVITES_BY_CODE[cp]['libelle']
+    if tp == 'Qualificatif' and cp in QUALIFICATIFS_BY_CODE:
+        q = QUALIFICATIFS_BY_CODE[cp]
+        return f"{q['attribut']} : {q['valeur']}"
     return cp
 
 
@@ -555,9 +558,10 @@ def build_fiche_docx_export_bytes(
                     )
                     if c
                 ]
+                portee_txt = _portee_label(d) or '—'
                 portee_runs = [
                     (
-                        ('↳ ' if is_exc else '') + _portee_label(d),
+                        ('↳ ' if is_exc else '') + portee_txt,
                         True,
                         False,
                         8.5,
@@ -605,10 +609,11 @@ def build_fiche_docx_export_bytes(
         unlinked_rows = []
         for idx, d in enumerate(unlinked_disps):
             regime = str(d.get('regime') or '—')
+            portee_txt = _portee_label(d) or _format_attributs_text(d.get('attributs', []), include_code=False) or '—'
             unlinked_rows.append((
                 [
                     [(str(d.get('article') or '—'), False, False, 8.5, docx_writer.TEXT_HEX)],
-                    [(_portee_label(d), True, False, 8.5, docx_writer.TEXT_HEX)],
+                    [(portee_txt, True, False, 8.5, docx_writer.TEXT_HEX)],
                     [(regime, True, False, 8.5, _regime_color_hex(regime))],
                     [(str(d.get('verbatim') or '—'), False, False, 8.0, docx_writer.GRAY_HEX)],
                 ],

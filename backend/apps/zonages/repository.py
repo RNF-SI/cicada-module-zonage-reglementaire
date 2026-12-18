@@ -15,7 +15,8 @@ from apps.core import access
 from apps.core.db import iso_dt
 from apps.core.http_utils import clean_int_or_none, clean_str
 
-VALID_TYPES_PORTEE = frozenset({'Activité', 'Thème', 'Texte'})
+VALID_TYPES_PORTEE = frozenset({'Activité', 'Thème', 'Qualificatif'})
+READ_TYPES_PORTEE = VALID_TYPES_PORTEE | frozenset({'Texte'})
 VALID_CONNECTORS = frozenset({'ET', 'OU'})
 
 
@@ -46,7 +47,7 @@ def normalize_portees(
         if not isinstance(item, dict):
             continue
         tp = clean_str(item.get('type_portee'), 50)
-        if tp not in VALID_TYPES_PORTEE:
+        if tp not in READ_TYPES_PORTEE:
             continue
         cp = '' if tp == 'Texte' else clean_str(item.get('code_portee'), 250)
         if tp != 'Texte' and not cp:
@@ -55,7 +56,8 @@ def normalize_portees(
         if pair in seen:
             continue
         seen.add(pair)
-        conn_val = None if len(result) == 0 else normalize_connector(item.get('connecteur'), default='OU')
+        default_conn = 'ET' if tp == 'Qualificatif' else 'OU'
+        conn_val = None if len(result) == 0 else normalize_connector(item.get('connecteur'), default=default_conn)
         result.append({
             'type_portee': tp,
             'code_portee': cp,
@@ -64,7 +66,7 @@ def normalize_portees(
 
     if not result:
         fb_tp = clean_str(fallback_type, 50)
-        if fb_tp in VALID_TYPES_PORTEE:
+        if fb_tp in READ_TYPES_PORTEE:
             fb_cp = '' if fb_tp == 'Texte' else clean_str(fallback_code, 250)
             if fb_tp == 'Texte' or fb_cp:
                 result.append({
@@ -398,6 +400,9 @@ def serialize_disposition(
     if d['portees']:
         d['type_portee'] = d['portees'][0]['type_portee']
         d['code_portee'] = d['portees'][0]['code_portee']
+    else:
+        d['type_portee'] = ''
+        d['code_portee'] = ''
     d['attributs'] = normalize_attributs(d.get('attributs'))
     z_rows = conn.execute(
         """
@@ -451,12 +456,21 @@ def list_dispositions(
         wheres.append('d.id_texte = %s')
         params.append(id_texte)
     if type_portee:
-        wheres.append(
-            "(d.type_portee = %s OR EXISTS ("
-            "SELECT 1 FROM jsonb_array_elements(COALESCE(d.portees, '[]'::jsonb)) elem "
-            "WHERE elem->>'type_portee' = %s))"
-        )
-        params.extend([type_portee, type_portee])
+        if type_portee == 'Qualificatif':
+            wheres.append(
+                "(d.type_portee = %s OR EXISTS ("
+                "SELECT 1 FROM jsonb_array_elements(COALESCE(d.portees, '[]'::jsonb)) elem "
+                "WHERE elem->>'type_portee' = %s) "
+                "OR jsonb_array_length(COALESCE(d.attributs, '[]'::jsonb)) > 0)"
+            )
+            params.extend([type_portee, type_portee])
+        else:
+            wheres.append(
+                "(d.type_portee = %s OR EXISTS ("
+                "SELECT 1 FROM jsonb_array_elements(COALESCE(d.portees, '[]'::jsonb)) elem "
+                "WHERE elem->>'type_portee' = %s))"
+            )
+            params.extend([type_portee, type_portee])
     if regime:
         wheres.append('d.regime = %s')
         params.append(regime)
@@ -556,6 +570,9 @@ def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> 
         if d['portees']:
             d['type_portee'] = d['portees'][0]['type_portee']
             d['code_portee'] = d['portees'][0]['code_portee']
+        else:
+            d['type_portee'] = ''
+            d['code_portee'] = ''
         d['attributs'] = normalize_attributs(d.get('attributs'))
         d['created_at'] = iso_dt(d.get('created_at'))
         d['updated_at'] = iso_dt(d.get('updated_at'))

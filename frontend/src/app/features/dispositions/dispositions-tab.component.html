@@ -33,12 +33,11 @@
           </button>
           <button
             type="button"
-            class="btn btn-terra btn-sm"
-            (click)="validateDispositionsAndContinue()"
+            class="btn btn-secondary btn-sm"
+            (click)="store.switchTexteSection('overview')"
           >
-            <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-            <span>Valider les dispositions et voir la synthèse</span>
-            <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+            <i class="fi fi-rr-comment-info" aria-hidden="true"></i>
+            <span>Vue d'ensemble</span>
           </button>
         } @else {
           <button
@@ -167,9 +166,10 @@
           </div>
         }
 
-        @if (focused.attributs.length > 0) {
+        @let focusedExtraAttrs = store.unlistedAttributs(focused);
+        @if (focusedExtraAttrs.length > 0) {
           <div class="disp-attributs">
-            <app-attributs-display [attributs]="focused.attributs" />
+            <app-attributs-display [attributs]="focusedExtraAttrs" />
           </div>
         }
 
@@ -239,9 +239,10 @@
               </div>
             }
 
-            @if (parent.attributs.length > 0) {
+            @let parentExtraAttrs = store.unlistedAttributs(parent);
+            @if (parentExtraAttrs.length > 0) {
               <div class="disp-attributs">
-                <app-attributs-display [attributs]="parent.attributs" />
+                <app-attributs-display [attributs]="parentExtraAttrs" />
               </div>
             }
 
@@ -325,9 +326,10 @@
                         </div>
                       }
 
-                      @if (sib.attributs.length > 0) {
+                      @let sibExtraAttrs = store.unlistedAttributs(sib);
+                      @if (sibExtraAttrs.length > 0) {
                         <div class="disp-attributs">
-                          <app-attributs-display [attributs]="sib.attributs" />
+                          <app-attributs-display [attributs]="sibExtraAttrs" />
                         </div>
                       }
 
@@ -428,9 +430,10 @@
                     </div>
                   }
 
-                  @if (k.attributs.length > 0) {
+                  @let kExtraAttrs = store.unlistedAttributs(k);
+                  @if (kExtraAttrs.length > 0) {
                     <div class="disp-attributs">
-                      <app-attributs-display [attributs]="k.attributs" />
+                      <app-attributs-display [attributs]="kExtraAttrs" />
                     </div>
                   }
 
@@ -553,7 +556,7 @@
         <option value="">Toutes les portées</option>
         <option value="Activité">Activité (ZPF)</option>
         <option value="Thème">Thème transversal</option>
-        <option value="Texte">Texte général</option>
+        <option value="Qualificatif">Qualificatif</option>
       </select>
 
       <select
@@ -643,9 +646,10 @@
                 </div>
               }
 
-              @if (d.attributs.length > 0) {
+              @let dExtraAttrs = store.unlistedAttributs(d);
+              @if (dExtraAttrs.length > 0) {
                 <div class="disp-attributs">
-                  <app-attributs-display [attributs]="d.attributs" />
+                  <app-attributs-display [attributs]="dExtraAttrs" />
                 </div>
               }
 
@@ -741,9 +745,10 @@
                   </div>
                 }
 
-                @if (k.attributs.length > 0) {
+                @let kidExtraAttrs = store.unlistedAttributs(k);
+                @if (kidExtraAttrs.length > 0) {
                   <div class="disp-attributs">
-                    <app-attributs-display [attributs]="k.attributs" />
+                    <app-attributs-display [attributs]="kidExtraAttrs" />
                   </div>
                 }
 
@@ -812,164 +817,6 @@
       </button>
     </div>
   }
-  }
-
-  <!-- Fin de chaîne : bascule vers la synthèse pour relecture et validation -->
-  @if (scopedTexteIdSig() !== null && activeTexte(); as activeT) {
-    @if (canEditScoped()) {
-      <div class="integration-validation-card">
-        <div class="integration-validation-card__body">
-          <div class="integration-validation-card__head">
-            <i class="fi fi-rr-comment-info" aria-hidden="true"></i>
-            <div>
-              <h3>Saisie terminée ? Passez sur la synthèse pour valider</h3>
-              <p>
-                <strong>#{{ activeT.id_texte }} — {{ activeT.nom_reglementation }}</strong>
-                · {{ activeT.nb_zones }} zone(s) · {{ activeT.nb_dispositions }} disposition(s)
-              </p>
-            </div>
-          </div>
-          <p class="integration-validation-card__hint">
-            La page Vue d'ensemble (Synthèse) regroupe le texte, ses zones sur la carte et l'ensemble des dispositions pour vérification finale avant validation.
-          </p>
-        </div>
-        <div class="integration-validation-card__actions">
-          <button
-            type="button"
-            class="btn btn-primary"
-            (click)="validateDispositionsAndContinue()"
-          >
-            <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-            <span>Valider les dispositions et voir la synthèse</span>
-            <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
-          </button>
-        </div>
-      </div>
-    }
-  } @else if (activeTexte(); as activeT) {
-    <div
-      class="integration-validation-card"
-      [class.integration-validation-card--done]="!!activeT.date_validation"
-      [class.integration-validation-card--incomplete]="!activeT.date_validation && !store.canValidateTexte(activeT)"
-    >
-      <div class="integration-validation-card__body">
-        <div class="integration-validation-card__head">
-          <i
-            class="fi"
-            [class.fi-rr-check-circle]="!!activeT.date_validation"
-            [class.fi-rr-file-check]="!activeT.date_validation"
-            aria-hidden="true"
-          ></i>
-          <div>
-            <h3>
-              @if (activeT.date_validation) {
-                Intégration du texte validée dans CICADA
-              } @else {
-                Finaliser l'intégration du texte dans CICADA
-              }
-            </h3>
-            <p>
-              <strong>#{{ activeT.id_texte }} — {{ activeT.nom_reglementation }}</strong>
-              · {{ activeT.nb_zones }} zone(s) · {{ activeT.nb_dispositions }} disposition(s)
-            </p>
-          </div>
-        </div>
-
-        @if (activeT.date_validation) {
-          <div class="integration-validation-card__meta">
-            <app-tag-badge
-              variant="success"
-              icon="fi-rr-check"
-              [label]="'Validé le ' + ui.formatDate(activeT.date_validation)"
-            />
-            @if (activeT.validateur) {
-              <span class="muted">Validateur : <strong>{{ activeT.validateur }}</strong></span>
-            }
-          </div>
-        } @else {
-          @if (store.getTexteValidationBlockerMessage(activeT); as blocker) {
-            <p class="integration-validation-card__warning">
-              {{ blocker }}
-            </p>
-          } @else {
-            <p class="integration-validation-card__hint">
-              Une fois le texte, ses zones géographiques et l'ensemble de ses dispositions saisis, cliquez sur « Valider l'intégration du texte » pour enregistrer la date de validation dans CICADA.
-            </p>
-          }
-        }
-      </div>
-
-      @if (activeT.can_edit) {
-        <div class="integration-validation-card__actions">
-          @if (!activeT.date_validation) {
-            <button
-              type="button"
-              class="btn btn-primary"
-              [disabled]="store.validatingTexteId() === activeT.id_texte || !store.canValidateTexte(activeT)"
-              [title]="store.getTexteValidationBlockerMessage(activeT) || 'Valider l\'intégration du texte'"
-              (click)="store.validateTexteIntegration(activeT)"
-            >
-              <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-              <span>Valider l'intégration du texte</span>
-            </button>
-          } @else {
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              [disabled]="store.validatingTexteId() === activeT.id_texte || !store.canValidateTexte(activeT)"
-              [title]="store.getTexteValidationBlockerMessage(activeT) || 'Mettre à jour la validation'"
-              (click)="store.validateTexteIntegration(activeT)"
-            >
-              <i class="fi fi-rr-refresh" aria-hidden="true"></i>
-              <span>Mettre à jour la validation</span>
-            </button>
-          }
-        </div>
-      }
-    </div>
-  } @else if (pendingValidationTextes().length > 0) {
-    <div class="integration-validation-card">
-      <div class="integration-validation-card__body" style="width:100%;">
-        <div class="integration-validation-card__head">
-          <i class="fi fi-rr-file-check" aria-hidden="true"></i>
-          <div>
-            <h3>Textes en attente de validation d'intégration ({{ pendingValidationTextes().length }})</h3>
-            <p>
-              Une fois la saisie complète (texte, zones et dispositions) terminée, validez l'intégration pour enregistrer la date de validation dans CICADA.
-            </p>
-          </div>
-        </div>
-
-        <div class="integration-validation-list">
-          @for (pt of pendingValidationTextes(); track pt.id_texte) {
-            @let ptBlocker = store.getTexteValidationBlockerMessage(pt);
-            <div class="integration-validation-list__row">
-              <div class="integration-validation-list__info">
-                <strong>#{{ pt.id_texte }} — {{ pt.nom_reglementation }}</strong>
-                <span class="muted">
-                  {{ pt.nb_zones }} zone(s) · {{ pt.nb_dispositions }} disposition(s)
-                </span>
-                @if (ptBlocker) {
-                  <span class="integration-validation-card__warning">
-                    {{ ptBlocker }}
-                  </span>
-                }
-              </div>
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                [disabled]="store.validatingTexteId() === pt.id_texte || !store.canValidateTexte(pt)"
-                [title]="ptBlocker || 'Valider l\'intégration du texte'"
-                (click)="store.validateTexteIntegration(pt)"
-              >
-                <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-                <span>Valider l'intégration du texte</span>
-              </button>
-            </div>
-          }
-        </div>
-      </div>
-    </div>
   }
 </div>
 }

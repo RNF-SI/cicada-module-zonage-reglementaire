@@ -61,6 +61,29 @@ def _charger_activites_zpf(csv_path: Path = ZPF_CSV_PATH) -> list[dict]:
 
 ACTIVITES_ZPF: list[dict] = _charger_activites_zpf()
 ACTIVITES_BY_CODE: dict[str, dict] = {a['code']: a for a in ACTIVITES_ZPF}
+QUALIFICATIFS_BY_CODE: dict[str, dict[str, str]] = {
+    **{
+        a['code']: {
+            'attribut': a['attribut'],
+            'code': a['code'],
+            'valeur': a['valeur'],
+            'description': a.get('description', ''),
+            'type': 'transversal',
+        }
+        for a in ATTRIBUTS_TRANSVERSAUX
+    },
+    **{
+        p['code']: {
+            'attribut': p['attribut'],
+            'code': p['code'],
+            'valeur': p['valeur'],
+            'branche': p.get('branche', ''),
+            'branche_label': p.get('branche_label', ''),
+            'type': 'pratique',
+        }
+        for p in PRATIQUES_ASSOCIEES
+    },
+}
 
 
 def get_referentiel_payload() -> dict:

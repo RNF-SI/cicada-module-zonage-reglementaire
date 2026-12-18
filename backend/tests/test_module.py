@@ -1394,8 +1394,8 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 '/api/dispositions',
                 body={
                     'id_texte': tid_nozone,
-                    'type_portee': 'Texte',
-                    'code_portee': '',
+                    'type_portee': 'Thème',
+                    'code_portee': 'Feu',
                     'regime': 'Interdit strict',
                     'verbatim': 'Disposition générale interdite.',
                 },
@@ -1418,8 +1418,8 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 '/api/dispositions',
                 body={
                     'id_texte': tid,
-                    'type_portee': 'Texte',
-                    'code_portee': '',
+                    'type_portee': 'Thème',
+                    'code_portee': 'Feu',
                     'regime': 'Interdit strict',
                     'verbatim': 'Interdiction générale sur la zone.',
                     'zone_ids': [zid],
@@ -1473,8 +1473,8 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 '/api/dispositions',
                 body={
                     'id_texte': tid,
-                    'type_portee': 'Texte',
-                    'code_portee': '',
+                    'type_portee': 'Qualificatif',
+                    'code_portee': 'ATFEU.1',
                     'regime': 'Interdit strict',
                     'verbatim': 'Tentative sur texte verrouillé.',
                 },
@@ -1668,7 +1668,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             patch.object(settings, 'CICADA_CORE_API_URL', ''),
             patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
         ):
-            # 1. Sélection combinée multi-portées (Activité + Thème + Texte) avec connecteurs ET/OU et déduplication
+            # 1. Sélection combinée multi-portées (Activité + Thème + Qualificatif) avec connecteurs ET/OU et déduplication
             code, res = self._req(
                 'POST',
                 '/api/dispositions',
@@ -1678,19 +1678,16 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'regime': 'Interdit strict',
                     'zone_ids': [11, 12],
                     'article': 'Art. 4',
-                    'verbatim': 'Les activités A.1 ou A.5 et le feu sont strictement interdits.',
+                    'verbatim': 'Les activités A.1 ou A.5 et le feu en milieu aquatique ou marin motorisé sont interdits.',
                     'portees': [
                         {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'ET'},
                         {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU'},
                         {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'ET'},
                         {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET'},
-                        {'type_portee': 'Texte', 'code_portee': 'ignored', 'connecteur': 'OU'},
-                        {'type_portee': 'Texte', 'code_portee': '', 'connecteur': 'ET'},
-                    ],
-                    'attributs': [
-                        {'attribut': 'Milieu', 'code': 'ATMIL.2', 'valeur': 'Aquatique', 'type': 'transversal', 'connecteur': 'ET'},
-                        {'attribut': 'Milieu', 'code': 'ATMIL.3', 'valeur': 'Marin', 'type': 'transversal', 'connecteur': 'OU'},
-                        {'attribut': 'Mode', 'code': 'ATMOD.1', 'valeur': 'Motorisé', 'type': 'transversal', 'connecteur': 'ET'},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'ET'},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.3', 'connecteur': 'OU'},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'ET'},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMOD.1', 'connecteur': 'ET'},
                     ],
                 },
             )
@@ -1705,15 +1702,17 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None},
                     {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU'},
                     {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET'},
-                    {'type_portee': 'Texte', 'code_portee': '', 'connecteur': 'OU'},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'ET'},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.3', 'connecteur': 'OU'},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMOD.1', 'connecteur': 'ET'},
                 ],
             )
             self.assertEqual(
-                [(a['code'], a['connecteur']) for a in disp['attributs']],
+                [(a['code'], a['attribut'], a['valeur'], a['connecteur']) for a in disp['attributs']],
                 [
-                    ('ATMIL.2', None),
-                    ('ATMIL.3', 'OU'),
-                    ('ATMOD.1', 'ET'),
+                    ('ATMIL.2', 'Milieu', 'Aquatique', None),
+                    ('ATMIL.3', 'Milieu', 'Marin', 'OU'),
+                    ('ATMOD.1', 'Mode', 'Motorisé', 'ET'),
                 ],
             )
             self.assertEqual(disp['zone_ids'], [11, 12])
@@ -1833,13 +1832,72 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(code, 400)
             self.assertIn('verbatim', err_blank_verbatim['detail'].lower())
 
-            code, _ = self._req(
+            code, err_empty = self._req(
                 'POST',
                 '/api/dispositions',
                 headers=admin_hdrs,
                 body={'id_texte': 1, 'regime': 'Interdit strict', 'verbatim': 'Test', 'portees': []},
             )
             self.assertEqual(code, 400)
+            self.assertIn('qualificatif', err_empty['detail'].lower())
+
+            # 4b. Disposition sans portée mais avec au moins un attribut -> 201
+            code, res_attr_only = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Réglementé',
+                    'verbatim': 'Les chiens doivent être tenus en laisse.',
+                    'type_portee': '',
+                    'code_portee': '',
+                    'portees': [],
+                    'attributs': [
+                        {'attribut': 'Chien', 'code': 'ATCHIEN.1', 'valeur': 'Tenu en laisse', 'type': 'transversal'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            attr_disp = res_attr_only['created'][0]
+            self.assertEqual(attr_disp['type_portee'], '')
+            self.assertEqual(attr_disp['code_portee'], '')
+            self.assertEqual(attr_disp['portees'], [])
+            self.assertEqual(len(attr_disp['attributs']), 1)
+            self.assertEqual(attr_disp['attributs'][0]['code'], 'ATCHIEN.1')
+
+            # Mise à jour vers portée vide + attributs vides -> 400
+            code, _ = self._req(
+                'PUT',
+                f"/api/dispositions/{attr_disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Réglementé',
+                    'verbatim': 'Les chiens doivent être tenus en laisse.',
+                    'portees': [],
+                    'attributs': [],
+                },
+            )
+            self.assertEqual(code, 400)
+
+            # Mise à jour sans portée avec un autre attribut -> 200
+            code, updated_attr_only = self._req(
+                'PUT',
+                f"/api/dispositions/{attr_disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Réglementé',
+                    'verbatim': 'Dispositif réservé au cadre professionnel.',
+                    'portees': [],
+                    'attributs': [
+                        {'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'type': 'transversal'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated_attr_only['type_portee'], '')
+            self.assertEqual(updated_attr_only['portees'], [])
+            self.assertEqual(updated_attr_only['attributs'][0]['code'], 'ATCAD.1')
 
             code, _ = self._req(
                 'POST',
@@ -1887,8 +1945,8 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             )
             self.assertEqual(code, 400)
 
-            # 5. Rétrocompatibilité format historique (Texte avec codes_portee=[''] et Activité multi-codes)
-            code, res_texte = self._req(
+            # 5. Suppression de « Texte général » (rejeté -> 400) et support Qualificatif seul + format historique Activité multi-codes
+            code, err_texte = self._req(
                 'POST',
                 '/api/dispositions',
                 headers=admin_hdrs,
@@ -1901,13 +1959,38 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'verbatim': 'Disposition générale réglementée.',
                 },
             )
+            self.assertEqual(code, 400)
+            self.assertIn('invalide', err_texte['detail'].lower())
+
+            code, res_qualif = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Réglementé',
+                    'verbatim': 'Chiens tenus en laisse ou absents uniquement.',
+                    'portees': [
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': None},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.3', 'connecteur': 'OU'},
+                    ],
+                },
+            )
             self.assertEqual(code, 201)
-            self.assertEqual(res_texte['count'], 1)
-            self.assertEqual(res_texte['created'][0]['type_portee'], 'Texte')
-            self.assertEqual(res_texte['created'][0]['code_portee'], '')
+            self.assertEqual(res_qualif['count'], 1)
+            q_disp = res_qualif['created'][0]
+            self.assertEqual(q_disp['type_portee'], 'Qualificatif')
+            self.assertEqual(q_disp['code_portee'], 'ATCHIEN.1')
             self.assertEqual(
-                res_texte['created'][0]['portees'],
-                [{'type_portee': 'Texte', 'code_portee': '', 'connecteur': None}],
+                q_disp['portees'],
+                [
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': None},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.3', 'connecteur': 'OU'},
+                ],
+            )
+            self.assertEqual(
+                [(a['code'], a['connecteur']) for a in q_disp['attributs']],
+                [('ATCHIEN.1', None), ('ATCHIEN.3', 'OU')],
             )
 
             code, res_legacy = self._req(
