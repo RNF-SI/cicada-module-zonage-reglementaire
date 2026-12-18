@@ -4946,33 +4946,6 @@ app-attributs-display {
 }
 
 /* ============================================================================
- * PIED DE PAGE DISCRET (session & pont CICADA)
- * ============================================================================ */
-
-.module-footer {
-  margin-top: auto;
-  padding: var(--spacing-md) var(--content-gutter);
-  border-top: 1px solid var(--gray-light);
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--spacing-sm);
-  font-size: 12.5px;
-}
-
-.module-footer__left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--spacing-sm);
-}
-
-.module-footer__meta {
-  font-size: 12px;
-}
-
-/* ============================================================================
  * RESPONSIVE (identique à plans-list.component.scss & sites-list)
  * ============================================================================ */
 
@@ -4987,8 +4960,7 @@ app-attributs-display {
   }
 
   .content-section,
-  .form-section,
-  .module-footer {
+  .form-section {
     padding-left: 24px;
     padding-right: 24px;
   }
@@ -5057,8 +5029,7 @@ app-attributs-display {
   }
 
   .content-section,
-  .form-section,
-  .module-footer {
+  .form-section {
     padding-left: 16px;
     padding-right: 16px;
   }
