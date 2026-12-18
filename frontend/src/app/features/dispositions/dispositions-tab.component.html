@@ -109,7 +109,10 @@
               <span class="tag tag--primary">Règle principale</span>
             }
             @if (focused.article) {
-              <span class="tag tag--primary">{{ focused.article }}</span>
+              <span class="tag tag--primary">{{ store.formatArticle(focused.article) }}</span>
+            }
+            @if (focused.alinea) {
+              <span class="tag tag--alinea">{{ store.formatAlinea(focused.alinea) }}</span>
             }
             <app-tag-badge [variant]="store.regimeVariant(focused.regime)" [label]="focused.regime" />
           </div>
@@ -182,7 +185,7 @@
               <span><strong>Quantité :</strong> {{ focused.condition_quantitative }}</span>
             }
             @if (focused.condition_autre) {
-              <span><strong>Autre :</strong> {{ focused.condition_autre }}</span>
+              <span><strong>Conditions d'application :</strong> {{ focused.condition_autre }}</span>
             }
           </div>
         }
@@ -218,7 +221,10 @@
           <div class="disp-focus-context__body">
             <div class="disp-meta">
               @if (parent.article) {
-                <span class="tag tag--primary">{{ parent.article }}</span>
+                <span class="tag tag--primary">{{ store.formatArticle(parent.article) }}</span>
+              }
+              @if (parent.alinea) {
+                <span class="tag tag--alinea">{{ store.formatAlinea(parent.alinea) }}</span>
               }
               <strong><app-portees-display [disposition]="parent" /></strong>
               <app-tag-badge [variant]="store.regimeVariant(parent.regime)" [label]="parent.regime" />
@@ -255,7 +261,7 @@
                   <span><strong>Quantité :</strong> {{ parent.condition_quantitative }}</span>
                 }
                 @if (parent.condition_autre) {
-                  <span><strong>Autre :</strong> {{ parent.condition_autre }}</span>
+                  <span><strong>Conditions d'application :</strong> {{ parent.condition_autre }}</span>
                 }
               </div>
             }
@@ -305,7 +311,10 @@
                       <div class="disp-meta">
                         <span class="tag tag--terra">Exception</span>
                         @if (sib.article) {
-                          <span class="tag tag--primary">{{ sib.article }}</span>
+                          <span class="tag tag--primary">{{ store.formatArticle(sib.article) }}</span>
+                        }
+                        @if (sib.alinea) {
+                          <span class="tag tag--alinea">{{ store.formatAlinea(sib.alinea) }}</span>
                         }
                         <strong><app-portees-display [disposition]="sib" /></strong>
                         <app-tag-badge [variant]="store.regimeVariant(sib.regime)" [label]="sib.regime" />
@@ -342,7 +351,7 @@
                             <span><strong>Quantité :</strong> {{ sib.condition_quantitative }}</span>
                           }
                           @if (sib.condition_autre) {
-                            <span><strong>Autre :</strong> {{ sib.condition_autre }}</span>
+                            <span><strong>Conditions d'application :</strong> {{ sib.condition_autre }}</span>
                           }
                         </div>
                       }
@@ -409,7 +418,10 @@
                   <div class="disp-meta">
                     <span class="tag tag--terra">Exception</span>
                     @if (k.article) {
-                      <span class="tag tag--primary">{{ k.article }}</span>
+                      <span class="tag tag--primary">{{ store.formatArticle(k.article) }}</span>
+                    }
+                    @if (k.alinea) {
+                      <span class="tag tag--alinea">{{ store.formatAlinea(k.alinea) }}</span>
                     }
                     <strong><app-portees-display [disposition]="k" /></strong>
                     <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
@@ -446,7 +458,7 @@
                         <span><strong>Quantité :</strong> {{ k.condition_quantitative }}</span>
                       }
                       @if (k.condition_autre) {
-                        <span><strong>Autre :</strong> {{ k.condition_autre }}</span>
+                        <span><strong>Conditions d'application :</strong> {{ k.condition_autre }}</span>
                       }
                     </div>
                   }
@@ -513,7 +525,7 @@
       <input
         type="search"
         class="search-bar__input"
-        placeholder="Filtrer verbatim, article, code, condition…"
+        placeholder="Filtrer verbatim, article, alinéa, code, condition…"
         aria-label="Rechercher une disposition"
         [ngModel]="filterQuery()"
         (ngModelChange)="filterQuery.set($event)"
@@ -625,7 +637,10 @@
             <div>
               <div class="disp-meta">
                 @if (d.article) {
-                  <span class="tag tag--primary">{{ d.article }}</span>
+                  <span class="tag tag--primary">{{ store.formatArticle(d.article) }}</span>
+                }
+                @if (d.alinea) {
+                  <span class="tag tag--alinea">{{ store.formatAlinea(d.alinea) }}</span>
                 }
                 <strong><app-portees-display [disposition]="d" /></strong>
                 <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
@@ -662,7 +677,7 @@
                     <span><strong>Quantité :</strong> {{ d.condition_quantitative }}</span>
                   }
                   @if (d.condition_autre) {
-                    <span><strong>Autre :</strong> {{ d.condition_autre }}</span>
+                    <span><strong>Conditions d'application :</strong> {{ d.condition_autre }}</span>
                   }
                 </div>
               }
@@ -724,7 +739,10 @@
                 <div class="disp-meta">
                   <span class="tag tag--terra">Exception</span>
                   @if (k.article) {
-                    <span class="tag tag--primary">{{ k.article }}</span>
+                    <span class="tag tag--primary">{{ store.formatArticle(k.article) }}</span>
+                  }
+                  @if (k.alinea) {
+                    <span class="tag tag--alinea">{{ store.formatAlinea(k.alinea) }}</span>
                   }
                   <strong><app-portees-display [disposition]="k" /></strong>
                   <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
@@ -761,7 +779,7 @@
                       <span><strong>Quantité :</strong> {{ k.condition_quantitative }}</span>
                     }
                     @if (k.condition_autre) {
-                      <span><strong>Autre :</strong> {{ k.condition_autre }}</span>
+                      <span><strong>Conditions d'application :</strong> {{ k.condition_autre }}</span>
                     }
                   </div>
                 }

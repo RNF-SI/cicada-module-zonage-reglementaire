@@ -177,7 +177,7 @@ export class DispositionsTabComponent {
           .join(' ');
         const attrsStr = (d.attributs || []).map((a) => `${a.attribut} ${a.valeur} ${a.code}`).join(' ');
         const hay =
-          `${d.article} ${d.verbatim} ${porteesCodes} ${this.store.dispositionPorteeSummary(d)} ${attrsStr} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre}`.toLowerCase();
+          `${d.article} ${d.alinea || ''} ${this.store.formatArticleAlinea(d)} ${d.verbatim} ${porteesCodes} ${this.store.dispositionPorteeSummary(d)} ${attrsStr} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

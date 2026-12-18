@@ -1,6 +1,7 @@
 import {
   Component,
   EventEmitter,
+  HostListener,
   Input,
   OnChanges,
   Output,
@@ -63,6 +64,9 @@ interface QualificatifOption {
   code: string;
   valeur: string;
   description?: string;
+  niveau?: number;
+  parent_code?: string;
+  parent_valeur?: string;
   branche?: string;
   branche_label?: string;
   type: 'transversal' | 'pratique';
@@ -71,6 +75,13 @@ interface QualificatifOption {
 interface QualificatifGroup {
   title: string;
   items: QualificatifOption[];
+}
+
+interface RefSuggestion {
+  value: string;
+  label: string;
+  count: number;
+  alineaCount?: number;
 }
 
 @Component({
@@ -94,6 +105,13 @@ export class DispositionFormComponent implements OnChanges {
 
   idTexte = '';
   article = '';
+  alinea = '';
+  articleDropdownOpen = false;
+  articleFilterDirty = false;
+  articleActiveIndex = -1;
+  alineaDropdownOpen = false;
+  alineaFilterDirty = false;
+  alineaActiveIndex = -1;
   regime = 'Interdit strict';
   regimeTouched = false;
   idParent = '';
@@ -154,8 +172,25 @@ export class DispositionFormComponent implements OnChanges {
     this.showParentPicker = this.selectedParentIds.length > 0;
     this.regimeTouched = false;
     this.article = disposition
-      ? disposition.article
+      ? disposition.article || ''
       : (parent?.article || multiParents?.[0]?.article || '');
+    const sharedMultiAlinea =
+      multiParents && multiParents.length > 0
+        ? multiParents.every((p) => (p.alinea || '') === (multiParents[0].alinea || ''))
+          ? multiParents[0].alinea || ''
+          : ''
+        : '';
+    this.alinea = disposition
+      ? disposition.alinea || ''
+      : parent
+        ? parent.alinea || ''
+        : sharedMultiAlinea;
+    this.articleDropdownOpen = false;
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+    this.alineaDropdownOpen = false;
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
     this.regime = disposition
       ? disposition.regime
       : this.selectedParentIds.length > 0
@@ -290,7 +325,7 @@ export class DispositionFormComponent implements OnChanges {
         .map((p) => p.code_portee)
         .join(' ');
       const hay =
-        `${c.article} ${porteesCodes} ${this.store.dispositionPorteeSummary(c)} ${c.regime} ${c.verbatim}`.toLowerCase();
+        `${c.article} ${c.alinea || ''} ${this.store.formatArticleAlinea(c)} ${porteesCodes} ${this.store.dispositionPorteeSummary(c)} ${c.regime} ${c.verbatim}`.toLowerCase();
       return hay.includes(q);
     });
   }
@@ -342,6 +377,361 @@ export class DispositionFormComponent implements OnChanges {
     return this.store.dispositions().filter(
       (d) => d.id_texte === tid && !d.id_disposition_parente && d.id_disposition !== editId,
     );
+  }
+
+  private get texteDispositions(): Disposition[] {
+    const tid = Number(this.idTexte);
+    if (!tid) return [];
+    return this.store.dispositions().filter((d) => d.id_texte === tid);
+  }
+
+  get existingArticleOptions(): RefSuggestion[] {
+    const map = new Map<string, { value: string; count: number; alineas: Set<string> }>();
+    for (const d of this.texteDispositions) {
+      const raw = (d.article || '').trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      let entry = map.get(key);
+      if (!entry) {
+        entry = { value: raw, count: 0, alineas: new Set<string>() };
+        map.set(key, entry);
+      }
+      entry.count += 1;
+      const ali = (d.alinea || '').trim();
+      if (ali) {
+        entry.alineas.add(ali.toLowerCase());
+      }
+    }
+    return [...map.values()]
+      .sort((a, b) => a.value.localeCompare(b.value, 'fr', { numeric: true, sensitivity: 'base' }))
+      .map((entry) => ({
+        value: entry.value,
+        label: this.store.formatArticle(entry.value),
+        count: entry.count,
+        alineaCount: entry.alineas.size,
+      }));
+  }
+
+  get filteredArticleOptions(): RefSuggestion[] {
+    const all = this.existingArticleOptions;
+    if (!this.articleFilterDirty) return all;
+    const q = this.article.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter(
+      (opt) => opt.value.toLowerCase().includes(q) || opt.label.toLowerCase().includes(q),
+    );
+  }
+
+  get articleExactMatchExists(): boolean {
+    const raw = this.article.trim();
+    if (!raw) return true;
+    const norm = raw.toLowerCase();
+    const fmt = this.store.formatArticle(raw).toLowerCase();
+    return this.existingArticleOptions.some(
+      (opt) => opt.value.toLowerCase() === norm || opt.label.toLowerCase() === fmt,
+    );
+  }
+
+  get showArticleDropdown(): boolean {
+    return this.articleDropdownOpen && this.existingArticleOptions.length > 0;
+  }
+
+  get existingAlineaGroups(): { forArticle: RefSuggestion[]; others: RefSuggestion[] } {
+    const currentArtRaw = this.article.trim();
+    const currentArtNorm = currentArtRaw.toLowerCase();
+    const currentArtFmt = this.store.formatArticle(currentArtRaw).toLowerCase();
+
+    const forArticleMap = new Map<string, { value: string; count: number }>();
+    const allMap = new Map<string, { value: string; count: number }>();
+
+    for (const d of this.texteDispositions) {
+      const aliRaw = (d.alinea || '').trim();
+      if (!aliRaw) continue;
+      const aliKey = aliRaw.toLowerCase();
+
+      let allEntry = allMap.get(aliKey);
+      if (!allEntry) {
+        allEntry = { value: aliRaw, count: 0 };
+        allMap.set(aliKey, allEntry);
+      }
+      allEntry.count += 1;
+
+      if (currentArtRaw) {
+        const dArtRaw = (d.article || '').trim();
+        const sameArt =
+          Boolean(dArtRaw) &&
+          (dArtRaw.toLowerCase() === currentArtNorm ||
+            this.store.formatArticle(dArtRaw).toLowerCase() === currentArtFmt);
+        if (sameArt) {
+          let artEntry = forArticleMap.get(aliKey);
+          if (!artEntry) {
+            artEntry = { value: aliRaw, count: 0 };
+            forArticleMap.set(aliKey, artEntry);
+          }
+          artEntry.count += 1;
+        }
+      }
+    }
+
+    const sortFn = (a: { value: string }, b: { value: string }) =>
+      a.value.localeCompare(b.value, 'fr', { numeric: true, sensitivity: 'base' });
+
+    const forArticle: RefSuggestion[] = [...forArticleMap.values()]
+      .sort(sortFn)
+      .map((entry) => ({
+        value: entry.value,
+        label: this.store.formatAlinea(entry.value),
+        count: entry.count,
+      }));
+    const forArticleKeys = new Set(forArticle.map((x) => x.value.toLowerCase()));
+
+    const others: RefSuggestion[] = [...allMap.values()]
+      .filter((entry) => !forArticleKeys.has(entry.value.toLowerCase()))
+      .sort(sortFn)
+      .map((entry) => ({
+        value: entry.value,
+        label: this.store.formatAlinea(entry.value),
+        count: entry.count,
+      }));
+
+    return { forArticle, others };
+  }
+
+  get totalExistingAlineasCount(): number {
+    const groups = this.existingAlineaGroups;
+    return groups.forArticle.length + groups.others.length;
+  }
+
+  get filteredAlineaGroups(): { forArticle: RefSuggestion[]; others: RefSuggestion[] } {
+    const groups = this.existingAlineaGroups;
+    if (!this.alineaFilterDirty) return groups;
+    const q = this.alinea.trim().toLowerCase();
+    if (!q) return groups;
+    const pred = (opt: RefSuggestion) =>
+      opt.value.toLowerCase().includes(q) || opt.label.toLowerCase().includes(q);
+    return {
+      forArticle: groups.forArticle.filter(pred),
+      others: groups.others.filter(pred),
+    };
+  }
+
+  get flatFilteredAlineaOptions(): RefSuggestion[] {
+    const g = this.filteredAlineaGroups;
+    return [...g.forArticle, ...g.others];
+  }
+
+  get alineaExactMatchExists(): boolean {
+    const raw = this.alinea.trim();
+    if (!raw) return true;
+    const norm = raw.toLowerCase();
+    const fmt = this.store.formatAlinea(raw).toLowerCase();
+    const g = this.existingAlineaGroups;
+    return [...g.forArticle, ...g.others].some(
+      (opt) => opt.value.toLowerCase() === norm || opt.label.toLowerCase() === fmt,
+    );
+  }
+
+  get showAlineaDropdown(): boolean {
+    return this.alineaDropdownOpen && this.totalExistingAlineasCount > 0;
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.field-combobox--article')) {
+      this.articleDropdownOpen = false;
+      this.articleActiveIndex = -1;
+    }
+    if (!target?.closest('.field-combobox--alinea')) {
+      this.alineaDropdownOpen = false;
+      this.alineaActiveIndex = -1;
+    }
+  }
+
+  onArticleFocus(): void {
+    this.alineaDropdownOpen = false;
+    this.alineaActiveIndex = -1;
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+    if (this.existingArticleOptions.length > 0) {
+      this.articleDropdownOpen = true;
+    }
+  }
+
+  onArticleInput(val: string): void {
+    this.article = val;
+    this.articleFilterDirty = true;
+    this.articleActiveIndex = -1;
+    if (this.existingArticleOptions.length > 0) {
+      this.articleDropdownOpen = true;
+    }
+  }
+
+  toggleArticleDropdown(inputEl?: HTMLInputElement): void {
+    this.alineaDropdownOpen = false;
+    this.articleDropdownOpen = !this.articleDropdownOpen;
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+    if (this.articleDropdownOpen) {
+      inputEl?.focus();
+    }
+  }
+
+  selectArticle(value: string): void {
+    this.article = value;
+    this.articleDropdownOpen = false;
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+  }
+
+  clearArticle(inputEl?: HTMLInputElement): void {
+    this.article = '';
+    this.articleFilterDirty = false;
+    this.articleActiveIndex = -1;
+    if (this.existingArticleOptions.length > 0) {
+      this.articleDropdownOpen = true;
+    }
+    inputEl?.focus();
+  }
+
+  isArticleSelected(opt: RefSuggestion): boolean {
+    const raw = this.article.trim();
+    if (!raw) return false;
+    return (
+      opt.value.toLowerCase() === raw.toLowerCase() ||
+      opt.label.toLowerCase() === this.store.formatArticle(raw).toLowerCase()
+    );
+  }
+
+  onArticleKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      this.articleDropdownOpen = false;
+      this.articleActiveIndex = -1;
+      return;
+    }
+    const opts = this.filteredArticleOptions;
+    if (event.key === 'ArrowDown') {
+      if (this.existingArticleOptions.length > 0) {
+        event.preventDefault();
+        if (!this.articleDropdownOpen) {
+          this.articleDropdownOpen = true;
+          this.articleActiveIndex = opts.length > 0 ? 0 : -1;
+        } else if (opts.length > 0) {
+          this.articleActiveIndex = (this.articleActiveIndex + 1) % opts.length;
+        }
+      }
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      if (this.articleDropdownOpen && opts.length > 0) {
+        event.preventDefault();
+        this.articleActiveIndex =
+          this.articleActiveIndex <= 0 ? opts.length - 1 : this.articleActiveIndex - 1;
+      }
+      return;
+    }
+    if (event.key === 'Enter' && this.articleDropdownOpen) {
+      event.preventDefault();
+      if (this.articleActiveIndex >= 0 && this.articleActiveIndex < opts.length) {
+        this.selectArticle(opts[this.articleActiveIndex].value);
+      } else {
+        this.articleDropdownOpen = false;
+        this.articleActiveIndex = -1;
+      }
+    }
+  }
+
+  onAlineaFocus(): void {
+    this.articleDropdownOpen = false;
+    this.articleActiveIndex = -1;
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
+    if (this.totalExistingAlineasCount > 0) {
+      this.alineaDropdownOpen = true;
+    }
+  }
+
+  onAlineaInput(val: string): void {
+    this.alinea = val;
+    this.alineaFilterDirty = true;
+    this.alineaActiveIndex = -1;
+    if (this.totalExistingAlineasCount > 0) {
+      this.alineaDropdownOpen = true;
+    }
+  }
+
+  toggleAlineaDropdown(inputEl?: HTMLInputElement): void {
+    this.articleDropdownOpen = false;
+    this.alineaDropdownOpen = !this.alineaDropdownOpen;
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
+    if (this.alineaDropdownOpen) {
+      inputEl?.focus();
+    }
+  }
+
+  selectAlinea(value: string): void {
+    this.alinea = value;
+    this.alineaDropdownOpen = false;
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
+  }
+
+  clearAlinea(inputEl?: HTMLInputElement): void {
+    this.alinea = '';
+    this.alineaFilterDirty = false;
+    this.alineaActiveIndex = -1;
+    if (this.totalExistingAlineasCount > 0) {
+      this.alineaDropdownOpen = true;
+    }
+    inputEl?.focus();
+  }
+
+  isAlineaSelected(opt: RefSuggestion): boolean {
+    const raw = this.alinea.trim();
+    if (!raw) return false;
+    return (
+      opt.value.toLowerCase() === raw.toLowerCase() ||
+      opt.label.toLowerCase() === this.store.formatAlinea(raw).toLowerCase()
+    );
+  }
+
+  onAlineaKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      this.alineaDropdownOpen = false;
+      this.alineaActiveIndex = -1;
+      return;
+    }
+    const opts = this.flatFilteredAlineaOptions;
+    if (event.key === 'ArrowDown') {
+      if (this.totalExistingAlineasCount > 0) {
+        event.preventDefault();
+        if (!this.alineaDropdownOpen) {
+          this.alineaDropdownOpen = true;
+          this.alineaActiveIndex = opts.length > 0 ? 0 : -1;
+        } else if (opts.length > 0) {
+          this.alineaActiveIndex = (this.alineaActiveIndex + 1) % opts.length;
+        }
+      }
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      if (this.alineaDropdownOpen && opts.length > 0) {
+        event.preventDefault();
+        this.alineaActiveIndex =
+          this.alineaActiveIndex <= 0 ? opts.length - 1 : this.alineaActiveIndex - 1;
+      }
+      return;
+    }
+    if (event.key === 'Enter' && this.alineaDropdownOpen) {
+      event.preventDefault();
+      if (this.alineaActiveIndex >= 0 && this.alineaActiveIndex < opts.length) {
+        this.selectAlinea(opts[this.alineaActiveIndex].value);
+      } else {
+        this.alineaDropdownOpen = false;
+        this.alineaActiveIndex = -1;
+      }
+    }
   }
 
   get availableZones(): Zone[] {
@@ -407,7 +797,8 @@ export class DispositionFormComponent implements OnChanges {
     const transMap: Record<string, QualificatifOption[]> = {};
     for (const a of ref.attributs_transversaux || []) {
       if (q) {
-        const hay = `${a.code} ${a.attribut} ${a.valeur} ${a.description || ''} transversal`.toLowerCase();
+        const hay =
+          `${a.code} ${a.attribut} ${a.parent_code || ''} ${a.parent_valeur || ''} ${a.valeur} ${a.description || ''} transversal`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       (transMap[a.attribut] ??= []).push({ ...a, type: 'transversal' });
@@ -461,6 +852,8 @@ export class DispositionFormComponent implements OnChanges {
     this.selectedParentIds = [];
     this.parentSearch = '';
     this.showParentPicker = false;
+    this.articleDropdownOpen = false;
+    this.alineaDropdownOpen = false;
   }
 
   isParentSelected(id: number): boolean {
@@ -941,8 +1334,13 @@ export class DispositionFormComponent implements OnChanges {
     return qualifs.map((p, idx) => {
       const ref = byCode[p.code_portee];
       const legacy = this.legacyAttrByCode[p.code_portee];
+      const attrLabel = ref
+        ? ref.parent_valeur
+          ? `${ref.attribut} — ${ref.parent_valeur}`
+          : ref.attribut
+        : legacy?.attribut || 'Qualificatif';
       return {
-        attribut: ref?.attribut || legacy?.attribut || 'Qualificatif',
+        attribut: attrLabel,
         code: p.code_portee,
         valeur: ref?.valeur || legacy?.valeur || p.code_portee,
         type: ref?.type || legacy?.type || 'transversal',
@@ -1010,6 +1408,7 @@ export class DispositionFormComponent implements OnChanges {
       condition_quantitative: this.conditionQuantitative.trim(),
       condition_autre: this.conditionAutre.trim(),
       article: this.article.trim(),
+      alinea: this.alinea.trim(),
       verbatim: trimmedVerbatim,
       id_disposition_parente: this.isEdit
         ? this.idParent || null

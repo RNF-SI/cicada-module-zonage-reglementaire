@@ -470,7 +470,10 @@
                                 <div class="synthese-item-body">
                                   <div class="synthese-item-title-line">
                                     @if (group.root.article) {
-                                      <span class="tag tag--primary">{{ group.root.article }}</span>
+                                      <span class="tag tag--primary">{{ store.formatArticle(group.root.article) }}</span>
+                                    }
+                                    @if (group.root.alinea) {
+                                      <span class="tag tag--alinea">{{ store.formatAlinea(group.root.alinea) }}</span>
                                     }
                                     <span class="synthese-item-label">
                                       <app-portees-display [disposition]="group.root" [compact]="true" />
@@ -505,9 +508,17 @@
                                     >
                                       <span class="synthese-exception-arrow" aria-hidden="true">↳</span>
                                       <div class="synthese-exception-body">
-                                        <span class="synthese-exception-label">
-                                          <app-portees-display [disposition]="k" [compact]="true" />
-                                        </span>
+                                        <div class="synthese-item-title-line">
+                                          @if (k.article) {
+                                            <span class="tag tag--primary tag--xs">{{ store.formatArticle(k.article) }}</span>
+                                          }
+                                          @if (k.alinea) {
+                                            <span class="tag tag--alinea tag--xs">{{ store.formatAlinea(k.alinea) }}</span>
+                                          }
+                                          <span class="synthese-exception-label">
+                                            <app-portees-display [disposition]="k" [compact]="true" />
+                                          </span>
+                                        </div>
                                         @if (k.verbatim) {
                                           <span class="synthese-item-sub">« {{ k.verbatim }} »</span>
                                         }

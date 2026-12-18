@@ -105,6 +105,9 @@ export interface AttributTransversal {
   code: string;
   valeur: string;
   description: string;
+  niveau?: number;
+  parent_code?: string;
+  parent_valeur?: string;
 }
 
 export interface PratiqueAssociee {
@@ -120,6 +123,9 @@ export interface QualificatifRef {
   code: string;
   valeur: string;
   description?: string;
+  niveau?: number;
+  parent_code?: string;
+  parent_valeur?: string;
   branche?: string;
   branche_label?: string;
   type: 'transversal' | 'pratique';
@@ -354,6 +360,7 @@ export interface Disposition {
   condition_quantitative: string;
   condition_autre: string;
   article: string;
+  alinea: string;
   verbatim: string;
   id_disposition_parente: number | null;
   can_edit?: boolean;
@@ -383,6 +390,7 @@ export interface DispositionPayload {
   condition_quantitative: string;
   condition_autre: string;
   article: string;
+  alinea: string;
   verbatim: string;
   id_disposition_parente: string | number | null;
   parent_ids?: number[];

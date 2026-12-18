@@ -1797,8 +1797,10 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     'connecteur': conn,
                 })
             elif ref:
+                parent_val = str(ref.get('parent_valeur') or '')
+                attr_lbl = f"{ref['attribut']} — {parent_val}" if parent_val else str(ref['attribut'])
                 synced.append({
-                    'attribut': ref['attribut'],
+                    'attribut': attr_lbl,
                     'code': code,
                     'valeur': ref['valeur'],
                     'type': ref['type'],
@@ -1891,8 +1893,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     INSERT INTO t_disposition (
                         id_texte, type_portee, code_portee, portees, regime, attributs,
                         condition_temporelle, condition_quantitative, condition_autre,
-                        article, verbatim, id_disposition_parente
-                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
+                        article, alinea, verbatim, id_disposition_parente
+                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s)
                     RETURNING *
                     """,
                     (
@@ -1906,6 +1908,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         clean_str(data.get('condition_quantitative'), 500),
                         clean_str(data.get('condition_autre'), 2000),
                         clean_str(data.get('article'), 150),
+                        clean_str(data.get('alinea'), 150),
                         verbatim,
                         parent_id,
                     ),
@@ -1987,7 +1990,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 UPDATE t_disposition SET
                     type_portee = %s, code_portee = %s, portees = %s::jsonb, regime = %s, attributs = %s::jsonb,
                     condition_temporelle = %s, condition_quantitative = %s, condition_autre = %s,
-                    article = %s, verbatim = %s, id_disposition_parente = %s, updated_at = NOW()
+                    article = %s, alinea = %s, verbatim = %s, id_disposition_parente = %s, updated_at = NOW()
                 WHERE id_disposition = %s
                 RETURNING *
                 """,
@@ -2001,6 +2004,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('condition_quantitative'), 500),
                     clean_str(data.get('condition_autre'), 2000),
                     clean_str(data.get('article'), 150),
+                    clean_str(data.get('alinea'), 150),
                     verbatim,
                     parent_id,
                     did,

@@ -8,7 +8,8 @@
       <div>
         <h2 class="page-form-title">{{ pageTitle }}</h2>
         <p class="page-form-subtitle">
-          Décrivez la règle réglementaire ou son exception et rattachez-la à un texte, une portée et des zones géographiques.
+          Décrivez la règle réglementaire ou son exception et rattachez-la à un texte, une portée et des zones
+          géographiques.
         </p>
       </div>
     </div>
@@ -28,201 +29,332 @@
         </div>
       </div>
 
-      <div class="form-grid-3">
+      <div class="form-grid-2">
         <div class="field">
           <label for="d-texte">
             Texte réglementaire <span class="req">*</span>
           </label>
-          <select
-            id="d-texte"
-            name="id_texte"
-            required
-            [disabled]="texteDisabled"
-            [(ngModel)]="idTexte"
-            (ngModelChange)="onTexteChanged()"
-          >
+          <select id="d-texte" name="id_texte" required [disabled]="texteDisabled" [(ngModel)]="idTexte"
+            (ngModelChange)="onTexteChanged()">
             @for (t of selectableTextes; track t.id_texte) {
-              <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+            <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
             }
           </select>
-        </div>
-
-        <div class="field">
-          <label for="d-article">
-            Article / alinéa d'origine
-          </label>
-          <input
-            type="text"
-            id="d-article"
-            name="article"
-            placeholder="Ex. Article 7, alinéa 2"
-            [(ngModel)]="article"
-          />
         </div>
 
         <div class="field">
           <label for="d-regime">
             Régime réglementaire <span class="req">*</span>
           </label>
-          <select
-            id="d-regime"
-            name="regime"
-            required
-            [(ngModel)]="regime"
-            (ngModelChange)="regimeTouched = true"
-          >
+          <select id="d-regime" name="regime" required [(ngModel)]="regime" (ngModelChange)="regimeTouched = true">
             @for (r of store.referentiel()?.nomenclatures?.REGIME ?? []; track r.code) {
-              <option [value]="r.code">{{ r.label }}</option>
+            <option [value]="r.code">{{ r.label }}</option>
             }
           </select>
         </div>
       </div>
 
+      <div class="form-grid-2" style="margin-top:14px;">
+        <!-- Article d'origine (sélection existante ou saisie libre) -->
+        <div class="field">
+          <label for="d-article">
+            Article d'origine
+          </label>
+          <div class="field-combobox field-combobox--article">
+            <input #articleInput type="text" id="d-article" name="article" class="field-combobox__input"
+              [class.field-combobox__input--has-actions]="article.trim() || existingArticleOptions.length > 0"
+              placeholder="Ex. Article 1" autocomplete="off" role="combobox" aria-autocomplete="list"
+              [attr.aria-expanded]="showArticleDropdown" [ngModel]="article" (focus)="onArticleFocus()"
+              (ngModelChange)="onArticleInput($event)" (keydown)="onArticleKeydown($event)" />
+            <div class="field-combobox__actions">
+              @if (article.trim()) {
+              <button type="button" class="field-combobox__btn" title="Effacer l'article" aria-label="Effacer l'article"
+                (mousedown)="$event.preventDefault()" (click)="clearArticle(articleInput)">
+                <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+              </button>
+              }
+              @if (existingArticleOptions.length > 0) {
+              <button type="button" class="field-combobox__btn"
+                [title]="showArticleDropdown ? 'Masquer les articles existants' : 'Afficher les articles déjà saisis'"
+                [attr.aria-label]="showArticleDropdown ? 'Masquer les articles existants' : 'Afficher les articles déjà saisis'"
+                (mousedown)="$event.preventDefault()" (click)="toggleArticleDropdown(articleInput)">
+                <i class="fi" [class.fi-rr-angle-small-up]="showArticleDropdown"
+                  [class.fi-rr-angle-small-down]="!showArticleDropdown" aria-hidden="true"></i>
+              </button>
+              }
+            </div>
+
+            @if (showArticleDropdown) {
+            <div class="field-combobox__menu" role="listbox" aria-label="Articles déjà saisis dans ce texte">
+              @if (filteredArticleOptions.length > 0) {
+              <div class="field-combobox__group-title">
+                Articles déjà saisis dans ce texte ({{ filteredArticleOptions.length }})
+              </div>
+              @for (opt of filteredArticleOptions; track opt.value; let idx = $index) {
+              <button type="button" role="option" class="field-combobox__item"
+                [class.active]="isArticleSelected(opt) || articleActiveIndex === idx"
+                [attr.aria-selected]="isArticleSelected(opt)"
+                (mousedown)="$event.preventDefault(); selectArticle(opt.value)">
+                <span class="field-combobox__item-label">
+                  @if (isArticleSelected(opt)) {
+                  <i class="fi fi-rr-check field-combobox__check" aria-hidden="true"></i>
+                  }
+                  {{ opt.label }}
+                </span>
+                <span class="field-combobox__item-meta">
+                  {{ opt.count }} disp.@if (opt.alineaCount) { · {{ opt.alineaCount }} alinéa{{ opt.alineaCount > 1 ?
+                  's' : '' }}}
+                </span>
+              </button>
+              }
+              }
+              @if (article.trim() && !articleExactMatchExists) {
+              <button type="button" class="field-combobox__item field-combobox__item--create"
+                (mousedown)="$event.preventDefault(); selectArticle(article.trim())">
+                <span class="field-combobox__item-label">
+                  <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                  Utiliser le nouvel article « {{ store.formatArticle(article.trim()) }} »
+                </span>
+              </button>
+              }
+            </div>
+            }
+          </div>
+          <span class="hint">
+            @if (existingArticleOptions.length > 0) {
+            {{ existingArticleOptions.length }} article{{ existingArticleOptions.length > 1 ? 's' : '' }} déjà saisi{{
+            existingArticleOptions.length > 1 ? 's' : '' }} dans ce texte — choisissez dans la liste ou saisissez un
+            nouvel article.
+            } @else {
+            Saisie libre (ex. Article 1, Art. 7 bis). Les articles saisis seront proposés pour les dispositions
+            suivantes.
+            }
+          </span>
+        </div>
+
+        <!-- Alinéa (sélection existante contextualisée à l'article ou saisie libre) -->
+        <div class="field">
+          <label for="d-alinea">
+            Alinéa
+          </label>
+          <div class="field-combobox field-combobox--alinea">
+            <input #alineaInput type="text" id="d-alinea" name="alinea" class="field-combobox__input"
+              [class.field-combobox__input--has-actions]="alinea.trim() || totalExistingAlineasCount > 0"
+              placeholder="Ex. Alinéa 1" autocomplete="off" role="combobox" aria-autocomplete="list"
+              [attr.aria-expanded]="showAlineaDropdown" [ngModel]="alinea" (focus)="onAlineaFocus()"
+              (ngModelChange)="onAlineaInput($event)" (keydown)="onAlineaKeydown($event)" />
+            <div class="field-combobox__actions">
+              @if (alinea.trim()) {
+              <button type="button" class="field-combobox__btn" title="Effacer l'alinéa" aria-label="Effacer l'alinéa"
+                (mousedown)="$event.preventDefault()" (click)="clearAlinea(alineaInput)">
+                <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+              </button>
+              }
+              @if (totalExistingAlineasCount > 0) {
+              <button type="button" class="field-combobox__btn"
+                [title]="showAlineaDropdown ? 'Masquer les alinéas existants' : 'Afficher les alinéas déjà saisis'"
+                [attr.aria-label]="showAlineaDropdown ? 'Masquer les alinéas existants' : 'Afficher les alinéas déjà saisis'"
+                (mousedown)="$event.preventDefault()" (click)="toggleAlineaDropdown(alineaInput)">
+                <i class="fi" [class.fi-rr-angle-small-up]="showAlineaDropdown"
+                  [class.fi-rr-angle-small-down]="!showAlineaDropdown" aria-hidden="true"></i>
+              </button>
+              }
+            </div>
+
+            @if (showAlineaDropdown) {
+            @let aliGroups = filteredAlineaGroups;
+            <div class="field-combobox__menu" role="listbox" aria-label="Alinéas déjà saisis dans ce texte">
+              @if (aliGroups.forArticle.length > 0) {
+              <div class="field-combobox__group-title">
+                Alinéas de « {{ store.formatArticle(article) }} » ({{ aliGroups.forArticle.length }})
+              </div>
+              @for (opt of aliGroups.forArticle; track opt.value; let idx = $index) {
+              <button type="button" role="option" class="field-combobox__item"
+                [class.active]="isAlineaSelected(opt) || alineaActiveIndex === idx"
+                [attr.aria-selected]="isAlineaSelected(opt)"
+                (mousedown)="$event.preventDefault(); selectAlinea(opt.value)">
+                <span class="field-combobox__item-label">
+                  @if (isAlineaSelected(opt)) {
+                  <i class="fi fi-rr-check field-combobox__check" aria-hidden="true"></i>
+                  }
+                  {{ opt.label }}
+                </span>
+                <span class="field-combobox__item-meta">
+                  {{ opt.count }} disp.
+                </span>
+              </button>
+              }
+              }
+              @if (aliGroups.others.length > 0) {
+              <div class="field-combobox__group-title">
+                @if (aliGroups.forArticle.length > 0) {
+                Autres alinéas du texte ({{ aliGroups.others.length }})
+                } @else {
+                Alinéas déjà saisis dans ce texte ({{ aliGroups.others.length }})
+                }
+              </div>
+              @for (opt of aliGroups.others; track opt.value; let idx = $index) {
+              @let flatIdx = aliGroups.forArticle.length + idx;
+              <button type="button" role="option" class="field-combobox__item"
+                [class.active]="isAlineaSelected(opt) || alineaActiveIndex === flatIdx"
+                [attr.aria-selected]="isAlineaSelected(opt)"
+                (mousedown)="$event.preventDefault(); selectAlinea(opt.value)">
+                <span class="field-combobox__item-label">
+                  @if (isAlineaSelected(opt)) {
+                  <i class="fi fi-rr-check field-combobox__check" aria-hidden="true"></i>
+                  }
+                  {{ opt.label }}
+                </span>
+                <span class="field-combobox__item-meta">
+                  {{ opt.count }} disp.
+                </span>
+              </button>
+              }
+              }
+              @if (alinea.trim() && !alineaExactMatchExists) {
+              <button type="button" class="field-combobox__item field-combobox__item--create"
+                (mousedown)="$event.preventDefault(); selectAlinea(alinea.trim())">
+                <span class="field-combobox__item-label">
+                  <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+                  Utiliser le nouvel alinéa « {{ store.formatAlinea(alinea.trim()) }} »
+                </span>
+              </button>
+              }
+            </div>
+            }
+          </div>
+          <span class="hint">
+            @if (existingAlineaGroups.forArticle.length > 0) {
+            {{ existingAlineaGroups.forArticle.length }} alinéa{{ existingAlineaGroups.forArticle.length > 1 ? 's' : ''
+            }} déjà saisi{{ existingAlineaGroups.forArticle.length > 1 ? 's' : '' }} pour {{
+            store.formatArticle(article) }} — choisissez ou saisissez-en un nouveau.
+            } @else if (totalExistingAlineasCount > 0) {
+            {{ totalExistingAlineasCount }} alinéa{{ totalExistingAlineasCount > 1 ? 's' : '' }} déjà saisi{{
+            totalExistingAlineasCount > 1 ? 's' : '' }} dans ce texte — choisissez ou saisissez-en un nouveau.
+            } @else {
+            Optionnel — saisie libre (ex. Alinéa 1, 2e alinéa).
+            }
+          </span>
+        </div>
+      </div>
+
       <div class="field" style="margin-top:14px;">
         @if (isEdit) {
-          <label for="d-parent">
-            Disposition parente (si exception)
-          </label>
-          <select
-            id="d-parent"
-            name="id_parent"
-            [(ngModel)]="idParent"
-          >
-            <option value="">Aucune (règle principale)</option>
-            @for (c of parentCandidates; track c.id_disposition) {
-              <option [value]="'' + c.id_disposition">
-                {{ c.article ? c.article + ' — ' : '' }}{{ store.dispositionPorteeSummary(c) }} [{{ c.regime }}]
-              </option>
-            }
-          </select>
+        <label for="d-parent">
+          Disposition parente (si exception)
+        </label>
+        <select id="d-parent" name="id_parent" [(ngModel)]="idParent">
+          <option value="">Aucune (règle principale)</option>
+          @for (c of parentCandidates; track c.id_disposition) {
+          <option [value]="'' + c.id_disposition">
+            {{ store.formatArticleAlinea(c) ? store.formatArticleAlinea(c) + ' — ' : '' }}{{
+            store.dispositionPorteeSummary(c) }} [{{ c.regime }}]
+          </option>
+          }
+        </select>
         } @else {
-          <div class="parent-picker-header">
-            <label>
-              Disposition(s) parente(s) (si exception)
+        <div class="parent-picker-header">
+          <label>
+            Disposition(s) parente(s) (si exception)
+          </label>
+          @if (parentCandidates.length > 0 && !showParentPicker) {
+          <button type="button" class="btn btn-secondary btn-sm" (click)="showParentPicker = true">
+            <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+            <span>Rattacher à une ou plusieurs dispositions ({{ parentCandidates.length }})</span>
+          </button>
+          } @else if (showParentPicker && selectedParents.length === 0) {
+          <button type="button" class="btn-link-inline" (click)="showParentPicker = false">
+            Masquer (règle principale)
+          </button>
+          }
+        </div>
+
+        @if (parentCandidates.length === 0) {
+        <p class="hint" style="margin:4px 0 0;">
+          Aucune règle principale existante pour ce texte — cette saisie sera enregistrée comme règle principale.
+        </p>
+        } @else if (!showParentPicker) {
+        <p class="hint" style="margin:4px 0 0;">
+          Aucune disposition parente sélectionnée (règle principale). Cliquez sur le bouton ci-dessus pour créer une
+          exception liée à une ou plusieurs dispositions existantes.
+        </p>
+        } @else {
+        <div class="picker-box">
+          <div class="parent-picker-toolbar">
+            <input type="search" name="parent_search"
+              placeholder="Filtrer les dispositions mères (article, alinéa, portée, régime, verbatim)…"
+              [(ngModel)]="parentSearch" style="flex:1; min-width:220px;" />
+            <div class="parent-picker-toolbar__actions">
+              <span class="hint" style="white-space:nowrap;">
+                {{ selectedParents.length }} sélectionnée{{ selectedParents.length > 1 ? 's' : '' }}
+              </span>
+              @if (filteredParentCandidates.length > 1 && !allFilteredParentsSelected) {
+              <button type="button" class="btn-link-inline" (click)="selectAllFilteredParents()">
+                Tout sélectionner
+              </button>
+              }
+              @if (selectedParents.length > 0) {
+              <button type="button" class="btn-link-inline" (click)="clearSelectedParents()">
+                Tout effacer
+              </button>
+              }
+            </div>
+          </div>
+
+          @if (selectedParents.length > 0) {
+          <div class="selected-chips">
+            @for (p of selectedParents; track p.id_disposition) {
+            <span class="chip-remove chip-remove--parent">
+              @if (store.formatArticleAlinea(p); as parentRef) {
+              <span class="chip-portee-type">{{ parentRef }}</span>
+              }
+              {{ store.dispositionPorteeSummary(p) }}
+              <button type="button" [attr.aria-label]="'Retirer ' + store.dispositionPorteeSummary(p)"
+                (click)="removeParent(p.id_disposition)">
+                &times;
+              </button>
+            </span>
+            }
+          </div>
+          }
+
+          <div class="picker-list">
+            @if (filteredParentCandidates.length === 0) {
+            <div class="muted" style="padding:6px;">
+              Aucune disposition mère ne correspond à « {{ parentSearch }} ».
+            </div>
+            } @else {
+            @for (c of filteredParentCandidates; track c.id_disposition) {
+            <label class="picker-option parent-picker-option" [class.checked]="isParentSelected(c.id_disposition)">
+              <input type="checkbox" name="parent_opt" [value]="c.id_disposition"
+                [checked]="isParentSelected(c.id_disposition)"
+                (change)="toggleParent(c.id_disposition, $any($event.target).checked)" />
+              <div class="parent-picker-option__body">
+                <div class="parent-picker-option__head">
+                  @if (c.article) {
+                  <span class="tag tag--primary tag--xs">{{ store.formatArticle(c.article) }}</span>
+                  }
+                  @if (c.alinea) {
+                  <span class="tag tag--alinea tag--xs">{{ store.formatAlinea(c.alinea) }}</span>
+                  }
+                  <strong><app-portees-display [disposition]="c" [compact]="true" /></strong>
+                  <app-tag-badge [variant]="store.regimeVariant(c.regime)" [label]="c.regime" />
+                </div>
+                @if (c.verbatim) {
+                <div class="parent-picker-option__verbatim">« {{ c.verbatim }} »</div>
+                }
+              </div>
             </label>
-            @if (parentCandidates.length > 0 && !showParentPicker) {
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm"
-                (click)="showParentPicker = true"
-              >
-                <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
-                <span>Rattacher à une ou plusieurs dispositions ({{ parentCandidates.length }})</span>
-              </button>
-            } @else if (showParentPicker && selectedParents.length === 0) {
-              <button
-                type="button"
-                class="btn-link-inline"
-                (click)="showParentPicker = false"
-              >
-                Masquer (règle principale)
-              </button>
+            }
             }
           </div>
 
-          @if (parentCandidates.length === 0) {
-            <p class="hint" style="margin:4px 0 0;">
-              Aucune règle principale existante pour ce texte — cette saisie sera enregistrée comme règle principale.
-            </p>
-          } @else if (!showParentPicker) {
-            <p class="hint" style="margin:4px 0 0;">
-              Aucune disposition parente sélectionnée (règle principale). Cliquez sur le bouton ci-dessus pour créer une exception liée à une ou plusieurs dispositions existantes.
-            </p>
-          } @else {
-            <div class="picker-box">
-              <div class="parent-picker-toolbar">
-                <input
-                  type="search"
-                  name="parent_search"
-                  placeholder="Filtrer les dispositions mères (article, portée, régime, verbatim)…"
-                  [(ngModel)]="parentSearch"
-                  style="flex:1; min-width:220px;"
-                />
-                <div class="parent-picker-toolbar__actions">
-                  <span class="hint" style="white-space:nowrap;">
-                    {{ selectedParents.length }} sélectionnée{{ selectedParents.length > 1 ? 's' : '' }}
-                  </span>
-                  @if (filteredParentCandidates.length > 1 && !allFilteredParentsSelected) {
-                    <button
-                      type="button"
-                      class="btn-link-inline"
-                      (click)="selectAllFilteredParents()"
-                    >
-                      Tout sélectionner
-                    </button>
-                  }
-                  @if (selectedParents.length > 0) {
-                    <button
-                      type="button"
-                      class="btn-link-inline"
-                      (click)="clearSelectedParents()"
-                    >
-                      Tout effacer
-                    </button>
-                  }
-                </div>
-              </div>
-
-              @if (selectedParents.length > 0) {
-                <div class="selected-chips">
-                  @for (p of selectedParents; track p.id_disposition) {
-                    <span class="chip-remove chip-remove--parent">
-                      @if (p.article) {
-                        <span class="chip-portee-type">{{ p.article }}</span>
-                      }
-                      {{ store.dispositionPorteeSummary(p) }}
-                      <button
-                        type="button"
-                        [attr.aria-label]="'Retirer ' + store.dispositionPorteeSummary(p)"
-                        (click)="removeParent(p.id_disposition)"
-                      >
-                        &times;
-                      </button>
-                    </span>
-                  }
-                </div>
-              }
-
-              <div class="picker-list">
-                @if (filteredParentCandidates.length === 0) {
-                  <div class="muted" style="padding:6px;">
-                    Aucune disposition mère ne correspond à « {{ parentSearch }} ».
-                  </div>
-                } @else {
-                  @for (c of filteredParentCandidates; track c.id_disposition) {
-                    <label
-                      class="picker-option parent-picker-option"
-                      [class.checked]="isParentSelected(c.id_disposition)"
-                    >
-                      <input
-                        type="checkbox"
-                        name="parent_opt"
-                        [value]="c.id_disposition"
-                        [checked]="isParentSelected(c.id_disposition)"
-                        (change)="toggleParent(c.id_disposition, $any($event.target).checked)"
-                      />
-                      <div class="parent-picker-option__body">
-                        <div class="parent-picker-option__head">
-                          @if (c.article) {
-                            <span class="tag tag--primary tag--xs">{{ c.article }}</span>
-                          }
-                          <strong><app-portees-display [disposition]="c" [compact]="true" /></strong>
-                          <app-tag-badge [variant]="store.regimeVariant(c.regime)" [label]="c.regime" />
-                        </div>
-                        @if (c.verbatim) {
-                          <div class="parent-picker-option__verbatim">« {{ c.verbatim }} »</div>
-                        }
-                      </div>
-                    </label>
-                  }
-                }
-              </div>
-
-              <div class="hint" style="margin-top:8px;">
-                Sélectionnez une ou plusieurs dispositions mères : l'exception sera créée automatiquement sur chacune d'elles sans avoir à tout ressaisir.
-              </div>
-            </div>
-          }
+          <div class="hint" style="margin-top:8px;">
+            Sélectionnez une ou plusieurs dispositions mères : l'exception sera créée automatiquement sur chacune
+            d'elles sans avoir à tout ressaisir.
+          </div>
+        </div>
+        }
         }
       </div>
 
@@ -230,14 +362,9 @@
         <label for="d-verbatim">
           Verbatim — phrase source du texte <span class="req">*</span>
         </label>
-        <textarea
-          id="d-verbatim"
-          name="verbatim"
-          rows="3"
-          required
+        <textarea id="d-verbatim" name="verbatim" rows="3" required
           placeholder="Copier-coller exact de la phrase source du texte réglementaire…"
-          [(ngModel)]="verbatim"
-        ></textarea>
+          [(ngModel)]="verbatim"></textarea>
       </div>
     </div>
 
@@ -248,26 +375,24 @@
         <div>
           <h3>Activités réglementées</h3>
           <p>
-            Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et qualificatifs (attributs transversaux et pratiques associées), puis reliez-les avec les connecteurs logiques <strong>ET</strong> / <strong>OU</strong>.
+            Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et
+            qualificatifs (attributs transversaux et pratiques associées), puis reliez-les avec les connecteurs logiques
+            <strong>ET</strong> / <strong>OU</strong>.
           </p>
         </div>
       </div>
 
       @if (matrixSuggestions.length > 0) {
-        <div class="suggestion-box">
-          <div class="suggestion-box__title">Suggestion</div>
-          <div class="suggestion-pills">
-            @for (sug of matrixSuggestions; track sug.code) {
-              <button
-                type="button"
-                class="suggestion-pill"
-                (click)="applyMatrixSuggestion(sug.code)"
-              >
-                + {{ sug.label }}
-              </button>
-            }
-          </div>
+      <div class="suggestion-box">
+        <div class="suggestion-box__title">Suggestion</div>
+        <div class="suggestion-pills">
+          @for (sug of matrixSuggestions; track sug.code) {
+          <button type="button" class="suggestion-pill" (click)="applyMatrixSuggestion(sug.code)">
+            + {{ sug.label }}
+          </button>
+          }
         </div>
+      </div>
       }
 
       <div class="field" style="margin-bottom:14px;">
@@ -275,58 +400,40 @@
           Type(s) de portée <span class="req">*</span>
         </label>
         <div class="choice-cards choice-cards--3" role="tablist" aria-label="Sections de portée">
-          <button
-            type="button"
-            role="tab"
-            class="choice-card choice-card--tab"
-            [class.active]="activePorteeTab === 'Activité'"
-            [class.has-selection]="countForType('Activité') > 0"
-            [attr.aria-selected]="activePorteeTab === 'Activité'"
-            (click)="selectPorteeTab('Activité')"
-          >
+          <button type="button" role="tab" class="choice-card choice-card--tab"
+            [class.active]="activePorteeTab === 'Activité'" [class.has-selection]="countForType('Activité') > 0"
+            [attr.aria-selected]="activePorteeTab === 'Activité'" (click)="selectPorteeTab('Activité')">
             <div class="choice-card-body">
               <div class="choice-card-top">
                 <strong>Activité (ZPF)</strong>
                 @if (countForType('Activité') > 0) {
-                  <span class="choice-card-count">{{ countForType('Activité') }}</span>
+                <span class="choice-card-count">{{ countForType('Activité') }}</span>
                 }
               </div>
               <span>Code du référentiel des activités ZPF</span>
             </div>
           </button>
-          <button
-            type="button"
-            role="tab"
-            class="choice-card choice-card--tab"
-            [class.active]="activePorteeTab === 'Thème'"
-            [class.has-selection]="countForType('Thème') > 0"
-            [attr.aria-selected]="activePorteeTab === 'Thème'"
-            (click)="selectPorteeTab('Thème')"
-          >
+          <button type="button" role="tab" class="choice-card choice-card--tab"
+            [class.active]="activePorteeTab === 'Thème'" [class.has-selection]="countForType('Thème') > 0"
+            [attr.aria-selected]="activePorteeTab === 'Thème'" (click)="selectPorteeTab('Thème')">
             <div class="choice-card-body">
               <div class="choice-card-top">
                 <strong>Thème transversal</strong>
                 @if (countForType('Thème') > 0) {
-                  <span class="choice-card-count">{{ countForType('Thème') }}</span>
+                <span class="choice-card-count">{{ countForType('Thème') }}</span>
                 }
               </div>
               <span>Catégorie thématique globale</span>
             </div>
           </button>
-          <button
-            type="button"
-            role="tab"
-            class="choice-card choice-card--tab"
-            [class.active]="activePorteeTab === 'Qualificatif'"
-            [class.has-selection]="countForType('Qualificatif') > 0"
-            [attr.aria-selected]="activePorteeTab === 'Qualificatif'"
-            (click)="selectPorteeTab('Qualificatif')"
-          >
+          <button type="button" role="tab" class="choice-card choice-card--tab"
+            [class.active]="activePorteeTab === 'Qualificatif'" [class.has-selection]="countForType('Qualificatif') > 0"
+            [attr.aria-selected]="activePorteeTab === 'Qualificatif'" (click)="selectPorteeTab('Qualificatif')">
             <div class="choice-card-body">
               <div class="choice-card-top">
                 <strong>Qualificatifs</strong>
                 @if (countForType('Qualificatif') > 0) {
-                  <span class="choice-card-count">{{ countForType('Qualificatif') }}</span>
+                <span class="choice-card-count">{{ countForType('Qualificatif') }}</span>
                 }
               </div>
               <span>Attributs transversaux et pratiques associées</span>
@@ -341,393 +448,278 @@
         </label>
         <div class="picker-box">
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <input
-              type="search"
-              name="portee_search"
-              [placeholder]="
+            <input type="search" name="portee_search" [placeholder]="
                 activePorteeTab === 'Thème'
                   ? 'Filtrer les thèmes transversaux…'
                   : activePorteeTab === 'Qualificatif'
                     ? 'Filtrer les qualificatifs (attribut, valeur, code, branche)…'
                     : 'Filtrer les activités ZPF (code, libellé, exemple)…'
-              "
-              [(ngModel)]="porteeSearch"
-              style="flex:1; min-width:220px;"
-            />
+              " [(ngModel)]="porteeSearch" style="flex:1; min-width:220px;" />
             @if (activePorteeTab === 'Qualificatif') {
-              <label class="picker-toolbar-check">
-                <input
-                  type="checkbox"
-                  name="show_all_pratiques"
-                  [(ngModel)]="showAllPratiques"
-                />
-                <span>Afficher toutes les pratiques (toutes branches)</span>
-              </label>
+            <label class="picker-toolbar-check">
+              <input type="checkbox" name="show_all_pratiques" [(ngModel)]="showAllPratiques" />
+              <span>Afficher toutes les pratiques (toutes branches)</span>
+            </label>
             } @else {
-              <span class="hint" style="white-space:nowrap;">
-                Sélection multiple multi-sections avec connecteurs ET / OU
-              </span>
+            <span class="hint" style="white-space:nowrap;">
+              Sélection multiple multi-sections avec connecteurs ET / OU
+            </span>
             }
           </div>
 
           @if (selectedPortees.length > 0) {
-            @let pAnalysis = parenAnalysis;
-            <div class="logic-chips-bar">
-              <div class="selected-chips selected-chips--logic">
-                @for (p of selectedPortees; track porteeKey(p); let idx = $index) {
-                  @if (idx > 0) {
-                    @let op = porteeConnector(p);
-                    <button
-                      type="button"
-                      class="logic-toggle"
-                      [class.logic-toggle--et]="op === 'ET'"
-                      [class.logic-toggle--ou]="op === 'OU'"
-                      [class.logic-toggle--draggable]="selectedPortees.length > 2"
-                      [class.logic-toggle--dragging]="isConnectorDragging(idx)"
-                      [class.logic-toggle--drop-target]="isConnectorDropTarget(idx)"
-                      [draggable]="selectedPortees.length > 2"
-                      [attr.title]="
+          @let pAnalysis = parenAnalysis;
+          <div class="logic-chips-bar">
+            <div class="selected-chips selected-chips--logic">
+              @for (p of selectedPortees; track porteeKey(p); let idx = $index) {
+              @if (idx > 0) {
+              @let op = porteeConnector(p);
+              <button type="button" class="logic-toggle" [class.logic-toggle--et]="op === 'ET'"
+                [class.logic-toggle--ou]="op === 'OU'" [class.logic-toggle--draggable]="selectedPortees.length > 2"
+                [class.logic-toggle--dragging]="isConnectorDragging(idx)"
+                [class.logic-toggle--drop-target]="isConnectorDropTarget(idx)" [draggable]="selectedPortees.length > 2"
+                [attr.title]="
                         selectedPortees.length > 2
                           ? 'Cliquer pour basculer ET/OU, ou glisser-déposer sur un autre connecteur (actuellement : ' + op + ')'
                           : 'Cliquer pour basculer entre ET et OU (actuellement : ' + op + ')'
-                      "
-                      [attr.aria-label]="'Connecteur logique : ' + op + '. Cliquer pour inverser.'"
-                      (click)="togglePorteeConnector(idx)"
-                      (dragstart)="onConnectorDragStart($event, idx)"
-                      (dragover)="onConnectorDragOver($event, idx)"
-                      (drop)="onConnectorDrop($event, idx)"
-                      (dragend)="onDragEnd()"
-                    >
-                      <span>{{ op }}</span>
-                      <span class="logic-toggle__arrows" aria-hidden="true">⇄</span>
-                    </button>
-                  }
+                      " [attr.aria-label]="'Connecteur logique : ' + op + '. Cliquer pour inverser.'"
+                (click)="togglePorteeConnector(idx)" (dragstart)="onConnectorDragStart($event, idx)"
+                (dragover)="onConnectorDragOver($event, idx)" (drop)="onConnectorDrop($event, idx)"
+                (dragend)="onDragEnd()">
+                <span>{{ op }}</span>
+                <span class="logic-toggle__arrows" aria-hidden="true">⇄</span>
+              </button>
+              }
 
-                  @for (k of openParensRange(p); track k) {
-                    <span
-                      class="logic-paren-chip logic-paren-chip--open"
-                      [class.logic-paren-chip--highlighted]="isParenHighlighted('open', idx, k)"
-                      [class.logic-paren-chip--unbalanced]="isParenUnmatched('open', idx, k)"
-                      [class.logic-paren-chip--dragging]="isParenDragging('open', idx, k)"
-                      draggable="true"
-                      title="Glisser-déposer (ou utiliser ‹ ›) pour déplacer la parenthèse ouvrante"
-                      (mouseenter)="setHoveredParen('open', idx, k)"
-                      (mouseleave)="clearHoveredParen()"
-                      (dragstart)="onParenDragStart($event, 'open', idx, k)"
-                      (dragover)="onParenDragOver($event, 'open', idx)"
-                      (drop)="onParenDrop($event, 'open', idx)"
-                      (dragend)="onDragEnd()"
-                    >
-                      <button
-                        type="button"
-                        class="logic-paren-chip__nav"
-                        draggable="false"
-                        [disabled]="idx === 0"
-                        aria-label="Déplacer la parenthèse ouvrante vers la gauche"
-                        title="Déplacer vers la gauche"
-                        (click)="$event.stopPropagation(); moveParenBy('open', idx, -1)"
-                      >
-                        ‹
-                      </button>
-                      <span class="logic-paren-chip__glyph" aria-hidden="true">(</span>
-                      <button
-                        type="button"
-                        class="logic-paren-chip__nav"
-                        draggable="false"
-                        [disabled]="idx === selectedPortees.length - 1"
-                        aria-label="Déplacer la parenthèse ouvrante vers la droite"
-                        title="Déplacer vers la droite"
-                        (click)="$event.stopPropagation(); moveParenBy('open', idx, 1)"
-                      >
-                        ›
-                      </button>
-                      <button
-                        type="button"
-                        class="logic-paren-chip__remove"
-                        draggable="false"
-                        aria-label="Retirer cette parenthèse"
-                        title="Retirer cette parenthèse (et sa paire)"
-                        (click)="$event.stopPropagation(); removeParen('open', idx, k)"
-                      >
-                        &times;
-                      </button>
-                    </span>
-                  }
+              @for (k of openParensRange(p); track k) {
+              <span class="logic-paren-chip logic-paren-chip--open"
+                [class.logic-paren-chip--highlighted]="isParenHighlighted('open', idx, k)"
+                [class.logic-paren-chip--unbalanced]="isParenUnmatched('open', idx, k)"
+                [class.logic-paren-chip--dragging]="isParenDragging('open', idx, k)" draggable="true"
+                title="Glisser-déposer (ou utiliser ‹ ›) pour déplacer la parenthèse ouvrante"
+                (mouseenter)="setHoveredParen('open', idx, k)" (mouseleave)="clearHoveredParen()"
+                (dragstart)="onParenDragStart($event, 'open', idx, k)" (dragover)="onParenDragOver($event, 'open', idx)"
+                (drop)="onParenDrop($event, 'open', idx)" (dragend)="onDragEnd()">
+                <button type="button" class="logic-paren-chip__nav" draggable="false" [disabled]="idx === 0"
+                  aria-label="Déplacer la parenthèse ouvrante vers la gauche" title="Déplacer vers la gauche"
+                  (click)="$event.stopPropagation(); moveParenBy('open', idx, -1)">
+                  ‹
+                </button>
+                <span class="logic-paren-chip__glyph" aria-hidden="true">(</span>
+                <button type="button" class="logic-paren-chip__nav" draggable="false"
+                  [disabled]="idx === selectedPortees.length - 1"
+                  aria-label="Déplacer la parenthèse ouvrante vers la droite" title="Déplacer vers la droite"
+                  (click)="$event.stopPropagation(); moveParenBy('open', idx, 1)">
+                  ›
+                </button>
+                <button type="button" class="logic-paren-chip__remove" draggable="false"
+                  aria-label="Retirer cette parenthèse" title="Retirer cette parenthèse (et sa paire)"
+                  (click)="$event.stopPropagation(); removeParen('open', idx, k)">
+                  &times;
+                </button>
+              </span>
+              }
 
-                  <span
-                    class="chip-remove"
-                    [class.chip-remove--activite]="p.type_portee === 'Activité'"
-                    [class.chip-remove--theme]="p.type_portee === 'Thème'"
-                    [class.chip-remove--qualificatif]="p.type_portee === 'Qualificatif'"
-                    [class.chip-remove--draggable]="selectedPortees.length > 1"
-                    [class.chip-remove--dragging]="isPorteeDragging(idx)"
-                    [class.chip-drop-before]="isPorteeDropBefore(idx)"
-                    [class.chip-drop-after]="isPorteeDropAfter(idx)"
-                    [draggable]="selectedPortees.length > 1"
-                    [attr.title]="
+              <span class="chip-remove" [class.chip-remove--activite]="p.type_portee === 'Activité'"
+                [class.chip-remove--theme]="p.type_portee === 'Thème'"
+                [class.chip-remove--qualificatif]="p.type_portee === 'Qualificatif'"
+                [class.chip-remove--draggable]="selectedPortees.length > 1"
+                [class.chip-remove--dragging]="isPorteeDragging(idx)" [class.chip-drop-before]="isPorteeDropBefore(idx)"
+                [class.chip-drop-after]="isPorteeDropAfter(idx)" [draggable]="selectedPortees.length > 1" [attr.title]="
                       selectedPortees.length > 1
                         ? 'Glisser-déposer pour réorganiser l\'ordre des portées'
                         : null
-                    "
-                    (dragstart)="onPorteeDragStart($event, idx)"
-                    (dragover)="onPorteeDragOver($event, idx)"
-                    (drop)="onPorteeDrop($event, idx)"
-                    (dragend)="onDragEnd()"
-                  >
-                    @if (selectedPortees.length > 1) {
-                      <span class="chip-drag-handle" aria-hidden="true">⋮⋮</span>
-                    }
-                    <span class="chip-portee-type">{{ p.type_portee }}</span>
-                    <span class="chip-portee-label">{{ porteeDisplayLabel(p) }}</span>
-                    @if (selectedPortees.length > 1) {
-                      <span class="chip-move-group">
-                        <button
-                          type="button"
-                          class="chip-move-btn"
-                          draggable="false"
-                          [disabled]="idx === 0"
-                          [attr.aria-label]="'Déplacer ' + porteeDisplayLabel(p) + ' vers la gauche'"
-                          title="Déplacer vers la gauche"
-                          (click)="$event.stopPropagation(); movePorteeBy(idx, -1)"
-                        >
-                          ‹
-                        </button>
-                        <button
-                          type="button"
-                          class="chip-move-btn"
-                          draggable="false"
-                          [disabled]="idx === selectedPortees.length - 1"
-                          [attr.aria-label]="'Déplacer ' + porteeDisplayLabel(p) + ' vers la droite'"
-                          title="Déplacer vers la droite"
-                          (click)="$event.stopPropagation(); movePorteeBy(idx, 1)"
-                        >
-                          ›
-                        </button>
-                      </span>
-                    }
-                    <button
-                      type="button"
-                      draggable="false"
-                      [attr.aria-label]="'Retirer ' + porteeDisplayLabel(p)"
-                      (click)="$event.stopPropagation(); removePortee(p.type_portee, p.code_portee)"
-                    >
-                      &times;
-                    </button>
-                  </span>
-
-                  @for (k of closeParensRange(p); track k) {
-                    <span
-                      class="logic-paren-chip logic-paren-chip--close"
-                      [class.logic-paren-chip--highlighted]="isParenHighlighted('close', idx, k)"
-                      [class.logic-paren-chip--unbalanced]="isParenUnmatched('close', idx, k)"
-                      [class.logic-paren-chip--dragging]="isParenDragging('close', idx, k)"
-                      draggable="true"
-                      title="Glisser-déposer (ou utiliser ‹ ›) pour déplacer la parenthèse fermante"
-                      (mouseenter)="setHoveredParen('close', idx, k)"
-                      (mouseleave)="clearHoveredParen()"
-                      (dragstart)="onParenDragStart($event, 'close', idx, k)"
-                      (dragover)="onParenDragOver($event, 'close', idx)"
-                      (drop)="onParenDrop($event, 'close', idx)"
-                      (dragend)="onDragEnd()"
-                    >
-                      <button
-                        type="button"
-                        class="logic-paren-chip__nav"
-                        draggable="false"
-                        [disabled]="idx === 0"
-                        aria-label="Déplacer la parenthèse fermante vers la gauche"
-                        title="Déplacer vers la gauche"
-                        (click)="$event.stopPropagation(); moveParenBy('close', idx, -1)"
-                      >
-                        ‹
-                      </button>
-                      <span class="logic-paren-chip__glyph" aria-hidden="true">)</span>
-                      <button
-                        type="button"
-                        class="logic-paren-chip__nav"
-                        draggable="false"
-                        [disabled]="idx === selectedPortees.length - 1"
-                        aria-label="Déplacer la parenthèse fermante vers la droite"
-                        title="Déplacer vers la droite"
-                        (click)="$event.stopPropagation(); moveParenBy('close', idx, 1)"
-                      >
-                        ›
-                      </button>
-                      <button
-                        type="button"
-                        class="logic-paren-chip__remove"
-                        draggable="false"
-                        aria-label="Retirer cette parenthèse"
-                        title="Retirer cette parenthèse (et sa paire)"
-                        (click)="$event.stopPropagation(); removeParen('close', idx, k)"
-                      >
-                        &times;
-                      </button>
-                    </span>
-                  }
+                    " (dragstart)="onPorteeDragStart($event, idx)" (dragover)="onPorteeDragOver($event, idx)"
+                (drop)="onPorteeDrop($event, idx)" (dragend)="onDragEnd()">
+                @if (selectedPortees.length > 1) {
+                <span class="chip-drag-handle" aria-hidden="true">⋮⋮</span>
                 }
-              </div>
+                <span class="chip-portee-type">{{ p.type_portee }}</span>
+                <span class="chip-portee-label">{{ porteeDisplayLabel(p) }}</span>
+                @if (selectedPortees.length > 1) {
+                <span class="chip-move-group">
+                  <button type="button" class="chip-move-btn" draggable="false" [disabled]="idx === 0"
+                    [attr.aria-label]="'Déplacer ' + porteeDisplayLabel(p) + ' vers la gauche'"
+                    title="Déplacer vers la gauche" (click)="$event.stopPropagation(); movePorteeBy(idx, -1)">
+                    ‹
+                  </button>
+                  <button type="button" class="chip-move-btn" draggable="false"
+                    [disabled]="idx === selectedPortees.length - 1"
+                    [attr.aria-label]="'Déplacer ' + porteeDisplayLabel(p) + ' vers la droite'"
+                    title="Déplacer vers la droite" (click)="$event.stopPropagation(); movePorteeBy(idx, 1)">
+                    ›
+                  </button>
+                </span>
+                }
+                <button type="button" draggable="false" [attr.aria-label]="'Retirer ' + porteeDisplayLabel(p)"
+                  (click)="$event.stopPropagation(); removePortee(p.type_portee, p.code_portee)">
+                  &times;
+                </button>
+              </span>
 
-              @if (!pAnalysis.balanced && pAnalysis.error) {
-                <div class="logic-paren-warning" role="alert">
-                  <i class="fi fi-rr-exclamation" aria-hidden="true"></i>
-                  <span>{{ pAnalysis.error }}</span>
-                </div>
+              @for (k of closeParensRange(p); track k) {
+              <span class="logic-paren-chip logic-paren-chip--close"
+                [class.logic-paren-chip--highlighted]="isParenHighlighted('close', idx, k)"
+                [class.logic-paren-chip--unbalanced]="isParenUnmatched('close', idx, k)"
+                [class.logic-paren-chip--dragging]="isParenDragging('close', idx, k)" draggable="true"
+                title="Glisser-déposer (ou utiliser ‹ ›) pour déplacer la parenthèse fermante"
+                (mouseenter)="setHoveredParen('close', idx, k)" (mouseleave)="clearHoveredParen()"
+                (dragstart)="onParenDragStart($event, 'close', idx, k)"
+                (dragover)="onParenDragOver($event, 'close', idx)" (drop)="onParenDrop($event, 'close', idx)"
+                (dragend)="onDragEnd()">
+                <button type="button" class="logic-paren-chip__nav" draggable="false" [disabled]="idx === 0"
+                  aria-label="Déplacer la parenthèse fermante vers la gauche" title="Déplacer vers la gauche"
+                  (click)="$event.stopPropagation(); moveParenBy('close', idx, -1)">
+                  ‹
+                </button>
+                <span class="logic-paren-chip__glyph" aria-hidden="true">)</span>
+                <button type="button" class="logic-paren-chip__nav" draggable="false"
+                  [disabled]="idx === selectedPortees.length - 1"
+                  aria-label="Déplacer la parenthèse fermante vers la droite" title="Déplacer vers la droite"
+                  (click)="$event.stopPropagation(); moveParenBy('close', idx, 1)">
+                  ›
+                </button>
+                <button type="button" class="logic-paren-chip__remove" draggable="false"
+                  aria-label="Retirer cette parenthèse" title="Retirer cette parenthèse (et sa paire)"
+                  (click)="$event.stopPropagation(); removeParen('close', idx, k)">
+                  &times;
+                </button>
+              </span>
               }
-
-              @if (selectedPortees.length > 1 || pAnalysis.hasAnyParens) {
-                <div class="logic-chips-helper">
-                  <span class="hint">
-                    Glissez-déposez (ou utilisez <strong>‹ ›</strong>) pour réorganiser portées, connecteurs et parenthèses. Cliquez sur <strong>ET</strong> / <strong>OU</strong> pour inverser.
-                  </span>
-                  <div class="logic-bulk-actions">
-                    @if (selectedPortees.length > 1) {
-                      <button
-                        type="button"
-                        class="logic-paren-btn"
-                        title="Ajouter une paire de parenthèses déplaçables"
-                        (click)="addParentheses()"
-                      >
-                        + ( ) Parenthèses
-                      </button>
-                    }
-                    @if (pAnalysis.hasAnyParens) {
-                      <button
-                        type="button"
-                        class="btn-link-inline"
-                        (click)="clearParentheses()"
-                      >
-                        Retirer ( )
-                      </button>
-                    }
-                    @if (selectedPortees.length > 2) {
-                      <span class="muted">·</span>
-                      <button
-                        type="button"
-                        class="btn-link-inline"
-                        (click)="setAllPorteesConnector('ET')"
-                      >
-                        Tout en ET
-                      </button>
-                      <span class="muted">·</span>
-                      <button
-                        type="button"
-                        class="btn-link-inline"
-                        (click)="setAllPorteesConnector('OU')"
-                      >
-                        Tout en OU
-                      </button>
-                    }
-                  </div>
-                </div>
               }
             </div>
+
+            @if (!pAnalysis.balanced && pAnalysis.error) {
+            <div class="logic-paren-warning" role="alert">
+              <i class="fi fi-rr-exclamation" aria-hidden="true"></i>
+              <span>{{ pAnalysis.error }}</span>
+            </div>
+            }
+
+            @if (selectedPortees.length > 1 || pAnalysis.hasAnyParens) {
+            <div class="logic-chips-helper">
+              <span class="hint">
+                Glissez-déposez (ou utilisez <strong>‹ ›</strong>) pour réorganiser portées, connecteurs et parenthèses.
+                Cliquez sur <strong>ET</strong> / <strong>OU</strong> pour inverser.
+              </span>
+              <div class="logic-bulk-actions">
+                @if (selectedPortees.length > 1) {
+                <button type="button" class="logic-paren-btn" title="Ajouter une paire de parenthèses déplaçables"
+                  (click)="addParentheses()">
+                  + ( ) Parenthèses
+                </button>
+                }
+                @if (pAnalysis.hasAnyParens) {
+                <button type="button" class="btn-link-inline" (click)="clearParentheses()">
+                  Retirer ( )
+                </button>
+                }
+                @if (selectedPortees.length > 2) {
+                <span class="muted">·</span>
+                <button type="button" class="btn-link-inline" (click)="setAllPorteesConnector('ET')">
+                  Tout en ET
+                </button>
+                <span class="muted">·</span>
+                <button type="button" class="btn-link-inline" (click)="setAllPorteesConnector('OU')">
+                  Tout en OU
+                </button>
+                }
+              </div>
+            </div>
+            }
+          </div>
           }
 
           <div class="picker-list">
             @if (activePorteeTab === 'Qualificatif') {
-              @if (filteredQualificatifGroups.length === 0) {
-                <div class="picker-empty">
-                  Aucun qualificatif ne correspond à « {{ qualificatifSearch }} ».
-                </div>
-              } @else {
-                @for (g of filteredQualificatifGroups; track g.title) {
-                  <div class="picker-group-header">{{ g.title }}</div>
-                  @for (it of g.items; track it.code) {
-                    <label
-                      class="picker-option picker-option--nested picker-option--qualificatif"
-                      [class.checked]="isPorteeSelected('Qualificatif', it.code)"
-                    >
-                      <input
-                        type="checkbox"
-                        name="portee_opt"
-                        [value]="it.code"
-                        [checked]="isPorteeSelected('Qualificatif', it.code)"
-                        (change)="togglePortee('Qualificatif', it.code, $any($event.target).checked)"
-                      />
-                      <div class="picker-option__body">
-                        <div class="picker-option__main">
-                          <span class="picker-option__code">{{ it.code }}</span>
-                          <span class="picker-option__label">{{ it.attribut }} : {{ it.valeur }}</span>
-                        </div>
-                        @if (it.description) {
-                          <div class="picker-option__detail">{{ it.description }}</div>
-                        }
-                      </div>
-                    </label>
-                  }
-                }
-                @if (!showAllPratiques && !qualificatifSearch.trim() && selectedActiviteCodes.length === 0) {
-                  <div class="picker-empty">
-                    Sélectionnez une activité ZPF, saisissez un mot-clé ou cochez « Afficher toutes les pratiques » pour afficher les pratiques associées par branche.
-                  </div>
-                }
-              }
-            } @else if (activePorteeTab === 'Thème') {
-              @if (filteredThemes.length === 0) {
-                <div class="picker-empty">
-                  Aucun thème transversal ne correspond à « {{ themeSearch }} ».
-                </div>
-              } @else {
-                @for (t of filteredThemes; track t.code) {
-                  <label
-                    class="picker-option picker-option--theme"
-                    [class.checked]="isPorteeSelected('Thème', t.code)"
-                  >
-                    <input
-                      type="checkbox"
-                      name="portee_opt"
-                      [value]="t.code"
-                      [checked]="isPorteeSelected('Thème', t.code)"
-                      (change)="togglePortee('Thème', t.code, $any($event.target).checked)"
-                    />
-                    <div class="picker-option__body">
-                      <div class="picker-option__main">
-                        <span class="picker-option__label">{{ t.label }}</span>
-                      </div>
-                    </div>
-                  </label>
-                }
-              }
+            @if (filteredQualificatifGroups.length === 0) {
+            <div class="picker-empty">
+              Aucun qualificatif ne correspond à « {{ qualificatifSearch }} ».
+            </div>
             } @else {
-              @if (visibleActivites.length === 0) {
-                <div class="picker-empty">
-                  Aucune activité ZPF ne correspond à « {{ activiteSearch }} ».
+            @for (g of filteredQualificatifGroups; track g.title) {
+            <div class="picker-group-header">{{ g.title }}</div>
+            @for (it of g.items; track it.code) {
+            <label class="picker-option picker-option--nested picker-option--qualificatif"
+              [class.picker-option--nested-lvl2]="it.niveau === 2"
+              [class.checked]="isPorteeSelected('Qualificatif', it.code)">
+              <input type="checkbox" name="portee_opt" [value]="it.code"
+                [checked]="isPorteeSelected('Qualificatif', it.code)"
+                (change)="togglePortee('Qualificatif', it.code, $any($event.target).checked)" />
+              <div class="picker-option__body">
+                <div class="picker-option__main">
+                  <span class="picker-option__code">{{ it.code }}</span>
+                  <span class="picker-option__label">
+                    @if (it.parent_valeur) {
+                    {{ it.parent_valeur }} : {{ it.valeur }}
+                    } @else {
+                    {{ it.attribut }} : {{ it.valeur }}
+                    }
+                  </span>
                 </div>
-              } @else {
-                @for (a of visibleActivites; track a.code) {
-                  <label
-                    class="picker-option"
-                    [class.lvl-0]="a.niveau === 0"
-                    [class.lvl-1]="!activiteSearch.trim() && a.niveau === 1"
-                    [class.lvl-2]="!activiteSearch.trim() && a.niveau === 2"
-                    [class.lvl-3]="!activiteSearch.trim() && a.niveau === 3"
-                    [class.checked]="isPorteeSelected('Activité', a.code)"
-                  >
-                    <input
-                      type="checkbox"
-                      name="portee_opt"
-                      [value]="a.code"
-                      [checked]="isPorteeSelected('Activité', a.code)"
-                      (change)="togglePortee('Activité', a.code, $any($event.target).checked)"
-                    />
-                    <div class="picker-option__body">
-                      <div class="picker-option__main">
-                        <span class="picker-option__code">{{ a.code }}</span>
-                        <span class="picker-option__label">{{ a.libelle }}</span>
-                      </div>
-                      @if (a.exemples) {
-                        <div class="picker-option__detail">Ex. {{ a.exemples }}</div>
-                      }
-                    </div>
-                  </label>
+                @if (it.description) {
+                <div class="picker-option__detail">{{ it.description }}</div>
                 }
-                @if (extraActivitesCount > 0) {
-                  <div class="picker-empty">
-                    … {{ extraActivitesCount }} autres résultats : affinez la recherche.
-                  </div>
+              </div>
+            </label>
+            }
+            }
+            @if (!showAllPratiques && !qualificatifSearch.trim() && selectedActiviteCodes.length === 0) {
+            <div class="picker-empty">
+              Sélectionnez une activité ZPF, saisissez un mot-clé ou cochez « Afficher toutes les pratiques » pour
+              afficher les pratiques associées par branche.
+            </div>
+            }
+            }
+            } @else if (activePorteeTab === 'Thème') {
+            @if (filteredThemes.length === 0) {
+            <div class="picker-empty">
+              Aucun thème transversal ne correspond à « {{ themeSearch }} ».
+            </div>
+            } @else {
+            @for (t of filteredThemes; track t.code) {
+            <label class="picker-option picker-option--theme" [class.checked]="isPorteeSelected('Thème', t.code)">
+              <input type="checkbox" name="portee_opt" [value]="t.code" [checked]="isPorteeSelected('Thème', t.code)"
+                (change)="togglePortee('Thème', t.code, $any($event.target).checked)" />
+              <div class="picker-option__body">
+                <div class="picker-option__main">
+                  <span class="picker-option__label">{{ t.label }}</span>
+                </div>
+              </div>
+            </label>
+            }
+            }
+            } @else {
+            @if (visibleActivites.length === 0) {
+            <div class="picker-empty">
+              Aucune activité ZPF ne correspond à « {{ activiteSearch }} ».
+            </div>
+            } @else {
+            @for (a of visibleActivites; track a.code) {
+            <label class="picker-option" [class.lvl-0]="a.niveau === 0"
+              [class.lvl-1]="!activiteSearch.trim() && a.niveau === 1"
+              [class.lvl-2]="!activiteSearch.trim() && a.niveau === 2"
+              [class.lvl-3]="!activiteSearch.trim() && a.niveau === 3"
+              [class.checked]="isPorteeSelected('Activité', a.code)">
+              <input type="checkbox" name="portee_opt" [value]="a.code" [checked]="isPorteeSelected('Activité', a.code)"
+                (change)="togglePortee('Activité', a.code, $any($event.target).checked)" />
+              <div class="picker-option__body">
+                <div class="picker-option__main">
+                  <span class="picker-option__code">{{ a.code }}</span>
+                  <span class="picker-option__label">{{ a.libelle }}</span>
+                </div>
+                @if (a.exemples) {
+                <div class="picker-option__detail">Ex. {{ a.exemples }}</div>
                 }
-              }
+              </div>
+            </label>
+            }
+            @if (extraActivitesCount > 0) {
+            <div class="picker-empty">
+              … {{ extraActivitesCount }} autres résultats : affinez la recherche.
+            </div>
+            }
+            }
             }
           </div>
         </div>
@@ -745,25 +737,20 @@
       </div>
 
       <div class="field">
-        <div
-          class="check-row"
-          style="border:1px solid var(--gray-light); padding:10px 12px; border-radius:var(--radius-sm); background:var(--gray-lightest);"
-        >
+        <div class="check-row"
+          style="border:1px solid var(--gray-light); padding:10px 12px; border-radius:var(--radius-sm); background:var(--gray-lightest);">
           @if (availableZones.length === 0) {
-            <span class="muted">
-              Aucune zone enregistrée (vous pourrez en créer dans l'onglet Zones &amp; Carte).
-            </span>
+          <span class="muted">
+            Aucune zone enregistrée (vous pourrez en créer dans l'onglet Zones &amp; Carte).
+          </span>
           } @else {
-            @for (z of availableZones; track z.id_zone) {
-              <label>
-                <input
-                  type="checkbox"
-                  [checked]="isZoneChecked(z.id_zone)"
-                  (change)="toggleZone(z.id_zone, $any($event.target).checked)"
-                />
-                #{{ z.id_zone }} {{ z.nom_zone }}
-              </label>
-            }
+          @for (z of availableZones; track z.id_zone) {
+          <label>
+            <input type="checkbox" [checked]="isZoneChecked(z.id_zone)"
+              (change)="toggleZone(z.id_zone, $any($event.target).checked)" />
+            #{{ z.id_zone }} {{ z.nom_zone }}
+          </label>
+          }
           }
         </div>
       </div>
@@ -784,39 +771,26 @@
           <label for="d-cond-temp">
             Condition temporelle
           </label>
-          <input
-            type="text"
-            id="d-cond-temp"
-            name="condition_temporelle"
-            placeholder="Ex. Du 1er mai au 30 juin ; de nuit"
-            [(ngModel)]="conditionTemporelle"
-          />
+          <input type="text" id="d-cond-temp" name="condition_temporelle"
+            placeholder="Ex. Du 1er mai au 30 juin ; de nuit" [(ngModel)]="conditionTemporelle" />
         </div>
 
         <div class="field">
           <label for="d-cond-quant">
             Condition quantitative
           </label>
-          <input
-            type="text"
-            id="d-cond-quant"
-            name="condition_quantitative"
+          <input type="text" id="d-cond-quant" name="condition_quantitative"
             placeholder="Ex. Max 15 personnes, altitude < 300 m, vitesse < 5 nœuds"
-            [(ngModel)]="conditionQuantitative"
-          />
+            [(ngModel)]="conditionQuantitative" />
         </div>
 
         <div class="field col-span-full">
           <label for="d-cond-autre">
-            Condition autre / destinataire / finalité
+            Conditions d'application
           </label>
-          <textarea
-            id="d-cond-autre"
-            name="condition_autre"
-            rows="2"
+          <textarea id="d-cond-autre" name="condition_autre" rows="2"
             placeholder="Destinataire, finalité, précisions non couvertes par un attribut…"
-            [(ngModel)]="conditionAutre"
-          ></textarea>
+            [(ngModel)]="conditionAutre"></textarea>
         </div>
       </div>
     </div>
@@ -827,11 +801,7 @@
         Annuler et revenir à la liste
       </button>
       <div class="sticky-form-bar-right">
-        <button
-          type="submit"
-          class="btn btn-primary"
-          [disabled]="saving()"
-        >
+        <button type="submit" class="btn btn-primary" [disabled]="saving()">
           <span>{{ submitButtonLabel }}</span>
           <i class="fi fi-rr-check" aria-hidden="true"></i>
         </button>

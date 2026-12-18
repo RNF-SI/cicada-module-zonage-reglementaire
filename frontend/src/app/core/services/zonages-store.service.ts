@@ -644,7 +644,8 @@ export class ZonagesStoreService {
     if (typePortee === 'Qualificatif') {
       const q = this.qualificatifsByCode()[codePortee];
       if (q) {
-        return q.attribut ? `${q.attribut} : ${q.valeur}` : q.valeur;
+        const attrLabel = q.parent_valeur ? `${q.attribut} — ${q.parent_valeur}` : q.attribut;
+        return attrLabel ? `${attrLabel} : ${q.valeur}` : q.valeur;
       }
       const attr = (attributs || []).find((a) => a.code === codePortee);
       if (attr) {
@@ -746,6 +747,29 @@ export class ZonagesStoreService {
 
   regimeVariant(regime: string): TagVariant {
     return this.regimeVariants()[regime] || 'neutral';
+  }
+
+  formatArticle(article: string | null | undefined): string {
+    const raw = (article || '').trim();
+    if (!raw) return '';
+    if (/^art(\.|icle)?\b/i.test(raw)) return raw;
+    return `Article ${raw}`;
+  }
+
+  formatAlinea(alinea: string | null | undefined): string {
+    const raw = (alinea || '').trim();
+    if (!raw) return '';
+    if (/^al(\.|in[eé]a)?\b/i.test(raw)) return raw;
+    return `Alinéa ${raw}`;
+  }
+
+  formatArticleAlinea(
+    d: Pick<Disposition, 'article' | 'alinea'> | null | undefined,
+  ): string {
+    const art = this.formatArticle(d?.article);
+    const ali = this.formatAlinea(d?.alinea);
+    if (art && ali) return `${art}, ${ali}`;
+    return art || ali;
   }
 
   navigateHome(): void {

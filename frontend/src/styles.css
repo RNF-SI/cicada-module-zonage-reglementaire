@@ -2310,6 +2310,13 @@ i.fi {
   font-weight: 600;
 }
 
+.tag--alinea {
+  background-color: var(--primary-bg-subtle);
+  color: var(--primary);
+  border: 1px solid rgba(2, 83, 89, 0.24);
+  font-weight: 600;
+}
+
 /* ============================================================================
  * BOUTONS CICADA (pilules)
  * ============================================================================ */
@@ -2524,6 +2531,127 @@ i.fi {
 .field .hint {
   font-size: 12px;
   color: var(--gray-dark);
+}
+
+.field-combobox {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.field-combobox__input--has-actions {
+  padding-right: 58px !important;
+}
+
+.field-combobox__actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.field-combobox__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--gray-dark);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.field-combobox__btn:hover {
+  background-color: var(--primary-bg-light);
+  color: var(--primary);
+}
+
+.field-combobox__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 650;
+  max-height: 260px;
+  overflow-y: auto;
+  background-color: var(--white);
+  border: 1px solid var(--gray-light);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-dropdown);
+  padding: 6px;
+}
+
+.field-combobox__group-title {
+  padding: 5px 10px 3px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gray-dark);
+}
+
+.field-combobox__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-family);
+  font-size: 13px;
+  color: var(--black);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.field-combobox__item:hover,
+.field-combobox__item.active {
+  background-color: var(--primary-bg-subtle);
+}
+
+.field-combobox__item--create {
+  color: var(--primary);
+  font-weight: 700;
+  border-top: 1px solid var(--gray-light);
+  margin-top: 4px;
+  padding-top: 8px;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+.field-combobox__item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field-combobox__check {
+  color: var(--primary);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.field-combobox__item-meta {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--gray-dark);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 input[type="text"],
@@ -2887,6 +3015,10 @@ textarea {
 
 .picker-option--nested {
   padding-left: 18px;
+}
+
+.picker-option--nested-lvl2 {
+  padding-left: 38px;
 }
 
 .lvl-0 .picker-option__label {

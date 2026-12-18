@@ -328,6 +328,8 @@ def serialize_zone(
     editable_texte_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     d = dict(row)
+    d['article'] = d.get('article') or ''
+    d['alinea'] = d.get('alinea') or ''
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
     geom_str = d.get('geom') or ''
@@ -424,6 +426,8 @@ def serialize_disposition(
     locked_texte_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     d = dict(row)
+    d['article'] = d.get('article') or ''
+    d['alinea'] = d.get('alinea') or ''
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
     d['portees'] = normalize_portees(
@@ -513,10 +517,10 @@ def list_dispositions(
         wheres.append(
             '(d.code_portee ILIKE %s OR d.portees::text ILIKE %s '
             'OR d.attributs::text ILIKE %s OR d.verbatim ILIKE %s '
-            'OR d.article ILIKE %s OR d.condition_autre ILIKE %s '
+            'OR d.article ILIKE %s OR d.alinea ILIKE %s OR d.condition_autre ILIKE %s '
             'OR d.condition_temporelle ILIKE %s)'
         )
-        params.extend([like, like, like, like, like, like, like])
+        params.extend([like, like, like, like, like, like, like, like])
 
     if wheres:
         sql += ' WHERE ' + ' AND '.join(wheres)
@@ -596,6 +600,8 @@ def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> 
     disps = []
     for r in disp_rows:
         d = dict(r)
+        d['article'] = d.get('article') or ''
+        d['alinea'] = d.get('alinea') or ''
         d['portees'] = normalize_portees(
             d.get('portees'),
             fallback_type=str(d.get('type_portee') or ''),
@@ -615,7 +621,7 @@ def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> 
     return {
         '1_Texte': textes,
         '2_Zone': zones,
-        '3_Texte_Zone': [dict(r) for r in cor_tz],
-        '4_Disposition': disps,
-        '5_Disposition_Zone': [dict(r) for r in cor_dz],
+        '3_Cor_Zone_Texte': [dict(r) for r in cor_tz],
+        '4_Dispositions': disps,
+        '5_Cor_Zone_Disposition': [dict(r) for r in cor_dz],
     }
