@@ -366,6 +366,8 @@ export interface DispositionPorteeSelection {
   type_portee: TypePortee;
   code_portee: string;
   connecteur?: LogicalConnector | null;
+  open_parens?: number;
+  close_parens?: number;
 }
 
 export interface DispositionPayload {

@@ -62,13 +62,21 @@ def _disposition_portees(d: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
+def _wrap_parens(text: str, item: dict[str, Any]) -> str:
+    open_p = repository.normalize_paren_count(item.get('open_parens'))
+    close_p = repository.normalize_paren_count(item.get('close_parens'))
+    if not open_p and not close_p:
+        return text
+    return f"{'(' * open_p}{text}{')' * close_p}"
+
+
 def _portee_label(d: dict[str, Any]) -> str:
     portees = _disposition_portees(d)
     if not portees:
         return _portee_item_label(d)
     parts: list[str] = []
     for idx, p in enumerate(portees):
-        label = _portee_item_label(p)
+        label = _wrap_parens(_portee_item_label(p), p)
         if idx > 0:
             conn = p.get('connecteur') or 'OU'
             parts.append(f'{conn} {label}')
@@ -91,16 +99,20 @@ def _portees_types(d: dict[str, Any]) -> str:
 
 def _portees_codes(d: dict[str, Any]) -> str:
     portees = _disposition_portees(d)
-    if len(portees) <= 1:
+    if not portees:
         return str(d.get('code_portee') or '')
+    if len(portees) == 1:
+        code = str(d.get('code_portee') or '')
+        return _wrap_parens(code, portees[0]) if code else ''
     parts: list[str] = []
     for idx, p in enumerate(portees):
         code = 'Texte' if p.get('type_portee') == 'Texte' else str(p.get('code_portee') or '')
+        wrapped = _wrap_parens(code, p)
         if idx > 0:
             conn = p.get('connecteur') or 'OU'
-            parts.append(f'{conn} {code}')
+            parts.append(f'{conn} {wrapped}')
         else:
-            parts.append(code)
+            parts.append(wrapped)
     return ' '.join(parts)
 
 

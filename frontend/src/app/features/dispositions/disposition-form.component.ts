@@ -25,6 +25,31 @@ import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { PorteesDisplayComponent } from '../../shared/components/disposition-logic/portees-display.component';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
+import {
+  ParenAnalysis,
+  ParenSide,
+  addParenthesisPair,
+  analyzeParentheses,
+  clearAllParentheses,
+  moveParen,
+  normalizeParenCount,
+  parenKey,
+  parenRange,
+  removeParenAt,
+  removePorteeAt,
+  reorderConnectorSlot,
+  reorderPorteeItem,
+} from '../../shared/portees-logic';
+
+type DragPayload =
+  | { kind: 'portee'; index: number }
+  | { kind: 'connector'; index: number }
+  | { kind: 'paren'; side: ParenSide; itemIndex: number; parenIndex: number };
+
+type DropHint =
+  | { kind: 'portee'; targetIndex: number; placement: 'before' | 'after' }
+  | { kind: 'connector'; targetIndex: number }
+  | { kind: 'paren'; side: ParenSide; targetIndex: number };
 
 export interface DispositionFormContext {
   disposition?: Disposition | null;
@@ -88,6 +113,9 @@ export class DispositionFormComponent implements OnChanges {
   selectedPortees: DispositionPorteeSelection[] = [];
   legacyAttrByCode: Record<string, DispositionAttribut> = {};
   selectedZoneIds = new Set<number>();
+  dragState: DragPayload | null = null;
+  dropHint: DropHint | null = null;
+  hoveredParenKey: string | null = null;
 
   ngOnChanges(): void {
     const { disposition, parent, multiParents, defaultZoneIds } = this.context || {};
@@ -162,6 +190,8 @@ export class DispositionFormComponent implements OnChanges {
                     p.connecteur,
                     p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
                   ),
+            open_parens: normalizeParenCount(p.open_parens),
+            close_parens: normalizeParenCount(p.close_parens),
           }))
       : [];
 
@@ -179,11 +209,16 @@ export class DispositionFormComponent implements OnChanges {
             initialPortees.length === 0
               ? null
               : this.store.effectiveConnector(a.connecteur, 'ET'),
+          open_parens: 0,
+          close_parens: 0,
         });
       }
     }
 
     this.selectedPortees = this.normalizePorteesConnectors(initialPortees);
+    this.dragState = null;
+    this.dropHint = null;
+    this.hoveredParenKey = null;
     this.activePorteeTab = this.selectedPortees[0]?.type_portee ?? 'Activité';
 
     const preZones = disposition
@@ -510,7 +545,44 @@ export class DispositionFormComponent implements OnChanges {
               p.connecteur,
               p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
             ),
+      open_parens: normalizeParenCount(p.open_parens),
+      close_parens: normalizeParenCount(p.close_parens),
     }));
+  }
+
+  get parenAnalysis(): ParenAnalysis {
+    return analyzeParentheses(this.selectedPortees);
+  }
+
+  openParensRange(p: DispositionPorteeSelection): number[] {
+    return parenRange(p.open_parens);
+  }
+
+  closeParensRange(p: DispositionPorteeSelection): number[] {
+    return parenRange(p.close_parens);
+  }
+
+  isParenUnmatched(side: ParenSide, itemIndex: number, parenIndex: number): boolean {
+    const key = parenKey(side, itemIndex, parenIndex);
+    const analysis = this.parenAnalysis;
+    return side === 'open'
+      ? analysis.unmatchedOpenKeys.has(key)
+      : analysis.unmatchedCloseKeys.has(key);
+  }
+
+  isParenHighlighted(side: ParenSide, itemIndex: number, parenIndex: number): boolean {
+    if (!this.hoveredParenKey) return false;
+    const key = parenKey(side, itemIndex, parenIndex);
+    if (this.hoveredParenKey === key) return true;
+    return this.parenAnalysis.pairPartnerMap.get(this.hoveredParenKey) === key;
+  }
+
+  setHoveredParen(side: ParenSide, itemIndex: number, parenIndex: number): void {
+    this.hoveredParenKey = parenKey(side, itemIndex, parenIndex);
+  }
+
+  clearHoveredParen(): void {
+    this.hoveredParenKey = null;
   }
 
   porteeConnector(p: DispositionPorteeSelection): LogicalConnector {
@@ -552,20 +624,82 @@ export class DispositionFormComponent implements OnChanges {
             type_portee: type,
             code_portee: code,
             connecteur: defaultConn,
+            open_parens: 0,
+            close_parens: 0,
           },
         ]);
       }
     } else {
-      this.selectedPortees = this.normalizePorteesConnectors(
-        this.selectedPortees.filter((p) => !(p.type_portee === type && p.code_portee === code)),
+      const idx = this.selectedPortees.findIndex(
+        (p) => p.type_portee === type && p.code_portee === code,
       );
+      if (idx >= 0) {
+        this.selectedPortees = this.normalizePorteesConnectors(
+          removePorteeAt(this.selectedPortees, idx),
+        );
+      }
     }
   }
 
   removePortee(type: TypePortee, code: string): void {
-    this.selectedPortees = this.normalizePorteesConnectors(
-      this.selectedPortees.filter((p) => !(p.type_portee === type && p.code_portee === code)),
+    const idx = this.selectedPortees.findIndex(
+      (p) => p.type_portee === type && p.code_portee === code,
     );
+    if (idx < 0) return;
+    this.selectedPortees = this.normalizePorteesConnectors(
+      removePorteeAt(this.selectedPortees, idx),
+    );
+  }
+
+  movePorteeBy(index: number, delta: -1 | 1): void {
+    const target = index + delta;
+    if (target < 0 || target >= this.selectedPortees.length) return;
+    this.selectedPortees = this.normalizePorteesConnectors(
+      reorderPorteeItem(this.selectedPortees, index, target),
+    );
+  }
+
+  movePorteeTo(fromIdx: number, toIdx: number): void {
+    this.selectedPortees = this.normalizePorteesConnectors(
+      reorderPorteeItem(this.selectedPortees, fromIdx, toIdx),
+    );
+  }
+
+  addParentheses(): void {
+    if (this.selectedPortees.length < 2) return;
+    this.selectedPortees = this.normalizePorteesConnectors(
+      addParenthesisPair(this.selectedPortees),
+    );
+  }
+
+  clearParentheses(): void {
+    this.selectedPortees = this.normalizePorteesConnectors(
+      clearAllParentheses(this.selectedPortees),
+    );
+    this.hoveredParenKey = null;
+  }
+
+  moveParenBy(side: ParenSide, itemIndex: number, delta: -1 | 1): void {
+    const target = itemIndex + delta;
+    if (target < 0 || target >= this.selectedPortees.length) return;
+    this.selectedPortees = this.normalizePorteesConnectors(
+      moveParen(this.selectedPortees, side, itemIndex, target),
+    );
+    this.hoveredParenKey = null;
+  }
+
+  moveParenTo(side: ParenSide, fromIdx: number, toIdx: number): void {
+    this.selectedPortees = this.normalizePorteesConnectors(
+      moveParen(this.selectedPortees, side, fromIdx, toIdx),
+    );
+    this.hoveredParenKey = null;
+  }
+
+  removeParen(side: ParenSide, itemIndex: number, parenIndex: number): void {
+    this.selectedPortees = this.normalizePorteesConnectors(
+      removeParenAt(this.selectedPortees, side, itemIndex, parenIndex),
+    );
+    this.hoveredParenKey = null;
   }
 
   togglePorteeConnector(index: number): void {
@@ -582,6 +716,209 @@ export class DispositionFormComponent implements OnChanges {
       ...p,
       connecteur: idx === 0 ? null : conn,
     }));
+  }
+
+  // ---- Drag & drop (portées, connecteurs & parenthèses) ----
+
+  onPorteeDragStart(event: DragEvent, index: number): void {
+    this.dragState = { kind: 'portee', index };
+    this.dropHint = null;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', `portee:${index}`);
+    }
+  }
+
+  onConnectorDragStart(event: DragEvent, index: number): void {
+    this.dragState = { kind: 'connector', index };
+    this.dropHint = null;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', `connector:${index}`);
+    }
+  }
+
+  onParenDragStart(event: DragEvent, side: ParenSide, itemIndex: number, parenIndex: number): void {
+    this.dragState = { kind: 'paren', side, itemIndex, parenIndex };
+    this.dropHint = null;
+    this.hoveredParenKey = null;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', `paren:${side}:${itemIndex}:${parenIndex}`);
+    }
+  }
+
+  onPorteeDragOver(event: DragEvent, targetIndex: number): void {
+    if (!this.dragState) return;
+    if (this.dragState.kind === 'connector') return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    const targetEl = event.currentTarget as HTMLElement | null;
+    const rect = targetEl?.getBoundingClientRect();
+    const isLeftHalf = rect ? event.clientX < rect.left + rect.width / 2 : true;
+
+    if (this.dragState.kind === 'portee') {
+      this.dropHint = {
+        kind: 'portee',
+        targetIndex,
+        placement: isLeftHalf ? 'before' : 'after',
+      };
+    } else if (this.dragState.kind === 'paren') {
+      const n = this.selectedPortees.length;
+      const computedTarget =
+        this.dragState.side === 'open'
+          ? isLeftHalf
+            ? targetIndex
+            : Math.min(targetIndex + 1, n - 1)
+          : isLeftHalf
+            ? Math.max(targetIndex - 1, 0)
+            : targetIndex;
+      this.dropHint = {
+        kind: 'paren',
+        side: this.dragState.side,
+        targetIndex: computedTarget,
+      };
+    }
+  }
+
+  onPorteeDrop(event: DragEvent, targetIndex: number): void {
+    if (!this.dragState) return;
+    event.preventDefault();
+    if (this.dragState.kind === 'portee') {
+      const placement =
+        this.dropHint?.kind === 'portee' && this.dropHint.targetIndex === targetIndex
+          ? this.dropHint.placement
+          : 'before';
+      const insertSlot = placement === 'before' ? targetIndex : targetIndex + 1;
+      const toIdx = this.dragState.index < insertSlot ? insertSlot - 1 : insertSlot;
+      this.movePorteeTo(this.dragState.index, toIdx);
+    } else if (this.dragState.kind === 'paren') {
+      const finalTarget =
+        this.dropHint?.kind === 'paren' ? this.dropHint.targetIndex : targetIndex;
+      this.moveParenTo(this.dragState.side, this.dragState.itemIndex, finalTarget);
+    }
+    this.onDragEnd();
+  }
+
+  onConnectorDragOver(event: DragEvent, targetIndex: number): void {
+    if (!this.dragState) return;
+    if (this.dragState.kind === 'portee') return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    if (this.dragState.kind === 'connector') {
+      this.dropHint = { kind: 'connector', targetIndex };
+    } else if (this.dragState.kind === 'paren') {
+      const target = this.dragState.side === 'open' ? targetIndex : Math.max(targetIndex - 1, 0);
+      this.dropHint = { kind: 'paren', side: this.dragState.side, targetIndex: target };
+    }
+  }
+
+  onConnectorDrop(event: DragEvent, targetIndex: number): void {
+    if (!this.dragState) return;
+    event.preventDefault();
+    if (this.dragState.kind === 'connector') {
+      this.selectedPortees = this.normalizePorteesConnectors(
+        reorderConnectorSlot(this.selectedPortees, this.dragState.index, targetIndex, (p) =>
+          this.porteeConnector(p),
+        ),
+      );
+    } else if (this.dragState.kind === 'paren') {
+      const target = this.dragState.side === 'open' ? targetIndex : Math.max(targetIndex - 1, 0);
+      this.moveParenTo(this.dragState.side, this.dragState.itemIndex, target);
+    }
+    this.onDragEnd();
+  }
+
+  onParenDragOver(event: DragEvent, targetSide: ParenSide, targetItemIndex: number): void {
+    if (!this.dragState) return;
+    if (this.dragState.kind === 'connector') return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    if (this.dragState.kind === 'paren') {
+      this.dropHint = {
+        kind: 'paren',
+        side: this.dragState.side,
+        targetIndex: targetItemIndex,
+      };
+    } else if (this.dragState.kind === 'portee') {
+      this.dropHint = {
+        kind: 'portee',
+        targetIndex: targetItemIndex,
+        placement: targetSide === 'open' ? 'before' : 'after',
+      };
+    }
+  }
+
+  onParenDrop(event: DragEvent, targetSide: ParenSide, targetItemIndex: number): void {
+    if (!this.dragState) return;
+    event.preventDefault();
+    if (this.dragState.kind === 'paren') {
+      this.moveParenTo(this.dragState.side, this.dragState.itemIndex, targetItemIndex);
+    } else if (this.dragState.kind === 'portee') {
+      const insertSlot = targetSide === 'open' ? targetItemIndex : targetItemIndex + 1;
+      const toIdx = this.dragState.index < insertSlot ? insertSlot - 1 : insertSlot;
+      this.movePorteeTo(this.dragState.index, toIdx);
+    }
+    this.onDragEnd();
+  }
+
+  onDragEnd(): void {
+    this.dragState = null;
+    this.dropHint = null;
+  }
+
+  isPorteeDragging(index: number): boolean {
+    return this.dragState?.kind === 'portee' && this.dragState.index === index;
+  }
+
+  isPorteeDropBefore(index: number): boolean {
+    return (
+      (this.dropHint?.kind === 'portee' &&
+        this.dropHint.targetIndex === index &&
+        this.dropHint.placement === 'before') ||
+      (this.dropHint?.kind === 'paren' &&
+        this.dropHint.side === 'open' &&
+        this.dropHint.targetIndex === index)
+    );
+  }
+
+  isPorteeDropAfter(index: number): boolean {
+    return (
+      (this.dropHint?.kind === 'portee' &&
+        this.dropHint.targetIndex === index &&
+        this.dropHint.placement === 'after') ||
+      (this.dropHint?.kind === 'paren' &&
+        this.dropHint.side === 'close' &&
+        this.dropHint.targetIndex === index)
+    );
+  }
+
+  isConnectorDragging(index: number): boolean {
+    return this.dragState?.kind === 'connector' && this.dragState.index === index;
+  }
+
+  isConnectorDropTarget(index: number): boolean {
+    return (
+      this.dropHint?.kind === 'connector' &&
+      this.dropHint.targetIndex === index &&
+      this.dragState?.kind === 'connector' &&
+      this.dragState.index !== index
+    );
+  }
+
+  isParenDragging(side: ParenSide, itemIndex: number, parenIndex: number): boolean {
+    return (
+      this.dragState?.kind === 'paren' &&
+      this.dragState.side === side &&
+      this.dragState.itemIndex === itemIndex &&
+      this.dragState.parenIndex === parenIndex
+    );
   }
 
   isZoneChecked(zoneId: number): boolean {
@@ -629,15 +966,31 @@ export class DispositionFormComponent implements OnChanges {
       return;
     }
 
+    const analysis = this.parenAnalysis;
+    if (!analysis.balanced) {
+      this.ui.showToast(
+        analysis.error || 'Les parenthèses doivent être équilibrées avant enregistrement.',
+        true,
+      );
+      return;
+    }
+
     const activeParentIds = this.isEdit
       ? []
       : this.selectedParents.map((p) => p.id_disposition);
 
-    const normalizedPortees = this.normalizePorteesConnectors(this.selectedPortees).map((p) => ({
-      type_portee: p.type_portee,
-      code_portee: p.code_portee,
-      connecteur: p.connecteur ?? null,
-    }));
+    const normalizedPortees = this.normalizePorteesConnectors(this.selectedPortees).map((p) => {
+      const entry: DispositionPorteeSelection = {
+        type_portee: p.type_portee,
+        code_portee: p.code_portee,
+        connecteur: p.connecteur ?? null,
+      };
+      const openP = normalizeParenCount(p.open_parens);
+      const closeP = normalizeParenCount(p.close_parens);
+      if (openP > 0) entry.open_parens = openP;
+      if (closeP > 0) entry.close_parens = closeP;
+      return entry;
+    });
     const normalizedAttrs = this.buildAttributsFromPortees(normalizedPortees);
     const first = normalizedPortees[0];
     const payload: DispositionPayload = {

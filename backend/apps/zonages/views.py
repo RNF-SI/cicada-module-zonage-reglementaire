@@ -1641,6 +1641,22 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         self._send_json(updated)
 
     @staticmethod
+    def _parse_paren_count(raw: Any, field_name: str) -> tuple[int, str | None]:
+        if raw is None or raw == '':
+            return 0, None
+        if isinstance(raw, bool):
+            return 0, f'Valeur de parenthèse invalide ({field_name}).'
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            return 0, f'Valeur de parenthèse invalide ({field_name}).'
+        if isinstance(raw, float) and not raw.is_integer():
+            return 0, f'Valeur de parenthèse invalide ({field_name}).'
+        if val < 0 or val > repository.MAX_PARENS_PER_ITEM:
+            return 0, f'Nombre de parenthèses invalide ({field_name} : attendu entre 0 et {repository.MAX_PARENS_PER_ITEM}).'
+        return val, None
+
+    @staticmethod
     def _parse_disposition_portees(
         data: dict[str, Any],
     ) -> tuple[list[dict[str, Any]], str | None]:
@@ -1664,15 +1680,26 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     if up not in VALID_CONNECTORS:
                         return [], f'Connecteur logique invalide : {raw_conn} (attendu : ET ou OU).'
                     norm_conn = up
+                open_p, open_err = ZonagesHandler._parse_paren_count(item.get('open_parens'), 'open_parens')
+                if open_err:
+                    return [], open_err
+                close_p, close_err = ZonagesHandler._parse_paren_count(item.get('close_parens'), 'close_parens')
+                if close_err:
+                    return [], close_err
                 pair = (tp, cp)
                 if pair not in seen_portees:
                     seen_portees.add(pair)
                     default_conn = 'ET' if tp == 'Qualificatif' else 'OU'
-                    portees.append({
+                    entry: dict[str, Any] = {
                         'type_portee': tp,
                         'code_portee': cp,
                         'connecteur': None if len(portees) == 0 else (norm_conn or default_conn),
-                    })
+                    }
+                    if open_p > 0:
+                        entry['open_parens'] = open_p
+                    if close_p > 0:
+                        entry['close_parens'] = close_p
+                    portees.append(entry)
         else:
             type_portee = clean_str(data.get('type_portee'), 50)
             if type_portee:
@@ -1694,6 +1721,10 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                             'code_portee': cp,
                             'connecteur': None if len(portees) == 0 else default_conn,
                         })
+
+        paren_err = repository.validate_portees_parentheses(portees)
+        if paren_err:
+            return [], paren_err
 
         return portees, None
 

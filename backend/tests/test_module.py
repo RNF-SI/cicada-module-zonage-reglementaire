@@ -2176,6 +2176,161 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 [None, 'OU', 'ET'],
             )
 
+    def test_dispositions_portees_parentheses_validation_and_exports(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '42',
+            'X-Cicada-User-Name': 'Lecteur Simple',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            code, z1 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Parenthèses',
+                    'description': 'Test parenthèses',
+                    'geom': json.dumps({
+                        'type': 'Polygon',
+                        'coordinates': [[[4.5, 43.5], [4.6, 43.5], [4.6, 43.6], [4.5, 43.6], [4.5, 43.5]]],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z1_id = int(z1['id_zone'])
+
+            # 1. Création avec parenthèses imbriquées : ((A.1 OU A.5) ET Feu) OU ATMIL.2
+            code, res = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'zone_ids': [z1_id],
+                    'article': 'Art. 9',
+                    'verbatim': 'Expression parenthésée de test.',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None, 'open_parens': 2},
+                        {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU', 'close_parens': 1},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'close_parens': 1},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'OU', 'open_parens': 0, 'close_parens': 0},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            disp = res['created'][0]
+            self.assertEqual(
+                disp['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None, 'open_parens': 2},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU', 'close_parens': 1},
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'close_parens': 1},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'OU'},
+                ],
+            )
+
+            # 2. Réorganisation des portées, connecteurs et déplacement des parenthèses via PUT : A.5 ET (Feu OU A.1)
+            code, updated = self._req(
+                'PUT',
+                f"/api/dispositions/{disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Interdit strict',
+                    'zone_ids': [z1_id],
+                    'article': 'Art. 9',
+                    'verbatim': 'Expression réorganisée.',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'open_parens': 1},
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'OU', 'close_parens': 1},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['type_portee'], 'Activité')
+            self.assertEqual(updated['code_portee'], 'A.5')
+            self.assertEqual(
+                updated['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': None},
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'open_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'OU', 'close_parens': 1},
+                ],
+            )
+
+            # 3. Exports CSV, JSON, GeoJSON et DOCX avec parenthèses
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/csv?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            csv_txt = resp.read().decode('utf-8-sig')
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn('A.5 ET (Feu OU A.1)', csv_txt)
+
+            code, geojson = self._req('GET', f'/api/export/geojson?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            geo_disp = geojson['features'][0]['properties']['dispositions'][0]
+            self.assertEqual(geo_disp['portees'][1]['open_parens'], 1)
+            self.assertEqual(geo_disp['portees'][2]['close_parens'], 1)
+            self.assertIn('ET (Feu OU ', geo_disp['libelle_portee'])
+            self.assertTrue(geo_disp['libelle_portee'].endswith(')'))
+
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/docx?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            docx_raw = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            with zipfile.ZipFile(io.BytesIO(docx_raw), 'r') as zf:
+                doc_xml = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('ET (Feu OU ', doc_xml)
+
+            # 4. Rejets 400 : parenthèses non équilibrées ou invalides
+            invalid_cases = [
+                # Parenthèse ouvrante non refermée
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'ET'},
+                ],
+                # Parenthèse fermante avant ouvrante
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'close_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'ET', 'open_parens': 1},
+                ],
+                # Valeur négative
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': -1},
+                ],
+                # Valeur booléenne
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': True},
+                ],
+            ]
+            for bad_portees in invalid_cases:
+                code, err = self._req(
+                    'POST',
+                    '/api/dispositions',
+                    headers=admin_hdrs,
+                    body={
+                        'id_texte': 1,
+                        'regime': 'Interdit strict',
+                        'verbatim': 'Test invalide',
+                        'portees': bad_portees,
+                    },
+                )
+                self.assertEqual(code, 400, f'Attendu 400 pour {bad_portees}, reçu {code}: {err}')
+                self.assertIn('parenth', err['detail'].lower())
+
 
 if __name__ == '__main__':
     unittest.main()

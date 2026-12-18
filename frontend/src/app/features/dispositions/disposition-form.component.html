@@ -371,6 +371,7 @@
           </div>
 
           @if (selectedPortees.length > 0) {
+            @let pAnalysis = parenAnalysis;
             <div class="logic-chips-bar">
               <div class="selected-chips selected-chips--logic">
                 @for (p of selectedPortees; track porteeKey(p); let idx = $index) {
@@ -381,39 +382,226 @@
                       class="logic-toggle"
                       [class.logic-toggle--et]="op === 'ET'"
                       [class.logic-toggle--ou]="op === 'OU'"
-                      [attr.title]="'Cliquer pour basculer entre ET et OU (actuellement : ' + op + ')'"
+                      [class.logic-toggle--draggable]="selectedPortees.length > 2"
+                      [class.logic-toggle--dragging]="isConnectorDragging(idx)"
+                      [class.logic-toggle--drop-target]="isConnectorDropTarget(idx)"
+                      [draggable]="selectedPortees.length > 2"
+                      [attr.title]="
+                        selectedPortees.length > 2
+                          ? 'Cliquer pour basculer ET/OU, ou glisser-déposer sur un autre connecteur (actuellement : ' + op + ')'
+                          : 'Cliquer pour basculer entre ET et OU (actuellement : ' + op + ')'
+                      "
                       [attr.aria-label]="'Connecteur logique : ' + op + '. Cliquer pour inverser.'"
                       (click)="togglePorteeConnector(idx)"
+                      (dragstart)="onConnectorDragStart($event, idx)"
+                      (dragover)="onConnectorDragOver($event, idx)"
+                      (drop)="onConnectorDrop($event, idx)"
+                      (dragend)="onDragEnd()"
                     >
                       <span>{{ op }}</span>
                       <span class="logic-toggle__arrows" aria-hidden="true">⇄</span>
                     </button>
                   }
+
+                  @for (k of openParensRange(p); track k) {
+                    <span
+                      class="logic-paren-chip logic-paren-chip--open"
+                      [class.logic-paren-chip--highlighted]="isParenHighlighted('open', idx, k)"
+                      [class.logic-paren-chip--unbalanced]="isParenUnmatched('open', idx, k)"
+                      [class.logic-paren-chip--dragging]="isParenDragging('open', idx, k)"
+                      draggable="true"
+                      title="Glisser-déposer (ou utiliser ‹ ›) pour déplacer la parenthèse ouvrante"
+                      (mouseenter)="setHoveredParen('open', idx, k)"
+                      (mouseleave)="clearHoveredParen()"
+                      (dragstart)="onParenDragStart($event, 'open', idx, k)"
+                      (dragover)="onParenDragOver($event, 'open', idx)"
+                      (drop)="onParenDrop($event, 'open', idx)"
+                      (dragend)="onDragEnd()"
+                    >
+                      <button
+                        type="button"
+                        class="logic-paren-chip__nav"
+                        draggable="false"
+                        [disabled]="idx === 0"
+                        aria-label="Déplacer la parenthèse ouvrante vers la gauche"
+                        title="Déplacer vers la gauche"
+                        (click)="$event.stopPropagation(); moveParenBy('open', idx, -1)"
+                      >
+                        ‹
+                      </button>
+                      <span class="logic-paren-chip__glyph" aria-hidden="true">(</span>
+                      <button
+                        type="button"
+                        class="logic-paren-chip__nav"
+                        draggable="false"
+                        [disabled]="idx === selectedPortees.length - 1"
+                        aria-label="Déplacer la parenthèse ouvrante vers la droite"
+                        title="Déplacer vers la droite"
+                        (click)="$event.stopPropagation(); moveParenBy('open', idx, 1)"
+                      >
+                        ›
+                      </button>
+                      <button
+                        type="button"
+                        class="logic-paren-chip__remove"
+                        draggable="false"
+                        aria-label="Retirer cette parenthèse"
+                        title="Retirer cette parenthèse (et sa paire)"
+                        (click)="$event.stopPropagation(); removeParen('open', idx, k)"
+                      >
+                        &times;
+                      </button>
+                    </span>
+                  }
+
                   <span
                     class="chip-remove"
                     [class.chip-remove--activite]="p.type_portee === 'Activité'"
                     [class.chip-remove--theme]="p.type_portee === 'Thème'"
                     [class.chip-remove--qualificatif]="p.type_portee === 'Qualificatif'"
+                    [class.chip-remove--draggable]="selectedPortees.length > 1"
+                    [class.chip-remove--dragging]="isPorteeDragging(idx)"
+                    [class.chip-drop-before]="isPorteeDropBefore(idx)"
+                    [class.chip-drop-after]="isPorteeDropAfter(idx)"
+                    [draggable]="selectedPortees.length > 1"
+                    [attr.title]="
+                      selectedPortees.length > 1
+                        ? 'Glisser-déposer pour réorganiser l\'ordre des portées'
+                        : null
+                    "
+                    (dragstart)="onPorteeDragStart($event, idx)"
+                    (dragover)="onPorteeDragOver($event, idx)"
+                    (drop)="onPorteeDrop($event, idx)"
+                    (dragend)="onDragEnd()"
                   >
+                    @if (selectedPortees.length > 1) {
+                      <span class="chip-drag-handle" aria-hidden="true">⋮⋮</span>
+                    }
                     <span class="chip-portee-type">{{ p.type_portee }}</span>
-                    {{ porteeDisplayLabel(p) }}
+                    <span class="chip-portee-label">{{ porteeDisplayLabel(p) }}</span>
+                    @if (selectedPortees.length > 1) {
+                      <span class="chip-move-group">
+                        <button
+                          type="button"
+                          class="chip-move-btn"
+                          draggable="false"
+                          [disabled]="idx === 0"
+                          [attr.aria-label]="'Déplacer ' + porteeDisplayLabel(p) + ' vers la gauche'"
+                          title="Déplacer vers la gauche"
+                          (click)="$event.stopPropagation(); movePorteeBy(idx, -1)"
+                        >
+                          ‹
+                        </button>
+                        <button
+                          type="button"
+                          class="chip-move-btn"
+                          draggable="false"
+                          [disabled]="idx === selectedPortees.length - 1"
+                          [attr.aria-label]="'Déplacer ' + porteeDisplayLabel(p) + ' vers la droite'"
+                          title="Déplacer vers la droite"
+                          (click)="$event.stopPropagation(); movePorteeBy(idx, 1)"
+                        >
+                          ›
+                        </button>
+                      </span>
+                    }
                     <button
                       type="button"
+                      draggable="false"
                       [attr.aria-label]="'Retirer ' + porteeDisplayLabel(p)"
-                      (click)="removePortee(p.type_portee, p.code_portee)"
+                      (click)="$event.stopPropagation(); removePortee(p.type_portee, p.code_portee)"
                     >
                       &times;
                     </button>
                   </span>
+
+                  @for (k of closeParensRange(p); track k) {
+                    <span
+                      class="logic-paren-chip logic-paren-chip--close"
+                      [class.logic-paren-chip--highlighted]="isParenHighlighted('close', idx, k)"
+                      [class.logic-paren-chip--unbalanced]="isParenUnmatched('close', idx, k)"
+                      [class.logic-paren-chip--dragging]="isParenDragging('close', idx, k)"
+                      draggable="true"
+                      title="Glisser-déposer (ou utiliser ‹ ›) pour déplacer la parenthèse fermante"
+                      (mouseenter)="setHoveredParen('close', idx, k)"
+                      (mouseleave)="clearHoveredParen()"
+                      (dragstart)="onParenDragStart($event, 'close', idx, k)"
+                      (dragover)="onParenDragOver($event, 'close', idx)"
+                      (drop)="onParenDrop($event, 'close', idx)"
+                      (dragend)="onDragEnd()"
+                    >
+                      <button
+                        type="button"
+                        class="logic-paren-chip__nav"
+                        draggable="false"
+                        [disabled]="idx === 0"
+                        aria-label="Déplacer la parenthèse fermante vers la gauche"
+                        title="Déplacer vers la gauche"
+                        (click)="$event.stopPropagation(); moveParenBy('close', idx, -1)"
+                      >
+                        ‹
+                      </button>
+                      <span class="logic-paren-chip__glyph" aria-hidden="true">)</span>
+                      <button
+                        type="button"
+                        class="logic-paren-chip__nav"
+                        draggable="false"
+                        [disabled]="idx === selectedPortees.length - 1"
+                        aria-label="Déplacer la parenthèse fermante vers la droite"
+                        title="Déplacer vers la droite"
+                        (click)="$event.stopPropagation(); moveParenBy('close', idx, 1)"
+                      >
+                        ›
+                      </button>
+                      <button
+                        type="button"
+                        class="logic-paren-chip__remove"
+                        draggable="false"
+                        aria-label="Retirer cette parenthèse"
+                        title="Retirer cette parenthèse (et sa paire)"
+                        (click)="$event.stopPropagation(); removeParen('close', idx, k)"
+                      >
+                        &times;
+                      </button>
+                    </span>
+                  }
                 }
               </div>
-              @if (selectedPortees.length > 1) {
+
+              @if (!pAnalysis.balanced && pAnalysis.error) {
+                <div class="logic-paren-warning" role="alert">
+                  <i class="fi fi-rr-exclamation" aria-hidden="true"></i>
+                  <span>{{ pAnalysis.error }}</span>
+                </div>
+              }
+
+              @if (selectedPortees.length > 1 || pAnalysis.hasAnyParens) {
                 <div class="logic-chips-helper">
                   <span class="hint">
-                    Cliquez sur un connecteur <strong>ET</strong> / <strong>OU</strong> pour l'inverser.
+                    Glissez-déposez (ou utilisez <strong>‹ ›</strong>) pour réorganiser portées, connecteurs et parenthèses. Cliquez sur <strong>ET</strong> / <strong>OU</strong> pour inverser.
                   </span>
-                  @if (selectedPortees.length > 2) {
-                    <div class="logic-bulk-actions">
+                  <div class="logic-bulk-actions">
+                    @if (selectedPortees.length > 1) {
+                      <button
+                        type="button"
+                        class="logic-paren-btn"
+                        title="Ajouter une paire de parenthèses déplaçables"
+                        (click)="addParentheses()"
+                      >
+                        + ( ) Parenthèses
+                      </button>
+                    }
+                    @if (pAnalysis.hasAnyParens) {
+                      <button
+                        type="button"
+                        class="btn-link-inline"
+                        (click)="clearParentheses()"
+                      >
+                        Retirer ( )
+                      </button>
+                    }
+                    @if (selectedPortees.length > 2) {
+                      <span class="muted">·</span>
                       <button
                         type="button"
                         class="btn-link-inline"
@@ -429,8 +617,8 @@
                       >
                         Tout en OU
                       </button>
-                    </div>
-                  }
+                    }
+                  </div>
                 </div>
               }
             </div>
