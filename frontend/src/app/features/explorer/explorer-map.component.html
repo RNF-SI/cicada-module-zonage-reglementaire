@@ -178,14 +178,14 @@
         <label
           class="explorer-caduc-toggle"
           [class.active]="includeCaducs()"
-          title="Afficher aussi les anciens textes (abrogés, annulés ou temporaires expirés)"
+          title="Afficher aussi les textes abrogés, annulés ou temporaires expirés"
         >
           <input
             type="checkbox"
             [ngModel]="includeCaducs()"
             (ngModelChange)="setIncludeCaducs($event)"
           />
-          <span>Anciens textes</span>
+          <span>Textes abrogés</span>
           @if (caducTextesCount() > 0) {
             <span class="tab-pill-count">{{ caducTextesCount() }}</span>
           }
@@ -359,9 +359,9 @@
                 Afficher toutes les zones
               </button>
             } @else if (!includeCaducs() && hiddenCaducZonesCount() > 0) {
-              <span>Aucune zone active à afficher ({{ hiddenCaducZonesCount() }} zone{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} liée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} à d'anciens textes)</span>
+              <span>Aucune zone active à afficher ({{ hiddenCaducZonesCount() }} zone{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} liée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} à des textes abrogés)</span>
               <button type="button" class="btn btn-primary btn-sm" (click)="setIncludeCaducs(true)">
-                Afficher les anciens textes
+                Afficher les textes abrogés
               </button>
             } @else {
               <span>Aucune zone cartographiée pour le moment</span>
@@ -744,7 +744,7 @@
                 @if (hasAnyFilter()) {
                   Aucune zone réglementaire ne correspond à ces critères.
                 } @else if (!includeCaducs() && hiddenCaducZonesCount() > 0) {
-                  Aucune zone réglementaire active ({{ hiddenCaducZonesCount() }} masquée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} car liée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} à d'anciens textes).
+                  Aucune zone réglementaire active ({{ hiddenCaducZonesCount() }} masquée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} car liée{{ hiddenCaducZonesCount() > 1 ? 's' : '' }} à des textes abrogés).
                 } @else {
                   Aucune zone réglementaire enregistrée.
                 }
@@ -755,7 +755,7 @@
                 </button>
               } @else if (!includeCaducs() && hiddenCaducZonesCount() > 0) {
                 <button type="button" class="btn-clear-search" (click)="setIncludeCaducs(true)">
-                  Afficher les anciens textes
+                  Afficher les textes abrogés
                 </button>
               }
             </div>

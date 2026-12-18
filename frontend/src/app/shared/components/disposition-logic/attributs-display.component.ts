@@ -7,19 +7,24 @@ import { ZonagesStoreService } from '../../../core/services/zonages-store.servic
   selector: 'app-attributs-display',
   standalone: true,
   template: `
-    @for (a of attributs; track a.code + '::' + $index; let idx = $index) {
-      @if (idx > 0) {
-        @let op = connector(a);
-        <span
-          class="logic-badge logic-badge--sm"
-          [class.logic-badge--et]="op === 'ET'"
-          [class.logic-badge--ou]="op === 'OU'"
-        >
-          {{ op }}
+    <span class="portees-expr">
+      @for (a of attributs; track a.code + '::' + $index; let idx = $index) {
+        @if (idx > 0) {
+          @let op = connector(a);
+          <span
+            class="logic-badge"
+            [class.logic-badge--et]="op === 'ET'"
+            [class.logic-badge--ou]="op === 'OU'"
+            [class.logic-badge--sm]="compact"
+          >
+            {{ op }}
+          </span>
+        }
+        <span class="portees-expr__item">
+          {{ a.attribut ? a.attribut + ' : ' + a.valeur : a.valeur }}
         </span>
       }
-      <span class="tag tag--salmon" [class.tag--xs]="compact">{{ a.attribut }} : {{ a.valeur }}</span>
-    }
+    </span>
   `,
 })
 export class AttributsDisplayComponent {
