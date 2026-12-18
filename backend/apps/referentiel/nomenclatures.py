@@ -76,9 +76,9 @@ NOMENCLATURES: dict[str, list[dict[str, str]]] = {
             'detail': "La prescription porte sur une notion transversale (effet, atteinte ou regroupement d'activités).",
         },
         {
-            'code': 'Texte',
-            'label': 'Texte',
-            'detail': "Disposition générale portant sur le texte lui-même ou sur l'ensemble du périmètre.",
+            'code': 'Qualificatif',
+            'label': 'Qualificatif',
+            'detail': "Attribut transversal ou pratique associée qualifiant la règle réglementaire.",
         },
     ],
     'THEME': [

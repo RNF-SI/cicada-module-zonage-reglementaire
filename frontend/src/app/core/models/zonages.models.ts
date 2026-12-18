@@ -4,7 +4,7 @@ export type TabName = 'textes' | 'zones' | 'dispositions';
 export type TexteDetailSection = 'overview' | 'zones' | 'dispositions' | 'edit-texte' | 'exports';
 export type ExportFormat = 'geojson' | 'kml' | 'zones-csv' | 'docx' | 'csv' | 'json';
 export type IntegrationStatusFilter = 'all' | 'in_progress' | 'validated';
-export type TypePortee = 'Activité' | 'Thème' | 'Texte';
+export type TypePortee = 'Activité' | 'Thème' | 'Qualificatif';
 export type LogicalConnector = 'ET' | 'OU';
 export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired' | 'none';
 export type EditSource =
@@ -113,6 +113,16 @@ export interface PratiqueAssociee {
   attribut: string;
   code: string;
   valeur: string;
+}
+
+export interface QualificatifRef {
+  attribut: string;
+  code: string;
+  valeur: string;
+  description?: string;
+  branche?: string;
+  branche_label?: string;
+  type: 'transversal' | 'pratique';
 }
 
 export interface ReferentielPayload {
@@ -333,7 +343,7 @@ export interface DispositionZoneRef {
 export interface Disposition {
   id_disposition: number;
   id_texte: number;
-  type_portee: TypePortee;
+  type_portee: TypePortee | '';
   code_portee: string;
   portees?: DispositionPorteeSelection[];
   regime: string;
@@ -360,7 +370,7 @@ export interface DispositionPorteeSelection {
 
 export interface DispositionPayload {
   id_texte: number;
-  type_portee: TypePortee;
+  type_portee: TypePortee | '';
   code_portee: string;
   codes_portee: string[];
   portees?: DispositionPorteeSelection[];

@@ -409,8 +409,17 @@ export class ExplorerMapComponent implements OnDestroy {
     if (!ref) return [];
     const counts: Record<string, number> = {};
     for (const d of this.activeDispositions()) {
+      const seen = new Set<string>();
       for (const a of d.attributs || []) {
-        counts[a.code] = (counts[a.code] || 0) + 1;
+        if (a.code) seen.add(a.code);
+      }
+      for (const p of this.store.dispositionPortees(d)) {
+        if (p.type_portee === 'Qualificatif' && p.code_portee) {
+          seen.add(p.code_portee);
+        }
+      }
+      for (const code of seen) {
+        counts[code] = (counts[code] || 0) + 1;
       }
     }
 
@@ -529,7 +538,12 @@ export class ExplorerMapComponent implements OnDestroy {
 
     const matchesAttr = (d: Disposition): boolean => {
       if (!attrCode) return true;
-      return (d.attributs || []).some((a) => a.code === attrCode);
+      return (
+        (d.attributs || []).some((a) => a.code === attrCode) ||
+        this.store
+          .dispositionPortees(d)
+          .some((p) => p.type_portee === 'Qualificatif' && p.code_portee === attrCode)
+      );
     };
 
     const matchesTexteStatut = (idTexte: number): boolean => {

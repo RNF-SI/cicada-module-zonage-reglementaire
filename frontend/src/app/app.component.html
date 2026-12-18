@@ -210,33 +210,6 @@
       <app-textes-tab />
     }
   }
-
-  <!-- Pied de page discret (métadonnées session & pont CICADA) -->
-  <footer class="module-footer">
-    <div class="module-footer__left">
-      <span class="muted">
-        Session : <strong>{{ store.context()?.user_name || 'Chargement…' }}</strong>
-      </span>
-      @if (store.context()) {
-        @if (store.cicadaBridgeAvailable()) {
-          <span class="tag tag--success">
-            Noyau CICADA connecté · {{ store.cicadaSites().length }} site(s) · {{ store.cicadaPlans().length }} plan(s)
-          </span>
-        } @else {
-          <span class="tag tag--info">Base module autonome</span>
-        }
-      } @else {
-        <span class="tag tag--info">Connexion CICADA…</span>
-      }
-    </div>
-    <div class="muted module-footer__meta">
-      @if (store.context(); as ctx) {
-        {{ ctx.stats.nb_exceptions }} exception(s) · PostgreSQL / PostGIS · Standard ZPF
-      } @else {
-        Module Zonages réglementaires · Standard ZPF
-      }
-    </div>
-  </footer>
 </main>
 
 <app-role-request-modal />

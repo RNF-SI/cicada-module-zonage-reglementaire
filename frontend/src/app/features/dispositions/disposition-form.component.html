@@ -17,52 +17,6 @@
     </div>
   </div>
 
-  @if (selectedParents.length > 0) {
-    <div class="suggestion-box">
-      @if (selectedParents.length > 1) {
-        <div>
-          <strong>Exception répliquée sur {{ selectedParents.length }} dispositions mères :</strong>
-          @for (p of selectedParents; track p.id_disposition) {
-            <span class="tag tag--info" style="margin-left:4px;">
-              @if (p.article) {
-                {{ p.article }} ·
-              }
-              {{ store.dispositionPorteeSummary(p) }}
-            </span>
-          }
-        </div>
-      } @else {
-        @let sp = selectedParents[0];
-        <div>
-          <strong>
-            Règle mère@if (sp.article) { ({{ sp.article }})} :
-          </strong>
-          <app-portees-display [disposition]="sp" [compact]="true" /> —
-          <app-tag-badge [variant]="store.regimeVariant(sp.regime)" [label]="sp.regime" />
-        </div>
-      }
-
-      @if (matrixSuggestions.length > 0) {
-        <div style="margin-top:8px;">
-          <strong style="font-size:13px; color:var(--primary);">
-            Suggestions de la matrice Thème ↔ Activités ZPF (aide à la saisie d'exception) :
-          </strong>
-          <div class="suggestion-pills">
-            @for (sug of matrixSuggestions; track sug.code) {
-              <button
-                type="button"
-                class="suggestion-pill"
-                (click)="applyMatrixSuggestion(sug.code)"
-              >
-                + {{ sug.label }}
-              </button>
-            }
-          </div>
-        </div>
-      }
-    </div>
-  }
-
   <form (ngSubmit)="onSubmit()">
     <!-- Section 1 : Rattachement, régime & verbatim -->
     <div class="form-section-card">
@@ -287,17 +241,34 @@
       </div>
     </div>
 
-    <!-- Section 2 : Portée (Activité ZPF, Thème ou Texte) -->
+    <!-- Section 2 : Portée (Activité ZPF, Thème ou Qualificatif) -->
     <div class="form-section-card">
       <div class="form-section-head">
         <span class="form-section-num">2</span>
         <div>
-          <h3>Portée de la disposition</h3>
+          <h3>Activités, thèmes &amp; qualificatifs</h3>
           <p>
-            Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et texte général, puis reliez-les avec les connecteurs logiques <strong>ET</strong> / <strong>OU</strong>.
+            Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et qualificatifs (attributs transversaux et pratiques associées), puis reliez-les avec les connecteurs logiques <strong>ET</strong> / <strong>OU</strong>.
           </p>
         </div>
       </div>
+
+      @if (matrixSuggestions.length > 0) {
+        <div class="suggestion-box">
+          <div class="suggestion-box__title">Suggestion</div>
+          <div class="suggestion-pills">
+            @for (sug of matrixSuggestions; track sug.code) {
+              <button
+                type="button"
+                class="suggestion-pill"
+                (click)="applyMatrixSuggestion(sug.code)"
+              >
+                + {{ sug.label }}
+              </button>
+            }
+          </div>
+        </div>
+      }
 
       <div class="field" style="margin-bottom:14px;">
         <label>
@@ -346,19 +317,19 @@
             type="button"
             role="tab"
             class="choice-card choice-card--tab"
-            [class.active]="activePorteeTab === 'Texte'"
-            [class.has-selection]="countForType('Texte') > 0"
-            [attr.aria-selected]="activePorteeTab === 'Texte'"
-            (click)="selectPorteeTab('Texte')"
+            [class.active]="activePorteeTab === 'Qualificatif'"
+            [class.has-selection]="countForType('Qualificatif') > 0"
+            [attr.aria-selected]="activePorteeTab === 'Qualificatif'"
+            (click)="selectPorteeTab('Qualificatif')"
           >
             <div class="choice-card-body">
               <div class="choice-card-top">
-                <strong>Texte général</strong>
-                @if (countForType('Texte') > 0) {
-                  <span class="choice-card-count">1</span>
+                <strong>Qualificatifs</strong>
+                @if (countForType('Qualificatif') > 0) {
+                  <span class="choice-card-count">{{ countForType('Qualificatif') }}</span>
                 }
               </div>
-              <span>Règle générale sans code spécifique</span>
+              <span>Attributs transversaux et pratiques associées</span>
             </div>
           </button>
         </div>
@@ -366,36 +337,38 @@
 
       <div class="field">
         <label>
-          Code(s) de portée <span class="req">*</span>
+          Code(s) de portée &amp; qualificatifs
         </label>
         <div class="picker-box">
-          @if (activePorteeTab !== 'Texte') {
-            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-              <input
-                type="search"
-                name="portee_search"
-                [placeholder]="
-                  activePorteeTab === 'Thème'
-                    ? 'Filtrer les thèmes transversaux…'
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input
+              type="search"
+              name="portee_search"
+              [placeholder]="
+                activePorteeTab === 'Thème'
+                  ? 'Filtrer les thèmes transversaux…'
+                  : activePorteeTab === 'Qualificatif'
+                    ? 'Filtrer les qualificatifs (attribut, valeur, code, branche)…'
                     : 'Filtrer les activités ZPF (code, libellé, exemple)…'
-                "
-                [(ngModel)]="porteeSearch"
-                style="flex:1; min-width:220px;"
-              />
+              "
+              [(ngModel)]="porteeSearch"
+              style="flex:1; min-width:220px;"
+            />
+            @if (activePorteeTab === 'Qualificatif') {
+              <label class="picker-toolbar-check">
+                <input
+                  type="checkbox"
+                  name="show_all_pratiques"
+                  [(ngModel)]="showAllPratiques"
+                />
+                <span>Afficher toutes les pratiques (toutes branches)</span>
+              </label>
+            } @else {
               <span class="hint" style="white-space:nowrap;">
                 Sélection multiple multi-sections avec connecteurs ET / OU
               </span>
-            </div>
-          } @else {
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span class="hint">
-                Cochez l'option ci-dessous pour inclure une portée générale portant sur l'ensemble du texte.
-              </span>
-              <span class="hint" style="white-space:nowrap;">
-                Cumulable avec les activités ZPF et thèmes transversaux (ET / OU)
-              </span>
-            </div>
-          }
+            }
+          </div>
 
           @if (selectedPortees.length > 0) {
             <div class="logic-chips-bar">
@@ -416,12 +389,17 @@
                       <span class="logic-toggle__arrows" aria-hidden="true">⇄</span>
                     </button>
                   }
-                  <span class="chip-remove">
+                  <span
+                    class="chip-remove"
+                    [class.chip-remove--activite]="p.type_portee === 'Activité'"
+                    [class.chip-remove--theme]="p.type_portee === 'Thème'"
+                    [class.chip-remove--qualificatif]="p.type_portee === 'Qualificatif'"
+                  >
                     <span class="chip-portee-type">{{ p.type_portee }}</span>
-                    {{ store.porteeLabel(p.type_portee, p.code_portee) }}
+                    {{ porteeDisplayLabel(p) }}
                     <button
                       type="button"
-                      [attr.aria-label]="'Retirer ' + store.porteeLabel(p.type_portee, p.code_portee)"
+                      [attr.aria-label]="'Retirer ' + porteeDisplayLabel(p)"
                       (click)="removePortee(p.type_portee, p.code_portee)"
                     >
                       &times;
@@ -459,63 +437,108 @@
           }
 
           <div class="picker-list">
-            @if (activePorteeTab === 'Texte') {
-              <label class="picker-option" [class.checked]="isTexteGeneralSelected">
-                <input
-                  type="checkbox"
-                  name="portee_opt"
-                  value="__TEXTE__"
-                  [checked]="isTexteGeneralSelected"
-                  (change)="togglePortee('Texte', '', $any($event.target).checked)"
-                />
-                <div>
-                  <strong>Texte général</strong>
-                  <div class="muted" style="font-size:11.5px;">
-                    Disposition générale portant sur le texte lui-même ou sur l'ensemble du périmètre (sans code spécifique).
-                  </div>
+            @if (activePorteeTab === 'Qualificatif') {
+              @if (filteredQualificatifGroups.length === 0) {
+                <div class="picker-empty">
+                  Aucun qualificatif ne correspond à « {{ qualificatifSearch }} ».
                 </div>
-              </label>
+              } @else {
+                @for (g of filteredQualificatifGroups; track g.title) {
+                  <div class="picker-group-header">{{ g.title }}</div>
+                  @for (it of g.items; track it.code) {
+                    <label
+                      class="picker-option picker-option--nested picker-option--qualificatif"
+                      [class.checked]="isPorteeSelected('Qualificatif', it.code)"
+                    >
+                      <input
+                        type="checkbox"
+                        name="portee_opt"
+                        [value]="it.code"
+                        [checked]="isPorteeSelected('Qualificatif', it.code)"
+                        (change)="togglePortee('Qualificatif', it.code, $any($event.target).checked)"
+                      />
+                      <div class="picker-option__body">
+                        <div class="picker-option__main">
+                          <span class="picker-option__code">{{ it.code }}</span>
+                          <span class="picker-option__label">{{ it.attribut }} : {{ it.valeur }}</span>
+                        </div>
+                        @if (it.description) {
+                          <div class="picker-option__detail">{{ it.description }}</div>
+                        }
+                      </div>
+                    </label>
+                  }
+                }
+                @if (!showAllPratiques && !qualificatifSearch.trim() && selectedActiviteCodes.length === 0) {
+                  <div class="picker-empty">
+                    Sélectionnez une activité ZPF, saisissez un mot-clé ou cochez « Afficher toutes les pratiques » pour afficher les pratiques associées par branche.
+                  </div>
+                }
+              }
             } @else if (activePorteeTab === 'Thème') {
-              @for (t of filteredThemes; track t.code) {
-                <label class="picker-option" [class.checked]="isPorteeSelected('Thème', t.code)">
-                  <input
-                    type="checkbox"
-                    name="portee_opt"
-                    [value]="t.code"
-                    [checked]="isPorteeSelected('Thème', t.code)"
-                    (change)="togglePortee('Thème', t.code, $any($event.target).checked)"
-                  />
-                  <span>{{ t.label }}</span>
-                </label>
+              @if (filteredThemes.length === 0) {
+                <div class="picker-empty">
+                  Aucun thème transversal ne correspond à « {{ themeSearch }} ».
+                </div>
+              } @else {
+                @for (t of filteredThemes; track t.code) {
+                  <label
+                    class="picker-option picker-option--theme"
+                    [class.checked]="isPorteeSelected('Thème', t.code)"
+                  >
+                    <input
+                      type="checkbox"
+                      name="portee_opt"
+                      [value]="t.code"
+                      [checked]="isPorteeSelected('Thème', t.code)"
+                      (change)="togglePortee('Thème', t.code, $any($event.target).checked)"
+                    />
+                    <div class="picker-option__body">
+                      <div class="picker-option__main">
+                        <span class="picker-option__label">{{ t.label }}</span>
+                      </div>
+                    </div>
+                  </label>
+                }
               }
             } @else {
-              @for (a of visibleActivites; track a.code) {
-                <label
-                  class="picker-option"
-                  [class]="'picker-option lvl-' + (activiteSearch.trim() ? 0 : a.niveau) + (isPorteeSelected('Activité', a.code) ? ' checked' : '')"
-                >
-                  <input
-                    type="checkbox"
-                    name="portee_opt"
-                    [value]="a.code"
-                    [checked]="isPorteeSelected('Activité', a.code)"
-                    (change)="togglePortee('Activité', a.code, $any($event.target).checked)"
-                  />
-                  <div>
-                    <span class="mono" style="color:var(--primary); font-weight:700;">
-                      {{ a.code }}
-                    </span>
-                    <span> {{ a.libelle }}</span>
-                    @if (a.exemples) {
-                      <div class="muted" style="font-size:11.5px;">Ex. {{ a.exemples }}</div>
-                    }
-                  </div>
-                </label>
-              }
-              @if (extraActivitesCount > 0) {
-                <div class="muted" style="padding:6px;">
-                  … {{ extraActivitesCount }} autres résultats : affinez la recherche.
+              @if (visibleActivites.length === 0) {
+                <div class="picker-empty">
+                  Aucune activité ZPF ne correspond à « {{ activiteSearch }} ».
                 </div>
+              } @else {
+                @for (a of visibleActivites; track a.code) {
+                  <label
+                    class="picker-option"
+                    [class.lvl-0]="a.niveau === 0"
+                    [class.lvl-1]="!activiteSearch.trim() && a.niveau === 1"
+                    [class.lvl-2]="!activiteSearch.trim() && a.niveau === 2"
+                    [class.lvl-3]="!activiteSearch.trim() && a.niveau === 3"
+                    [class.checked]="isPorteeSelected('Activité', a.code)"
+                  >
+                    <input
+                      type="checkbox"
+                      name="portee_opt"
+                      [value]="a.code"
+                      [checked]="isPorteeSelected('Activité', a.code)"
+                      (change)="togglePortee('Activité', a.code, $any($event.target).checked)"
+                    />
+                    <div class="picker-option__body">
+                      <div class="picker-option__main">
+                        <span class="picker-option__code">{{ a.code }}</span>
+                        <span class="picker-option__label">{{ a.libelle }}</span>
+                      </div>
+                      @if (a.exemples) {
+                        <div class="picker-option__detail">Ex. {{ a.exemples }}</div>
+                      }
+                    </div>
+                  </label>
+                }
+                @if (extraActivitesCount > 0) {
+                  <div class="picker-empty">
+                    … {{ extraActivitesCount }} autres résultats : affinez la recherche.
+                  </div>
+                }
               }
             }
           </div>
@@ -558,110 +581,13 @@
       </div>
     </div>
 
-    <!-- Section 4 : Qualificatifs & conditions d'application -->
+    <!-- Section 4 : Conditions d'application -->
     <div class="form-section-card">
       <div class="form-section-head">
         <span class="form-section-num">4</span>
         <div>
-          <h3>Qualificatifs &amp; conditions d'application</h3>
-          <p>Attributs transversaux, pratiques associées et conditions temporelles, quantitatives ou spécifiques.</p>
-        </div>
-      </div>
-
-      <div class="field" style="margin-bottom:16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <label>
-            Qualificatifs — Attributs transversaux &amp; Pratiques associées
-          </label>
-          <label style="font-weight:600; font-size:12px; cursor:pointer;">
-            <input
-              type="checkbox"
-              name="show_all_pratiques"
-              [(ngModel)]="showAllPratiques"
-            />
-            Afficher toutes les pratiques (toutes branches)
-          </label>
-        </div>
-
-        @if (selectedAttrs.length > 0) {
-          <div class="logic-chips-bar">
-            <div class="selected-chips selected-chips--logic">
-              @for (a of selectedAttrs; track a.code; let idx = $index) {
-                @if (idx > 0) {
-                  @let op = attrConnector(a);
-                  <button
-                    type="button"
-                    class="logic-toggle"
-                    [class.logic-toggle--et]="op === 'ET'"
-                    [class.logic-toggle--ou]="op === 'OU'"
-                    [attr.title]="'Cliquer pour basculer entre ET et OU (actuellement : ' + op + ')'"
-                    [attr.aria-label]="'Connecteur logique : ' + op + '. Cliquer pour inverser.'"
-                    (click)="toggleAttrConnector(idx)"
-                  >
-                    <span>{{ op }}</span>
-                    <span class="logic-toggle__arrows" aria-hidden="true">⇄</span>
-                  </button>
-                }
-                <span class="chip-remove">
-                  {{ a.attribut }} : {{ a.valeur }} <span class="mono">({{ a.code }})</span>
-                  <button
-                    type="button"
-                    [attr.aria-label]="'Retirer ' + a.attribut + ' : ' + a.valeur"
-                    (click)="removeAttr(a.code)"
-                  >
-                    &times;
-                  </button>
-                </span>
-              }
-            </div>
-            @if (selectedAttrs.length > 1) {
-              <div class="logic-chips-helper">
-                <span class="hint">
-                  Cliquez sur un connecteur <strong>ET</strong> / <strong>OU</strong> pour l'inverser.
-                </span>
-                @if (selectedAttrs.length > 2) {
-                  <div class="logic-bulk-actions">
-                    <button
-                      type="button"
-                      class="btn-link-inline"
-                      (click)="setAllAttrsConnector('ET')"
-                    >
-                      Tout en ET
-                    </button>
-                    <span class="muted">·</span>
-                    <button
-                      type="button"
-                      class="btn-link-inline"
-                      (click)="setAllAttrsConnector('OU')"
-                    >
-                      Tout en OU
-                    </button>
-                  </div>
-                }
-              </div>
-            }
-          </div>
-        }
-
-        <div class="attr-grid" style="margin-top:6px;">
-          @for (g of attributGroups; track g.title) {
-            <div class="attr-card">
-              <div class="attr-card-title">{{ g.title }}</div>
-              <div class="attr-chip-list">
-                @for (it of g.items; track it.code) {
-                  <button
-                    type="button"
-                    class="attr-toggle"
-                    [class.selected]="isAttrSelected(it.code)"
-                    [attr.title]="it.description || it.valeur"
-                    (click)="toggleAttr(it)"
-                  >
-                    {{ it.valeur }}
-                  </button>
-                }
-              </div>
-            </div>
-          }
+          <h3>Conditions d'application</h3>
+          <p>Conditions temporelles, quantitatives ou spécifiques (facultatif).</p>
         </div>
       </div>
 

@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".cor_texte_zone (
 CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_disposition (
     id_disposition SERIAL PRIMARY KEY,
     id_texte INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_texte(id_texte) ON DELETE CASCADE,
-    type_portee TEXT NOT NULL,
+    type_portee TEXT NOT NULL DEFAULT '',
     code_portee TEXT NOT NULL DEFAULT '',
     portees JSONB NOT NULL DEFAULT '[]'::jsonb,
     regime TEXT NOT NULL,
