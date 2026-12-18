@@ -749,9 +749,9 @@ export class ExplorerMapComponent implements OnDestroy {
   readonly activeFilterSummary = computed<string>(() => {
     if (!this.hasAnyFilter()) {
       if (this.includeCaducs()) {
-        return 'Toutes les zones réglementaires sont affichées sur la carte (anciens textes inclus).';
+        return 'Toutes les zones réglementaires sont affichées sur la carte (textes abrogés inclus).';
       }
-      return 'Zones réglementaires actives affichées sur la carte (anciens textes masqués).';
+      return 'Zones réglementaires actives affichées sur la carte (textes abrogés masqués).';
     }
 
     const parts: string[] = [];
@@ -795,7 +795,7 @@ export class ExplorerMapComponent implements OnDestroy {
       parts.push(`${n} zone${n > 1 ? 's' : ''} uniquement par exception`);
     }
     if (this.includeCaducs()) {
-      parts.push('anciens textes inclus');
+      parts.push('textes abrogés inclus');
     }
 
     return parts.join(' · ');

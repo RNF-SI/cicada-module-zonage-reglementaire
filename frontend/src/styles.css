@@ -1952,13 +1952,22 @@ i.fi {
   margin-bottom: 6px;
 }
 
-.disp-zones,
+.disp-zones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+
 .disp-attributs {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
   margin-top: 6px;
+  font-weight: 700;
+  color: var(--black);
 }
 
 .disp-verbatim {
@@ -2975,12 +2984,6 @@ app-attributs-display {
 
 .portees-expr__item {
   display: inline;
-}
-
-.portees-expr__qualif {
-  display: inline-flex;
-  vertical-align: middle;
-  font-weight: 600;
 }
 
 .logic-badge {
@@ -5042,7 +5045,12 @@ app-attributs-display {
 .explorer-disp-card__tags {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 5px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--black);
+  line-height: 1.35;
 }
 
 .explorer-disp-card__conditions {

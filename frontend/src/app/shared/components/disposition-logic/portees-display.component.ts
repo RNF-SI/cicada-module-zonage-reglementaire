@@ -26,15 +26,9 @@ import { ZonagesStoreService } from '../../../core/services/zonages-store.servic
               {{ op }}
             </span>
           }
-          @if (p.type_portee === 'Qualificatif') {
-            <span class="tag tag--salmon portees-expr__qualif" [class.tag--xs]="compact">
-              {{ store.porteeLabel(p.type_portee, p.code_portee, disposition.attributs) }}
-            </span>
-          } @else {
-            <span class="portees-expr__item">
-              {{ store.porteeLabel(p.type_portee, p.code_portee, disposition.attributs) }}
-            </span>
-          }
+          <span class="portees-expr__item">
+            {{ store.porteeLabel(p.type_portee, p.code_portee, disposition.attributs) }}
+          </span>
         }
       } @else if (fallbackAttributs.length > 0) {
         @for (a of fallbackAttributs; track a.code || $index; let idx = $index) {
@@ -49,7 +43,7 @@ import { ZonagesStoreService } from '../../../core/services/zonages-store.servic
               {{ op }}
             </span>
           }
-          <span class="tag tag--salmon portees-expr__qualif" [class.tag--xs]="compact">
+          <span class="portees-expr__item">
             {{ a.attribut ? a.attribut + ' : ' + a.valeur : a.valeur }}
           </span>
         }
