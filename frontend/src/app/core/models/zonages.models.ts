@@ -363,6 +363,7 @@ export interface Disposition {
   alinea: string;
   verbatim: string;
   id_disposition_parente: number | null;
+  id_groupe_exception?: string | null;
   can_edit?: boolean;
   is_locked?: boolean;
   created_at?: string;
@@ -394,6 +395,7 @@ export interface DispositionPayload {
   verbatim: string;
   id_disposition_parente: string | number | null;
   parent_ids?: number[];
+  per_parent_portees?: Record<string, DispositionPorteeSelection[]>;
 }
 
 export interface ConfirmDialogOptions {

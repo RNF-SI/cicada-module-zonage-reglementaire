@@ -27,7 +27,7 @@ FROM python:3.12-slim
 LABEL org.cicada.module.code="zonages_reglementaires"
 LABEL org.cicada.module.name="Zonages réglementaires"
 LABEL org.cicada.module.description="Bancarisation PostgreSQL/PostGIS des textes, zones géographiques et dispositions réglementaires (standard ZPF / LIFE Biodiv'France)."
-LABEL org.cicada.module.version="0.2.0"
+LABEL org.cicada.module.version="0.3.0"
 LABEL org.cicada.module.icon="fi-rr-layers"
 LABEL org.cicada.module.color="primary"
 LABEL org.cicada.module.port="8080"
@@ -64,6 +64,6 @@ USER moduleuser
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
-  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')" || exit 1
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')" || exit 1
 
 CMD ["python3", "/module/backend/manage.py"]

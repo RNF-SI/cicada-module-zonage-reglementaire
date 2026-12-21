@@ -309,3 +309,105 @@ export function removePorteeAt(
   next[0] = { ...next[0], connecteur: null };
   return next;
 }
+
+function defaultConnectorFor(typePortee: string): LogicalConnector {
+  return typePortee === 'Qualificatif' ? 'ET' : 'OU';
+}
+
+function resolveEffectiveConnector(p: DispositionPorteeSelection): LogicalConnector {
+  const up = (p.connecteur || '').toUpperCase();
+  if (up === 'ET' || up === 'OU') return up;
+  return defaultConnectorFor(p.type_portee);
+}
+
+export function filterPorteesByKeys(
+  portees: readonly DispositionPorteeSelection[],
+  allowedKeys: ReadonlySet<string>,
+): DispositionPorteeSelection[] {
+  let result: DispositionPorteeSelection[] = portees.map((p, idx) => ({
+    ...p,
+    connecteur: idx === 0 ? null : resolveEffectiveConnector(p),
+    open_parens: normalizeParenCount(p.open_parens),
+    close_parens: normalizeParenCount(p.close_parens),
+  }));
+  for (let i = result.length - 1; i >= 0; i--) {
+    const key = `${result[i].type_portee}::${result[i].code_portee}`;
+    if (!allowedKeys.has(key)) {
+      result = removePorteeAt(result, i);
+    }
+  }
+  return result;
+}
+
+export function hasTopLevelOr(portees: readonly DispositionPorteeSelection[]): boolean {
+  if (portees.length < 2) return false;
+  let depth = 0;
+  for (let i = 0; i < portees.length; i++) {
+    if (i > 0 && depth === 0 && resolveEffectiveConnector(portees[i]) === 'OU') {
+      return true;
+    }
+    depth += normalizeParenCount(portees[i].open_parens);
+    depth -= normalizeParenCount(portees[i].close_parens);
+  }
+  return false;
+}
+
+function wrapInOuterParens(
+  portees: readonly DispositionPorteeSelection[],
+): DispositionPorteeSelection[] {
+  if (portees.length < 2) return [...portees];
+  const lastIdx = portees.length - 1;
+  if (
+    normalizeParenCount(portees[0].open_parens) >= MAX_PARENS_PER_ITEM ||
+    normalizeParenCount(portees[lastIdx].close_parens) >= MAX_PARENS_PER_ITEM
+  ) {
+    return [...portees];
+  }
+  return portees.map((p, idx) => ({
+    ...p,
+    open_parens: normalizeParenCount(p.open_parens) + (idx === 0 ? 1 : 0),
+    close_parens: normalizeParenCount(p.close_parens) + (idx === lastIdx ? 1 : 0),
+  }));
+}
+
+export function combinePorteesWithAnd(
+  basePortees: readonly DispositionPorteeSelection[],
+  extraPortees: readonly DispositionPorteeSelection[],
+): DispositionPorteeSelection[] {
+  const base: DispositionPorteeSelection[] = basePortees.map((p, idx) => ({
+    type_portee: p.type_portee,
+    code_portee: p.code_portee,
+    connecteur: idx === 0 ? null : resolveEffectiveConnector(p),
+    open_parens: normalizeParenCount(p.open_parens),
+    close_parens: normalizeParenCount(p.close_parens),
+  }));
+
+  const baseKeys = new Set(base.map((p) => `${p.type_portee}::${p.code_portee}`));
+  let extra: DispositionPorteeSelection[] = extraPortees.map((p, idx) => ({
+    type_portee: p.type_portee,
+    code_portee: p.code_portee,
+    connecteur: idx === 0 ? null : resolveEffectiveConnector(p),
+    open_parens: normalizeParenCount(p.open_parens),
+    close_parens: normalizeParenCount(p.close_parens),
+  }));
+  for (let i = extra.length - 1; i >= 0; i--) {
+    const key = `${extra[i].type_portee}::${extra[i].code_portee}`;
+    if (baseKeys.has(key)) {
+      extra = removePorteeAt(extra, i);
+    }
+  }
+
+  if (!base.length) return extra;
+  if (!extra.length) return base;
+
+  const left = hasTopLevelOr(base) ? wrapInOuterParens(base) : base;
+  const right = hasTopLevelOr(extra) ? wrapInOuterParens(extra) : extra;
+
+  return [
+    ...left,
+    ...right.map((p, idx) => ({
+      ...p,
+      connecteur: idx === 0 ? ('ET' as LogicalConnector) : resolveEffectiveConnector(p),
+    })),
+  ];
+}
