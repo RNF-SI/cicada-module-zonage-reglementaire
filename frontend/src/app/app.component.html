@@ -184,25 +184,6 @@
                 </a>
               </div>
             </div>
-
-            @if (store.access().is_super_admin && store.isEmbeddedInCicada()) {
-              <button
-                type="button"
-                class="btn-pill-ghost"
-                title="Administration des modules"
-                (click)="store.navigateAdminModules()"
-              >
-                <i class="fi fi-rr-settings" aria-hidden="true"></i>
-                <span>Gérer les modules</span>
-              </button>
-            }
-
-            @if (store.access().is_super_admin) {
-              <button type="button" class="btn-pill-ghost" (click)="resetDemo()">
-                <i class="fi fi-rr-refresh" aria-hidden="true"></i>
-                <span>Réinitialiser démo</span>
-              </button>
-            }
           </div>
         </div>
       }

@@ -1,8 +1,6 @@
 import { Component, ElementRef, HostListener, OnInit, ViewChild, inject, signal } from '@angular/core';
 
 import { ThemeColor } from './core/models/zonages.models';
-import { ApiService } from './core/services/api.service';
-import { UiService } from './core/services/ui.service';
 import { ZonagesStoreService } from './core/services/zonages-store.service';
 import { isTrustedCicadaHostMessage } from './core/utils/cicada-host';
 import { RoleRequestModalComponent } from './features/access/role-request-modal.component';
@@ -31,8 +29,6 @@ const VALID_THEMES = new Set<ThemeColor>(['primary', 'terra-cotta', 'salmon', 'y
 })
 export class AppComponent implements OnInit {
   readonly store = inject(ZonagesStoreService);
-  private readonly api = inject(ApiService);
-  private readonly ui = inject(UiService);
 
   @ViewChild('exportDropdown') exportDropdown?: ElementRef<HTMLElement>;
 
@@ -131,26 +127,6 @@ export class AppComponent implements OnInit {
     if (this.store.heroFormTitle() && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       this.onBreadcrumbSaisieClick();
-    }
-  }
-
-  async resetDemo(): Promise<void> {
-    const ok = await this.ui.confirm({
-      title: 'Réinitialiser le jeu de démonstration',
-      message: 'Réinitialiser la base du module avec les données de démonstration ?',
-      confirmLabel: 'Réinitialiser',
-    });
-    if (!ok) return;
-
-    try {
-      await this.api.resetDemo();
-      await this.store.refreshAllData();
-      this.ui.showToast('Jeu de démonstration réinitialisé.');
-    } catch (err) {
-      this.ui.showToast(
-        err instanceof Error ? err.message : 'Erreur lors de la réinitialisation.',
-        true,
-      );
     }
   }
 }
