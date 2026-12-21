@@ -32,6 +32,8 @@ import {
   addParenthesisPair,
   analyzeParentheses,
   clearAllParentheses,
+  combinePorteesWithAnd,
+  filterPorteesByKeys,
   moveParen,
   normalizeParenCount,
   parenKey,
@@ -84,6 +86,26 @@ interface RefSuggestion {
   alineaCount?: number;
 }
 
+interface ParentPorteeSuggestion {
+  key: string;
+  type_portee: TypePortee;
+  code_portee: string;
+  label: string;
+  legacyAttr?: DispositionAttribut;
+}
+
+interface MultiParentPreviewItem {
+  parent: Disposition;
+  parentRef: string;
+  options: ParentPorteeSuggestion[];
+  targetedCount: number;
+  allTargeted: boolean;
+  resolvedPortees: DispositionPorteeSelection[];
+  previewDisp: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+    attributs?: DispositionAttribut[];
+  };
+}
+
 @Component({
   selector: 'app-disposition-form',
   standalone: true,
@@ -116,6 +138,7 @@ export class DispositionFormComponent implements OnChanges {
   regimeTouched = false;
   idParent = '';
   selectedParentIds: number[] = [];
+  parentTargetKeysByParentId: Record<number, string[]> = {};
   parentSearch = '';
   showParentPicker = false;
   verbatim = '';
@@ -168,6 +191,7 @@ export class DispositionFormComponent implements OnChanges {
         : parent
           ? [parent.id_disposition]
           : [];
+    this.parentTargetKeysByParentId = {};
     this.parentSearch = '';
     this.showParentPicker = this.selectedParentIds.length > 0;
     this.regimeTouched = false;
@@ -254,7 +278,9 @@ export class DispositionFormComponent implements OnChanges {
     this.dragState = null;
     this.dropHint = null;
     this.hoveredParenKey = null;
-    this.activePorteeTab = this.selectedPortees[0]?.type_portee ?? 'Activité';
+    this.activePorteeTab = this.isMultiParentMode
+      ? 'Qualificatif'
+      : (this.selectedPortees[0]?.type_portee ?? 'Activité');
 
     const preZones = disposition
       ? disposition.zone_ids
@@ -349,9 +375,181 @@ export class DispositionFormComponent implements OnChanges {
     return 'Nouvelle disposition réglementaire';
   }
 
+  get isMultiParentMode(): boolean {
+    return !this.isEdit && this.selectedParents.length > 1;
+  }
+
+  private extractParentFullPortees(parent: Disposition): DispositionPorteeSelection[] {
+    const items: DispositionPorteeSelection[] = this.store
+      .dispositionPortees(parent)
+      .filter((p) => (p.type_portee as string) !== 'Texte')
+      .map((p, idx) => ({
+        type_portee: p.type_portee,
+        code_portee: p.code_portee,
+        connecteur:
+          idx === 0
+            ? null
+            : this.store.effectiveConnector(
+                p.connecteur,
+                p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
+              ),
+        open_parens: normalizeParenCount(p.open_parens),
+        close_parens: normalizeParenCount(p.close_parens),
+      }));
+
+    for (const a of parent.attributs || []) {
+      if (!a.code) continue;
+      if (!items.some((p) => p.type_portee === 'Qualificatif' && p.code_portee === a.code)) {
+        items.push({
+          type_portee: 'Qualificatif',
+          code_portee: a.code,
+          connecteur: items.length === 0 ? null : this.store.effectiveConnector(a.connecteur, 'ET'),
+          open_parens: 0,
+          close_parens: 0,
+        });
+      }
+    }
+
+    return this.normalizePorteesConnectors(items);
+  }
+
+  parentPorteeOptionsFor(parent: Disposition): ParentPorteeSuggestion[] {
+    const seen = new Set<string>();
+    const items: ParentPorteeSuggestion[] = [];
+    for (const portee of this.extractParentFullPortees(parent)) {
+      const key = `${portee.type_portee}::${portee.code_portee}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const legacyAttr =
+        portee.type_portee === 'Qualificatif'
+          ? (parent.attributs || []).find((a) => a.code === portee.code_portee)
+          : undefined;
+      items.push({
+        key,
+        type_portee: portee.type_portee,
+        code_portee: portee.code_portee,
+        label: this.store.porteeLabel(portee.type_portee, portee.code_portee, parent.attributs),
+        legacyAttr,
+      });
+    }
+    return items;
+  }
+
+  getTargetedKeysForParent(parent: Disposition): Set<string> {
+    const allOpts = this.parentPorteeOptionsFor(parent);
+    const validKeys = allOpts.map((o) => o.key);
+    const validSet = new Set(validKeys);
+    const stored = this.parentTargetKeysByParentId[parent.id_disposition];
+    if (!stored) {
+      return new Set(validKeys);
+    }
+    const filtered = stored.filter((k) => validSet.has(k));
+    return new Set(filtered.length > 0 ? filtered : validKeys);
+  }
+
+  isParentPorteeTargeted(parent: Disposition, sug: ParentPorteeSuggestion): boolean {
+    return this.getTargetedKeysForParent(parent).has(sug.key);
+  }
+
+  toggleTargetedPorteeForParent(parent: Disposition, sug: ParentPorteeSuggestion): void {
+    const current = this.getTargetedKeysForParent(parent);
+    if (current.has(sug.key)) {
+      if (current.size <= 1) {
+        this.ui.showToast(
+          'Conservez au moins un élément ciblé sur cette disposition mère (ou retirez la disposition mère).',
+          true,
+        );
+        return;
+      }
+      current.delete(sug.key);
+    } else {
+      current.add(sug.key);
+    }
+    const orderedKeys = this.parentPorteeOptionsFor(parent)
+      .map((o) => o.key)
+      .filter((k) => current.has(k));
+    this.parentTargetKeysByParentId = {
+      ...this.parentTargetKeysByParentId,
+      [parent.id_disposition]: orderedKeys,
+    };
+  }
+
+  selectAllTargetedPorteesForParent(parent: Disposition): void {
+    const allKeys = this.parentPorteeOptionsFor(parent).map((o) => o.key);
+    this.parentTargetKeysByParentId = {
+      ...this.parentTargetKeysByParentId,
+      [parent.id_disposition]: allKeys,
+    };
+  }
+
+  computeResolvedPorteesForParent(parent: Disposition): DispositionPorteeSelection[] {
+    const fullParent = this.extractParentFullPortees(parent);
+    const targetedKeys = this.getTargetedKeysForParent(parent);
+    const filteredParent = filterPorteesByKeys(fullParent, targetedKeys);
+    const commonExtra = this.normalizePorteesConnectors(this.selectedPortees);
+    return combinePorteesWithAnd(filteredParent, commonExtra).map((p) => {
+      const entry: DispositionPorteeSelection = {
+        type_portee: p.type_portee,
+        code_portee: p.code_portee,
+        connecteur: p.connecteur ?? null,
+      };
+      const openP = normalizeParenCount(p.open_parens);
+      const closeP = normalizeParenCount(p.close_parens);
+      if (openP > 0) entry.open_parens = openP;
+      if (closeP > 0) entry.close_parens = closeP;
+      return entry;
+    });
+  }
+
+  get multiParentPreviews(): MultiParentPreviewItem[] {
+    if (!this.isMultiParentMode) return [];
+    return this.selectedParents.map((parent) => {
+      const options = this.parentPorteeOptionsFor(parent);
+      const targetedKeys = this.getTargetedKeysForParent(parent);
+      const resolvedPortees = this.computeResolvedPorteesForParent(parent);
+      const first = resolvedPortees[0];
+      const mergedAttrs = [
+        ...(parent.attributs || []),
+        ...Object.values(this.legacyAttrByCode),
+      ];
+      return {
+        parent,
+        parentRef:
+          this.store.formatArticleAlinea(parent) || `Disposition #${parent.id_disposition}`,
+        options,
+        targetedCount: targetedKeys.size,
+        allTargeted: options.length > 0 && targetedKeys.size === options.length,
+        resolvedPortees,
+        previewDisp: {
+          type_portee: first ? first.type_portee : '',
+          code_portee: first ? first.code_portee : '',
+          portees: resolvedPortees,
+          attributs: mergedAttrs,
+        },
+      };
+    });
+  }
+
+  get parentPorteeSuggestions(): ParentPorteeSuggestion[] {
+    const parents = this.selectedParents;
+    if (!parents.length || this.isMultiParentMode) return [];
+    return this.parentPorteeOptionsFor(parents[0]);
+  }
+
+  get selectedParentPorteesCount(): number {
+    return this.parentPorteeSuggestions.filter((s) =>
+      this.isPorteeSelected(s.type_portee, s.code_portee),
+    ).length;
+  }
+
+  get allParentPorteesSelected(): boolean {
+    const sugs = this.parentPorteeSuggestions;
+    return sugs.length > 0 && this.selectedParentPorteesCount === sugs.length;
+  }
+
   get matrixSuggestions(): Array<{ code: string; label: string }> {
     const parents = this.selectedParents;
-    if (!parents.length) return [];
+    if (!parents.length || this.isMultiParentMode) return [];
 
     const matrice = this.store.referentiel()?.matrice_theme_zpf || {};
     const codes = new Set<string>();
@@ -768,25 +966,40 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   get porteeSearch(): string {
+    if (this.isMultiParentMode || this.activePorteeTab === 'Qualificatif') {
+      return this.qualificatifSearch;
+    }
     if (this.activePorteeTab === 'Thème') return this.themeSearch;
-    if (this.activePorteeTab === 'Qualificatif') return this.qualificatifSearch;
     return this.activiteSearch;
   }
 
   set porteeSearch(value: string) {
-    if (this.activePorteeTab === 'Thème') {
-      this.themeSearch = value;
-    } else if (this.activePorteeTab === 'Qualificatif') {
+    if (this.isMultiParentMode || this.activePorteeTab === 'Qualificatif') {
       this.qualificatifSearch = value;
+    } else if (this.activePorteeTab === 'Thème') {
+      this.themeSearch = value;
     } else {
       this.activiteSearch = value;
     }
   }
 
   get selectedActiviteCodes(): string[] {
-    return this.selectedPortees
-      .filter((p) => p.type_portee === 'Activité')
-      .map((p) => p.code_portee);
+    const codes = new Set<string>(
+      this.selectedPortees
+        .filter((p) => p.type_portee === 'Activité')
+        .map((p) => p.code_portee),
+    );
+    if (this.isMultiParentMode) {
+      for (const p of this.selectedParents) {
+        const targeted = this.getTargetedKeysForParent(p);
+        for (const opt of this.parentPorteeOptionsFor(p)) {
+          if (opt.type_portee === 'Activité' && targeted.has(opt.key)) {
+            codes.add(opt.code_portee);
+          }
+        }
+      }
+    }
+    return [...codes];
   }
 
   get filteredThemes(): NomenclatureItem[] {
@@ -876,10 +1089,50 @@ export class DispositionFormComponent implements OnChanges {
   onTexteChanged(): void {
     this.idParent = '';
     this.selectedParentIds = [];
+    this.parentTargetKeysByParentId = {};
     this.parentSearch = '';
     this.showParentPicker = false;
     this.articleDropdownOpen = false;
     this.alineaDropdownOpen = false;
+  }
+
+  private enterMultiParentMode(prevParent?: Disposition): void {
+    if (prevParent) {
+      const prevOpts = this.parentPorteeOptionsFor(prevParent);
+      const prevKeys = new Set(prevOpts.map((o) => o.key));
+      const chosenOnPrev = this.selectedPortees
+        .map((p) => this.porteeKey(p))
+        .filter((k) => prevKeys.has(k));
+
+      if (chosenOnPrev.length > 0) {
+        this.parentTargetKeysByParentId = {
+          ...this.parentTargetKeysByParentId,
+          [prevParent.id_disposition]: chosenOnPrev,
+        };
+      }
+    }
+
+    // En mode multi-parents, la section 2 ne conserve que les qualificatifs transversaux communs
+    let remaining = [...this.selectedPortees];
+    for (let i = remaining.length - 1; i >= 0; i--) {
+      if (remaining[i].type_portee !== 'Qualificatif') {
+        remaining = removePorteeAt(remaining, i);
+      }
+    }
+    this.selectedPortees = this.normalizePorteesConnectors(remaining);
+    this.activePorteeTab = 'Qualificatif';
+  }
+
+  private transitionFromMultiToSingleParent(remainingParent: Disposition): void {
+    for (const opt of this.parentPorteeOptionsFor(remainingParent)) {
+      if (opt.legacyAttr && !this.legacyAttrByCode[opt.code_portee]) {
+        this.legacyAttrByCode[opt.code_portee] = opt.legacyAttr;
+      }
+    }
+    this.selectedPortees = this.normalizePorteesConnectors(
+      this.computeResolvedPorteesForParent(remainingParent),
+    );
+    this.activePorteeTab = this.selectedPortees[0]?.type_portee ?? 'Activité';
   }
 
   isParentSelected(id: number): boolean {
@@ -887,30 +1140,46 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   toggleParent(id: number, checked: boolean): void {
-    const wasEmpty = this.selectedParentIds.length === 0;
+    const prevParents = this.selectedParents;
+    const wasEmpty = prevParents.length === 0;
     if (checked) {
       if (!this.selectedParentIds.includes(id)) {
         this.selectedParentIds = [...this.selectedParentIds, id];
+      }
+      if (prevParents.length <= 1 && this.selectedParents.length > 1) {
+        this.enterMultiParentMode(prevParents.length === 1 ? prevParents[0] : undefined);
       }
       if (wasEmpty && !this.regimeTouched && this.regime === 'Interdit strict') {
         this.regime = 'Autorisé conformément au droit commun';
       }
     } else {
-      this.selectedParentIds = this.selectedParentIds.filter((pid) => pid !== id);
+      this.removeParent(id);
     }
   }
 
   removeParent(id: number): void {
+    const prevParents = this.selectedParents;
     this.selectedParentIds = this.selectedParentIds.filter((pid) => pid !== id);
+    const nextTargets = { ...this.parentTargetKeysByParentId };
+    const nextParents = this.selectedParents;
+    if (prevParents.length > 1 && nextParents.length === 1) {
+      this.transitionFromMultiToSingleParent(nextParents[0]);
+    }
+    delete nextTargets[id];
+    this.parentTargetKeysByParentId = nextTargets;
   }
 
   selectAllFilteredParents(): void {
-    const wasEmpty = this.selectedParentIds.length === 0;
+    const prevParents = this.selectedParents;
+    const wasEmpty = prevParents.length === 0;
     const next = new Set(this.selectedParentIds);
     for (const c of this.filteredParentCandidates) {
       next.add(c.id_disposition);
     }
     this.selectedParentIds = [...next];
+    if (prevParents.length <= 1 && this.selectedParents.length > 1) {
+      this.enterMultiParentMode(prevParents.length === 1 ? prevParents[0] : undefined);
+    }
     if (
       wasEmpty &&
       this.selectedParentIds.length > 0 &&
@@ -923,6 +1192,7 @@ export class DispositionFormComponent implements OnChanges {
 
   clearSelectedParents(): void {
     this.selectedParentIds = [];
+    this.parentTargetKeysByParentId = {};
   }
 
   porteeKey(p: DispositionPorteeSelection): string {
@@ -937,9 +1207,81 @@ export class DispositionFormComponent implements OnChanges {
     this.activePorteeTab = value;
   }
 
+  toggleParentPorteeSuggestion(sug: ParentPorteeSuggestion): void {
+    if (sug.legacyAttr && !this.legacyAttrByCode[sug.code_portee]) {
+      this.legacyAttrByCode[sug.code_portee] = sug.legacyAttr;
+    }
+    const alreadySelected = this.isPorteeSelected(sug.type_portee, sug.code_portee);
+    this.togglePortee(sug.type_portee, sug.code_portee, !alreadySelected);
+  }
+
+  applyAllParentPortees(): void {
+    const parents = this.selectedParents;
+    if (!parents.length) return;
+
+    for (const sug of this.parentPorteeSuggestions) {
+      if (sug.legacyAttr && !this.legacyAttrByCode[sug.code_portee]) {
+        this.legacyAttrByCode[sug.code_portee] = sug.legacyAttr;
+      }
+    }
+
+    // Si 1 seule disposition parente et aucune portée encore choisie, on préserve aussi connecteurs et parenthèses
+    if (parents.length === 1 && this.selectedPortees.length === 0) {
+      const parent = parents[0];
+      const copied: DispositionPorteeSelection[] = this.store
+        .dispositionPortees(parent)
+        .filter((p) => (p.type_portee as string) !== 'Texte')
+        .map((p, idx) => ({
+          type_portee: p.type_portee,
+          code_portee: p.code_portee,
+          connecteur:
+            idx === 0
+              ? null
+              : this.store.effectiveConnector(
+                  p.connecteur,
+                  p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
+                ),
+          open_parens: normalizeParenCount(p.open_parens),
+          close_parens: normalizeParenCount(p.close_parens),
+        }));
+
+      for (const a of parent.attributs || []) {
+        if (!a.code) continue;
+        if (!copied.some((p) => p.type_portee === 'Qualificatif' && p.code_portee === a.code)) {
+          copied.push({
+            type_portee: 'Qualificatif',
+            code_portee: a.code,
+            connecteur:
+              copied.length === 0 ? null : this.store.effectiveConnector(a.connecteur, 'ET'),
+            open_parens: 0,
+            close_parens: 0,
+          });
+        }
+      }
+
+      this.selectedPortees = this.normalizePorteesConnectors(copied);
+      return;
+    }
+
+    for (const sug of this.parentPorteeSuggestions) {
+      if (!this.isPorteeSelected(sug.type_portee, sug.code_portee)) {
+        this.togglePortee(sug.type_portee, sug.code_portee, true);
+      }
+    }
+  }
+
+  clearParentPortees(): void {
+    for (const sug of this.parentPorteeSuggestions) {
+      if (this.isPorteeSelected(sug.type_portee, sug.code_portee)) {
+        this.togglePortee(sug.type_portee, sug.code_portee, false);
+      }
+    }
+  }
+
   applyMatrixSuggestion(code: string): void {
     this.activePorteeTab = 'Activité';
-    this.togglePortee('Activité', code, true);
+    const alreadySelected = this.isPorteeSelected('Activité', code);
+    this.togglePortee('Activité', code, !alreadySelected);
   }
 
   isPorteeSelected(type: TypePortee, code: string): boolean {
@@ -1382,14 +1724,6 @@ export class DispositionFormComponent implements OnChanges {
       return;
     }
 
-    if (!this.selectedPortees.length) {
-      this.ui.showToast(
-        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).',
-        true,
-      );
-      return;
-    }
-
     const analysis = this.parenAnalysis;
     if (!analysis.balanced) {
       this.ui.showToast(
@@ -1402,20 +1736,79 @@ export class DispositionFormComponent implements OnChanges {
     const activeParentIds = this.isEdit
       ? []
       : this.selectedParents.map((p) => p.id_disposition);
+    const multiMode = !this.isEdit && activeParentIds.length > 1;
 
-    const normalizedPortees = this.normalizePorteesConnectors(this.selectedPortees).map((p) => {
-      const entry: DispositionPorteeSelection = {
-        type_portee: p.type_portee,
-        code_portee: p.code_portee,
-        connecteur: p.connecteur ?? null,
-      };
-      const openP = normalizeParenCount(p.open_parens);
-      const closeP = normalizeParenCount(p.close_parens);
-      if (openP > 0) entry.open_parens = openP;
-      if (closeP > 0) entry.close_parens = closeP;
-      return entry;
-    });
-    const normalizedAttrs = this.buildAttributsFromPortees(normalizedPortees);
+    if (!multiMode && !this.selectedPortees.length) {
+      this.ui.showToast(
+        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).',
+        true,
+      );
+      return;
+    }
+
+    const serializePorteesList = (
+      list: DispositionPorteeSelection[],
+    ): DispositionPorteeSelection[] =>
+      this.normalizePorteesConnectors(list).map((p) => {
+        const entry: DispositionPorteeSelection = {
+          type_portee: p.type_portee,
+          code_portee: p.code_portee,
+          connecteur: p.connecteur ?? null,
+        };
+        const openP = normalizeParenCount(p.open_parens);
+        const closeP = normalizeParenCount(p.close_parens);
+        if (openP > 0) entry.open_parens = openP;
+        if (closeP > 0) entry.close_parens = closeP;
+        return entry;
+      });
+
+    let normalizedPortees = serializePorteesList(this.selectedPortees);
+    let perParentPortees: Record<string, DispositionPorteeSelection[]> | undefined;
+    let normalizedAttrs = this.buildAttributsFromPortees(normalizedPortees);
+
+    if (multiMode) {
+      perParentPortees = {};
+      const attrMap = new Map<string, DispositionAttribut>();
+      for (const parent of this.selectedParents) {
+        for (const a of parent.attributs || []) {
+          if (a.code && !this.legacyAttrByCode[a.code]) {
+            this.legacyAttrByCode[a.code] = a;
+          }
+        }
+        const resolved = this.computeResolvedPorteesForParent(parent);
+        if (!resolved.length) {
+          const ref =
+            this.store.formatArticleAlinea(parent) || `Disposition #${parent.id_disposition}`;
+          this.ui.showToast(
+            `Sélectionnez au moins une portée ou un qualificatif en section 2 (aucune portée sur ${ref}).`,
+            true,
+          );
+          return;
+        }
+        const pAnalysis = analyzeParentheses(resolved);
+        if (!pAnalysis.balanced) {
+          this.ui.showToast(
+            pAnalysis.error || 'Parenthèses non équilibrées dans une des exceptions générées.',
+            true,
+          );
+          return;
+        }
+        perParentPortees[String(parent.id_disposition)] = resolved;
+        for (const a of this.buildAttributsFromPortees(resolved)) {
+          if (a.code && !attrMap.has(a.code)) {
+            attrMap.set(a.code, a);
+          }
+        }
+      }
+      if (!normalizedPortees.length) {
+        normalizedPortees = perParentPortees[String(this.selectedParents[0].id_disposition)] || [];
+      }
+      normalizedAttrs = [...attrMap.values()].map((a, idx) => ({
+        ...a,
+        connecteur: idx === 0 ? null : a.connecteur || 'ET',
+      }));
+    }
+
     const first = normalizedPortees[0];
     const payload: DispositionPayload = {
       id_texte: Number(this.idTexte),
@@ -1442,6 +1835,7 @@ export class DispositionFormComponent implements OnChanges {
           ? activeParentIds[0]
           : null,
       parent_ids: activeParentIds.length > 0 ? activeParentIds : undefined,
+      per_parent_portees: perParentPortees,
     };
 
     this.saving.set(true);

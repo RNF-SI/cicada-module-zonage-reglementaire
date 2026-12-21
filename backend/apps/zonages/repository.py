@@ -330,6 +330,7 @@ def serialize_zone(
     d = dict(row)
     d['article'] = d.get('article') or ''
     d['alinea'] = d.get('alinea') or ''
+    d['id_groupe_exception'] = d.get('id_groupe_exception') or None
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
     geom_str = d.get('geom') or ''
@@ -428,6 +429,7 @@ def serialize_disposition(
     d = dict(row)
     d['article'] = d.get('article') or ''
     d['alinea'] = d.get('alinea') or ''
+    d['id_groupe_exception'] = d.get('id_groupe_exception') or None
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
     d['portees'] = normalize_portees(
@@ -602,6 +604,7 @@ def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> 
         d = dict(r)
         d['article'] = d.get('article') or ''
         d['alinea'] = d.get('alinea') or ''
+        d['id_groupe_exception'] = d.get('id_groupe_exception') or None
         d['portees'] = normalize_portees(
             d.get('portees'),
             fallback_type=str(d.get('type_portee') or ''),

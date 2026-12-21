@@ -279,13 +279,16 @@
           exception liée à une ou plusieurs dispositions existantes.
         </p>
         } @else {
-        <div class="picker-box">
+        <div class="parent-picker-box">
           <div class="parent-picker-toolbar">
-            <input type="search" name="parent_search"
-              placeholder="Filtrer les dispositions mères (article, alinéa, portée, régime, verbatim)…"
-              [(ngModel)]="parentSearch" style="flex:1; min-width:220px;" />
+            <div class="parent-picker-search">
+              <i class="fi fi-rr-search parent-picker-search__icon" aria-hidden="true"></i>
+              <input type="search" name="parent_search" class="parent-picker-search__input"
+                placeholder="Rechercher une disposition mère (article, alinéa, portée, régime, verbatim)…"
+                [(ngModel)]="parentSearch" />
+            </div>
             <div class="parent-picker-toolbar__actions">
-              <span class="hint" style="white-space:nowrap;">
+              <span class="parent-picker-count" [class.parent-picker-count--active]="selectedParents.length > 0">
                 {{ selectedParents.length }} sélectionnée{{ selectedParents.length > 1 ? 's' : '' }}
               </span>
               @if (filteredParentCandidates.length > 1 && !allFilteredParentsSelected) {
@@ -302,46 +305,143 @@
           </div>
 
           @if (selectedParents.length > 0) {
-          <div class="selected-chips">
-            @for (p of selectedParents; track p.id_disposition) {
-            <span class="chip-remove chip-remove--parent">
-              @if (store.formatArticleAlinea(p); as parentRef) {
-              <span class="chip-portee-type">{{ parentRef }}</span>
+          <div class="parent-picker-selected">
+            <div class="parent-picker-selected__label">
+              {{ selectedParents.length > 1 ? 'Dispositions mères sélectionnées (' + selectedParents.length + ')' : 'Disposition mère sélectionnée' }}
+            </div>
+
+            @if (isMultiParentMode) {
+            <div class="multi-parent-targets">
+              @for (item of multiParentPreviews; track item.parent.id_disposition) {
+              <div class="multi-parent-target-card">
+                <div class="multi-parent-target-card__head">
+                  <div class="multi-parent-target-card__title">
+                    <span class="chip-portee-type">{{ item.parentRef }}</span>
+                    <strong><app-portees-display [disposition]="item.parent" [compact]="true" /></strong>
+                  </div>
+                  <div class="multi-parent-target-card__meta">
+                    @if (item.options.length <= 1) {
+                    <span class="multi-parent-target-card__auto">Portée reprise d'office</span>
+                    } @else {
+                    <span class="multi-parent-target-card__count">
+                      {{ item.targetedCount }}/{{ item.options.length }} ciblé{{ item.targetedCount > 1 ? 's' : '' }}
+                    </span>
+                    @if (!item.allTargeted) {
+                    <button type="button" class="btn-link-inline"
+                      (click)="selectAllTargetedPorteesForParent(item.parent)">
+                      Tout cibler
+                    </button>
+                    }
+                    }
+                    <button type="button" class="multi-parent-target-card__remove"
+                      [attr.aria-label]="'Retirer ' + item.parentRef"
+                      title="Retirer cette disposition mère"
+                      (click)="removeParent(item.parent.id_disposition)">
+                      &times;
+                    </button>
+                  </div>
+                </div>
+
+                @if (item.options.length > 1) {
+                <div class="multi-parent-target-card__sub">
+                  Cliquez pour décocher les éléments de {{ item.parentRef }} qui ne sont pas concernés par l'exception :
+                </div>
+                <div class="suggestion-pills">
+                  @for (sug of item.options; track sug.key) {
+                  @let isTargeted = isParentPorteeTargeted(item.parent, sug);
+                  <button type="button" class="suggestion-pill" [class.suggestion-pill--selected]="isTargeted"
+                    [attr.aria-pressed]="isTargeted" (click)="toggleTargetedPorteeForParent(item.parent, sug)">
+                    <span class="suggestion-pill__icon" aria-hidden="true">{{ isTargeted ? '✓' : '+' }}</span>
+                    <span class="suggestion-pill__type">{{ sug.type_portee }}</span>
+                    <span>{{ sug.label }}</span>
+                  </button>
+                  }
+                </div>
+                }
+              </div>
               }
-              {{ store.dispositionPorteeSummary(p) }}
-              <button type="button" [attr.aria-label]="'Retirer ' + store.dispositionPorteeSummary(p)"
-                (click)="removeParent(p.id_disposition)">
-                &times;
-              </button>
-            </span>
+            </div>
+            } @else {
+            <div class="selected-chips selected-chips--parents">
+              @for (p of selectedParents; track p.id_disposition) {
+              <span class="chip-remove chip-remove--parent">
+                @if (store.formatArticleAlinea(p); as parentRef) {
+                <span class="chip-portee-type">{{ parentRef }}</span>
+                }
+                <span class="chip-remove__text">{{ store.dispositionPorteeSummary(p) }}</span>
+                <button type="button" [attr.aria-label]="'Retirer ' + store.dispositionPorteeSummary(p)"
+                  (click)="removeParent(p.id_disposition)">
+                  &times;
+                </button>
+              </span>
+              }
+            </div>
+
+            @if (parentPorteeSuggestions.length > 1) {
+            <div class="parent-subportees-bar">
+              <div class="parent-subportees-bar__head">
+                <span class="parent-subportees-bar__label">
+                  Cette règle mère porte sur plusieurs éléments — cliquez uniquement sur celui ou ceux concernés par
+                  l'exception :
+                </span>
+                <span class="parent-subportees-bar__actions">
+                  @if (!allParentPorteesSelected) {
+                  <button type="button" class="btn-link-inline" (click)="applyAllParentPortees()">
+                    Tout reprendre
+                  </button>
+                  }
+                  @if (selectedParentPorteesCount > 0) {
+                  <button type="button" class="btn-link-inline" (click)="clearParentPortees()">
+                    Tout retirer
+                  </button>
+                  }
+                </span>
+              </div>
+              <div class="suggestion-pills">
+                @for (sug of parentPorteeSuggestions; track sug.key) {
+                @let isSel = isPorteeSelected(sug.type_portee, sug.code_portee);
+                <button type="button" class="suggestion-pill" [class.suggestion-pill--selected]="isSel"
+                  [attr.aria-pressed]="isSel" (click)="toggleParentPorteeSuggestion(sug)">
+                  <span class="suggestion-pill__icon" aria-hidden="true">{{ isSel ? '✓' : '+' }}</span>
+                  <span class="suggestion-pill__type">{{ sug.type_portee }}</span>
+                  <span>{{ sug.label }}</span>
+                </button>
+                }
+              </div>
+            </div>
+            }
             }
           </div>
           }
 
-          <div class="picker-list">
+          <div class="parent-picker-list">
             @if (filteredParentCandidates.length === 0) {
-            <div class="muted" style="padding:6px;">
+            <div class="parent-picker-empty">
               Aucune disposition mère ne correspond à « {{ parentSearch }} ».
             </div>
             } @else {
             @for (c of filteredParentCandidates; track c.id_disposition) {
-            <label class="picker-option parent-picker-option" [class.checked]="isParentSelected(c.id_disposition)">
-              <input type="checkbox" name="parent_opt" [value]="c.id_disposition"
+            <label class="parent-picker-card" [class.checked]="isParentSelected(c.id_disposition)">
+              <input type="checkbox" name="parent_opt" class="parent-picker-card__check" [value]="c.id_disposition"
                 [checked]="isParentSelected(c.id_disposition)"
                 (change)="toggleParent(c.id_disposition, $any($event.target).checked)" />
-              <div class="parent-picker-option__body">
-                <div class="parent-picker-option__head">
-                  @if (c.article) {
-                  <span class="tag tag--primary tag--xs">{{ store.formatArticle(c.article) }}</span>
-                  }
-                  @if (c.alinea) {
-                  <span class="tag tag--alinea tag--xs">{{ store.formatAlinea(c.alinea) }}</span>
-                  }
-                  <strong><app-portees-display [disposition]="c" [compact]="true" /></strong>
+              <div class="parent-picker-card__body">
+                <div class="parent-picker-card__meta">
+                  <div class="parent-picker-card__refs">
+                    @if (c.article) {
+                    <span class="tag tag--primary tag--xs">{{ store.formatArticle(c.article) }}</span>
+                    }
+                    @if (c.alinea) {
+                    <span class="tag tag--alinea tag--xs">{{ store.formatAlinea(c.alinea) }}</span>
+                    }
+                  </div>
                   <app-tag-badge [variant]="store.regimeVariant(c.regime)" [label]="c.regime" />
                 </div>
+                <div class="parent-picker-card__title">
+                  <app-portees-display [disposition]="c" [compact]="true" />
+                </div>
                 @if (c.verbatim) {
-                <div class="parent-picker-option__verbatim">« {{ c.verbatim }} »</div>
+                <div class="parent-picker-card__verbatim">« {{ c.verbatim }} »</div>
                 }
               </div>
             </label>
@@ -349,9 +449,12 @@
             }
           </div>
 
-          <div class="hint" style="margin-top:8px;">
-            Sélectionnez une ou plusieurs dispositions mères : l'exception sera créée automatiquement sur chacune
-            d'elles sans avoir à tout ressaisir.
+          <div class="parent-picker-footer">
+            <i class="fi fi-rr-info" aria-hidden="true"></i>
+            <span>
+              Sélectionnez une ou plusieurs dispositions mères : l'exception sera créée automatiquement sur chacune
+              d'elles sans avoir à tout ressaisir.
+            </span>
           </div>
         </div>
         }
@@ -373,28 +476,103 @@
       <div class="form-section-head">
         <span class="form-section-num">2</span>
         <div>
-          <h3>Activités réglementées</h3>
+          <h3>{{ isMultiParentMode ? 'Portées générées & qualificatifs transversaux communs' : 'Activités réglementées' }}</h3>
           <p>
+            @if (isMultiParentMode) {
+            Chaque exception reprend uniquement les éléments ciblés sur sa propre règle mère. Ajoutez ci-dessous
+            d'éventuels qualificatifs communs (finalité, cadre, public…) qui seront reliés en <strong>ET</strong> à
+            chaque règle.
+            } @else {
             Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et
             qualificatifs (attributs transversaux et pratiques associées), puis reliez-les avec les connecteurs logiques
             <strong>ET</strong> / <strong>OU</strong>.
+            }
           </p>
         </div>
       </div>
 
-      @if (matrixSuggestions.length > 0) {
-      <div class="suggestion-box">
-        <div class="suggestion-box__title">Suggestion</div>
+      @if (isMultiParentMode) {
+      <div class="multi-parent-preview-box">
+        <div class="multi-parent-preview-box__title">
+          Aperçu en direct des {{ multiParentPreviews.length }} exceptions qui seront enregistrées en base
+        </div>
+        <div class="multi-parent-preview-list">
+          @for (item of multiParentPreviews; track item.parent.id_disposition) {
+          <div class="multi-parent-preview-row">
+            <span class="multi-parent-preview-row__parent">
+              Sous {{ item.parentRef }}
+            </span>
+            <span class="multi-parent-preview-row__arrow" aria-hidden="true">→</span>
+            <div class="multi-parent-preview-row__expr">
+              <app-portees-display [disposition]="item.previewDisp" [compact]="true" />
+            </div>
+          </div>
+          }
+        </div>
+      </div>
+      }
+
+      @if (parentPorteeSuggestions.length > 0) {
+      <div class="suggestion-box suggestion-box--parent">
+        <div class="suggestion-box__head">
+          <div>
+            <div class="suggestion-box__title">
+              @if (selectedParents.length > 1) {
+              Portées des dispositions parentes ({{ parentPorteeSuggestions.length }})
+              } @else {
+              Portées de la disposition parente ({{ parentPorteeSuggestions.length }})
+              }
+            </div>
+            <div class="suggestion-box__sub">
+              Cliquez sur un ou plusieurs éléments pour cibler uniquement ceux concernés par l'exception.
+            </div>
+          </div>
+          @if (parentPorteeSuggestions.length > 1) {
+          <div class="suggestion-box__actions">
+            @if (!allParentPorteesSelected) {
+            <button type="button" class="btn-link-inline" (click)="applyAllParentPortees()">
+              Tout reprendre
+            </button>
+            }
+            @if (selectedParentPorteesCount > 0) {
+            <button type="button" class="btn-link-inline" (click)="clearParentPortees()">
+              Tout retirer
+            </button>
+            }
+          </div>
+          }
+        </div>
         <div class="suggestion-pills">
-          @for (sug of matrixSuggestions; track sug.code) {
-          <button type="button" class="suggestion-pill" (click)="applyMatrixSuggestion(sug.code)">
-            + {{ sug.label }}
+          @for (sug of parentPorteeSuggestions; track sug.key) {
+          @let isSel = isPorteeSelected(sug.type_portee, sug.code_portee);
+          <button type="button" class="suggestion-pill" [class.suggestion-pill--selected]="isSel"
+            [attr.aria-pressed]="isSel" (click)="toggleParentPorteeSuggestion(sug)">
+            <span class="suggestion-pill__icon" aria-hidden="true">{{ isSel ? '✓' : '+' }}</span>
+            <span class="suggestion-pill__type">{{ sug.type_portee }}</span>
+            <span>{{ sug.label }}</span>
           </button>
           }
         </div>
       </div>
       }
 
+      @if (matrixSuggestions.length > 0) {
+      <div class="suggestion-box">
+        <div class="suggestion-box__title">Activités ZPF suggérées (thème de la disposition parente)</div>
+        <div class="suggestion-pills">
+          @for (sug of matrixSuggestions; track sug.code) {
+          @let isSel = isPorteeSelected('Activité', sug.code);
+          <button type="button" class="suggestion-pill" [class.suggestion-pill--selected]="isSel"
+            [attr.aria-pressed]="isSel" (click)="applyMatrixSuggestion(sug.code)">
+            <span class="suggestion-pill__icon" aria-hidden="true">{{ isSel ? '✓' : '+' }}</span>
+            <span>{{ sug.label }}</span>
+          </button>
+          }
+        </div>
+      </div>
+      }
+
+      @if (!isMultiParentMode) {
       <div class="field" style="margin-bottom:14px;">
         <label>
           Type(s) de portée <span class="req">*</span>
@@ -441,21 +619,26 @@
           </button>
         </div>
       </div>
+      }
 
       <div class="field">
         <label>
+          @if (isMultiParentMode) {
+          Qualificatif(s) transversal(aux) commun(s) à ajouter en ET (facultatif)
+          } @else {
           Code(s) de portée &amp; qualificatifs
+          }
         </label>
         <div class="picker-box">
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <input type="search" name="portee_search" [placeholder]="
-                activePorteeTab === 'Thème'
-                  ? 'Filtrer les thèmes transversaux…'
-                  : activePorteeTab === 'Qualificatif'
-                    ? 'Filtrer les qualificatifs (attribut, valeur, code, branche)…'
+                isMultiParentMode || activePorteeTab === 'Qualificatif'
+                  ? 'Filtrer les qualificatifs (finalité, cadre, public, attribut, valeur)…'
+                  : activePorteeTab === 'Thème'
+                    ? 'Filtrer les thèmes transversaux…'
                     : 'Filtrer les activités ZPF (code, libellé, exemple)…'
               " [(ngModel)]="porteeSearch" style="flex:1; min-width:220px;" />
-            @if (activePorteeTab === 'Qualificatif') {
+            @if (isMultiParentMode || activePorteeTab === 'Qualificatif') {
             <label class="picker-toolbar-check">
               <input type="checkbox" name="show_all_pratiques" [(ngModel)]="showAllPratiques" />
               <span>Afficher toutes les pratiques (toutes branches)</span>
@@ -631,7 +814,7 @@
           }
 
           <div class="picker-list">
-            @if (activePorteeTab === 'Qualificatif') {
+            @if (isMultiParentMode || activePorteeTab === 'Qualificatif') {
             @if (filteredQualificatifGroups.length === 0) {
             <div class="picker-empty">
               Aucun qualificatif ne correspond à « {{ qualificatifSearch }} ».

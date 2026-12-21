@@ -597,6 +597,7 @@ class _FakeConn:
                 'alinea': params[10],
                 'verbatim': params[11],
                 'id_disposition_parente': params[12],
+                'id_groupe_exception': params[13] if len(params) > 13 else None,
                 'created_at': '2026-12-10T12:00:00Z',
                 'updated_at': '2026-12-10T12:00:00Z',
             }
@@ -1855,6 +1856,62 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     [(a['code'], a['connecteur']) for a in exc['attributs']],
                     [('ATCHIEN.1', None), ('ATCAD.2', 'OU')],
                 )
+            self.assertTrue(res_exc['created'][0]['id_groupe_exception'])
+            self.assertEqual(
+                res_exc['created'][0]['id_groupe_exception'],
+                res_exc['created'][1]['id_groupe_exception'],
+            )
+
+            # 3b. Exceptions multi-parents avec portées spécifiques par parent (per_parent_portees)
+            # Parent 1 (disp) : Feu ET L.1.11.4 -> on ne cible que L.1.11.4 + ATFIN.1
+            # Parent 2 (parent2) : Navigation motorisée -> reprise intégrale + ATFIN.1
+            p1_id, p2_id = parent_ids[0], parent_ids[1]
+            code, res_targeted = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé conformément au droit commun',
+                    'article': 'Article 18',
+                    'verbatim': 'Dérogation pour missions scientifiques.',
+                    'parent_ids': [p1_id, p2_id],
+                    'portees': [],
+                    'per_parent_portees': {
+                        str(p1_id): [
+                            {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': None},
+                            {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                        ],
+                        str(p2_id): [
+                            {'type_portee': 'Thème', 'code_portee': 'Navigation motorisée', 'connecteur': None},
+                            {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                        ],
+                    },
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(res_targeted['count'], 2)
+            exc_p1, exc_p2 = res_targeted['created']
+            self.assertEqual(exc_p1['id_disposition_parente'], p1_id)
+            self.assertEqual(exc_p2['id_disposition_parente'], p2_id)
+            self.assertTrue(exc_p1['id_groupe_exception'])
+            self.assertEqual(exc_p1['id_groupe_exception'], exc_p2['id_groupe_exception'])
+            self.assertEqual(
+                exc_p1['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': None},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                ],
+            )
+            self.assertEqual(
+                exc_p2['portees'],
+                [
+                    {'type_portee': 'Thème', 'code_portee': 'Navigation motorisée', 'connecteur': None},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                ],
+            )
+            self.assertEqual([a['code'] for a in exc_p1['attributs']], ['ATCHIEN.1'])
+            self.assertEqual([a['code'] for a in exc_p2['attributs']], ['ATCHIEN.1'])
 
             # 4. Validation : verbatim manquant/vide, portees vide, type_portee inconnu, ou connecteur invalide -> 400
             code, err_no_verbatim = self._req(

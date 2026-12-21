@@ -13,6 +13,7 @@ import mimetypes
 import re
 import socket
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -1849,22 +1850,9 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'detail': portees_err}, code=400)
             return
 
-        attributs, attrs_err = self._parse_disposition_attributs(data)
+        base_attributs, attrs_err = self._parse_disposition_attributs(data)
         if attrs_err:
             self._send_json({'detail': attrs_err}, code=400)
-            return
-
-        attributs = self._sync_qualificatif_attributs(portees, attributs)
-
-        if not portees and not attributs:
-            self._send_json(
-                {
-                    'detail': (
-                        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).'
-                    )
-                },
-                code=400,
-            )
             return
 
         parent_ids_raw = data.get('parent_ids')
@@ -1873,11 +1861,56 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         else:
             parent_ids = [clean_int_or_none(data.get('id_disposition_parente'))]
 
+        per_parent_raw = data.get('per_parent_portees')
+        resolved_entries: list[tuple[int | None, list[dict[str, Any]], list[dict[str, Any]]]] = []
+        if per_parent_raw is not None:
+            if not isinstance(per_parent_raw, dict):
+                self._send_json({'detail': 'Format de per_parent_portees invalide.'}, code=400)
+                return
+            for pid in parent_ids:
+                custom_raw = per_parent_raw.get(str(pid)) if pid is not None else None
+                if custom_raw is not None:
+                    p_portees, p_err = self._parse_disposition_portees({'portees': custom_raw})
+                    if p_err:
+                        self._send_json({'detail': p_err}, code=400)
+                        return
+                    qualif_codes = {
+                        p['code_portee'] for p in p_portees if p.get('type_portee') == 'Qualificatif'
+                    }
+                    filtered_attrs = [a for a in base_attributs if a.get('code') in qualif_codes]
+                    p_attrs = self._sync_qualificatif_attributs(p_portees, filtered_attrs)
+                else:
+                    p_portees = portees
+                    p_attrs = self._sync_qualificatif_attributs(portees, base_attributs)
+                if not p_portees and not p_attrs:
+                    self._send_json(
+                        {
+                            'detail': (
+                                'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).'
+                            )
+                        },
+                        code=400,
+                    )
+                    return
+                resolved_entries.append((pid, p_portees, p_attrs))
+        else:
+            synced_attributs = self._sync_qualificatif_attributs(portees, base_attributs)
+            if not portees and not synced_attributs:
+                self._send_json(
+                    {
+                        'detail': (
+                            'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).'
+                        )
+                    },
+                    code=400,
+                )
+                return
+            for pid in parent_ids:
+                resolved_entries.append((pid, portees, synced_attributs))
+
         zone_ids = parse_int_list(data.get('zone_ids'))
-        primary_tp = portees[0]['type_portee'] if portees else ''
-        primary_cp = portees[0]['code_portee'] if portees else ''
-        portees_json = json.dumps(portees, ensure_ascii=False)
-        attributs_json = json.dumps(attributs, ensure_ascii=False)
+        non_null_parents = [pid for pid, _, _ in resolved_entries if pid is not None]
+        groupe_exception_uid = str(uuid.uuid4()) if len(non_null_parents) > 1 else None
 
         created_items: list[dict[str, Any]] = []
         with LOCK, db.get_conn() as conn:
@@ -1887,14 +1920,18 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             if not self._check_texte_not_locked(conn, id_texte):
                 return
 
-            for parent_id in parent_ids:
+            for parent_id, entry_portees, entry_attributs in resolved_entries:
+                primary_tp = entry_portees[0]['type_portee'] if entry_portees else ''
+                primary_cp = entry_portees[0]['code_portee'] if entry_portees else ''
+                portees_json = json.dumps(entry_portees, ensure_ascii=False)
+                attributs_json = json.dumps(entry_attributs, ensure_ascii=False)
                 row = conn.execute(
                     """
                     INSERT INTO t_disposition (
                         id_texte, type_portee, code_portee, portees, regime, attributs,
                         condition_temporelle, condition_quantitative, condition_autre,
-                        article, alinea, verbatim, id_disposition_parente
-                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s)
+                        article, alinea, verbatim, id_disposition_parente, id_groupe_exception
+                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s)
                     RETURNING *
                     """,
                     (
@@ -1911,6 +1948,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         clean_str(data.get('alinea'), 150),
                         verbatim,
                         parent_id,
+                        groupe_exception_uid if parent_id is not None else None,
                     ),
                 ).fetchone()
                 did = row['id_disposition']
