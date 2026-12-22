@@ -1,8 +1,9 @@
 export type ThemeColor = 'primary' | 'terra-cotta' | 'salmon' | 'yellow';
 export type ModuleViewMode = 'home' | 'explorer' | 'saisie' | 'texte-detail';
 export type TabName = 'textes' | 'zones' | 'dispositions';
-export type TexteDetailSection = 'overview' | 'zones' | 'dispositions' | 'edit-texte' | 'exports';
-export type ExportFormat = 'geojson' | 'kml' | 'zones-csv' | 'docx' | 'csv' | 'json';
+export type TexteDetailSection = 'overview' | 'zones' | 'dispositions' | 'edit-texte' | 'exports' | 'settings';
+export type ExportFormat = 'geojson' | 'kml' | 'zones-csv' | 'docx' | 'csv' | 'xlsx';
+export type ImportMode = 'create' | 'add' | 'replace';
 export type IntegrationStatusFilter = 'all' | 'in_progress' | 'validated';
 export type TypePortee = 'Activité' | 'Thème' | 'Qualificatif';
 export type LogicalConnector = 'ET' | 'OU';
@@ -416,4 +417,68 @@ export interface TagBadgeConfig {
   variant: TagVariant;
   icon: string;
   label: string;
+}
+
+export interface ImportColumnSpec {
+  key: string;
+  header: string;
+  required: boolean;
+  width?: number;
+  help: string;
+  options?: string[];
+}
+
+export interface ImportSheetSpec {
+  key: 'zones' | 'dispositions';
+  name: string;
+  description: string;
+  columns: ImportColumnSpec[];
+}
+
+export interface ImportSchemaResponse {
+  format_version: string;
+  sheets: ImportSheetSpec[];
+}
+
+export interface ImportIssue {
+  level: 'error' | 'warning';
+  sheet: string;
+  row: number | null;
+  column: string;
+  message: string;
+}
+
+export interface ImportParsedRow {
+  _row?: number;
+  [key: string]: string | number | undefined;
+}
+
+export interface ImportParsedData {
+  zones: ImportParsedRow[];
+  dispositions: ImportParsedRow[];
+}
+
+export interface ImportSummary {
+  zones: number;
+  dispositions: number;
+  exceptions: number;
+}
+
+export interface ImportValidationReport {
+  can_import: boolean;
+  n_errors: number;
+  n_warnings: number;
+  issues: ImportIssue[];
+  summary: ImportSummary;
+  detected_format?: 'xlsx' | 'xls' | 'csv' | string;
+  data?: ImportParsedData;
+  detail?: string;
+}
+
+export interface ImportExecuteResult {
+  status: string;
+  summary: ImportSummary;
+  total: number;
+  detected_format?: string;
+  texte?: Texte;
 }

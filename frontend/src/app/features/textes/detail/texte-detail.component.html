@@ -1,7 +1,7 @@
 @if (texte(); as t) {
   <div
     class="texte-detail-layout"
-    [class.texte-detail-layout--exports]="store.texteDetailSection() === 'exports'"
+    [class.texte-detail-layout--exports]="store.texteDetailSection() === 'exports' || store.texteDetailSection() === 'settings'"
   >
     <!-- Sidebar vert pâle (identique à Plans de gestion) -->
     <app-texte-sidebar [texte]="t" />
@@ -9,9 +9,9 @@
     <!-- Contenu principal à droite de la sidebar -->
     <div
       class="texte-detail-main"
-      [class.texte-detail-main--exports]="store.texteDetailSection() === 'exports'"
+      [class.texte-detail-main--exports]="store.texteDetailSection() === 'exports' || store.texteDetailSection() === 'settings'"
     >
-      @if (store.texteDetailSection() !== 'exports') {
+      @if (store.texteDetailSection() !== 'exports' && store.texteDetailSection() !== 'settings') {
       <!-- Hero Section CICADA (style Plan de gestion) -->
       <section class="hero-section hero-section--detail">
         <div class="hero-background">
@@ -197,11 +197,11 @@
                   <i class="fi fi-rr-angle-small-down" aria-hidden="true"></i>
                 </button>
                 <div class="dropdown-menu" role="menu">
-                  <a class="dropdown-item" [href]="exportUrl('json', t.id_texte)" download role="menuitem">
-                    <i class="fi fi-rr-file-code" aria-hidden="true"></i>
+                  <a class="dropdown-item" [href]="exportUrl('xlsx', t.id_texte)" download role="menuitem">
+                    <i class="fi fi-rr-file-spreadsheet" aria-hidden="true"></i>
                     <span>
-                      <strong>Standard JSON (ce texte)</strong>
-                      <small>Export complet conforme ZPF</small>
+                      <strong>Données brutes Excel (ce texte)</strong>
+                      <small>Classeur complet réimportable (.xlsx)</small>
                     </span>
                   </a>
                   <a class="dropdown-item" [href]="exportUrl('csv', t.id_texte)" download role="menuitem">
@@ -870,6 +870,15 @@
       <!-- ================= SOUS-VUE : EXPORTS DU TEXTE ET DES ZONES ================= -->
       @if (store.texteDetailSection() === 'exports') {
         <app-texte-exports
+          [texte]="t"
+          [zones]="texteZones()"
+          [dispositions]="texteDispositions()"
+        />
+      }
+
+      <!-- ================= SOUS-VUE : PARAMÈTRES & IMPORT DU TEXTE ================= -->
+      @if (store.texteDetailSection() === 'settings') {
+        <app-texte-settings
           [texte]="t"
           [zones]="texteZones()"
           [dispositions]="texteDispositions()"

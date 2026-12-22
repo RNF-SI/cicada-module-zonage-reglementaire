@@ -228,6 +228,12 @@ class LayoutAndSqlTests(unittest.TestCase):
             src / 'app' / 'features' / 'textes' / 'detail' / 'texte-detail.component.html',
             src / 'app' / 'features' / 'textes' / 'detail' / 'texte-sidebar.component.ts',
             src / 'app' / 'features' / 'textes' / 'detail' / 'texte-sidebar.component.html',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-exports.component.ts',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-exports.component.html',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-settings.component.ts',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-settings.component.html',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-import-grid.component.ts',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-import-grid.component.html',
             src / 'app' / 'features' / 'zones' / 'zones-tab.component.ts',
             src / 'app' / 'features' / 'zones' / 'zones-tab.component.html',
             src / 'app' / 'features' / 'zones' / 'zone-modal.component.ts',
@@ -631,6 +637,32 @@ class _FakeConn:
         if norm.startswith('DELETE FROM cor_disposition_zone WHERE id_disposition = %s'):
             did = int(params[0])
             self.state.setdefault('disp_zones', {}).pop(did, None)
+            return _FakeCursor([])
+        if norm.startswith('DELETE FROM t_disposition WHERE id_texte = %s'):
+            tid = int(params[0])
+            disps_map = self.state.setdefault('dispositions', {})
+            d_zones = self.state.setdefault('disp_zones', {})
+            to_del = [did for did, d in disps_map.items() if int(d['id_texte']) == tid]
+            for did in to_del:
+                disps_map.pop(did, None)
+                d_zones.pop(did, None)
+            return _FakeCursor([])
+        if norm.startswith('SELECT id_zone FROM cor_texte_zone WHERE id_texte = %s'):
+            tid = int(params[0])
+            t_zones = self.state.setdefault('texte_zones', {})
+            return _FakeCursor([{'id_zone': zid} for zid in t_zones.get(tid, [])])
+        if norm.startswith('DELETE FROM cor_texte_zone WHERE id_texte = %s'):
+            tid = int(params[0])
+            self.state.setdefault('texte_zones', {}).pop(tid, None)
+            return _FakeCursor([])
+        if norm.startswith('SELECT 1 FROM cor_texte_zone WHERE id_zone = %s LIMIT 1'):
+            zid = int(params[0])
+            t_zones = self.state.setdefault('texte_zones', {})
+            found = any(zid in zids for zids in t_zones.values())
+            return _FakeCursor([{'ok': 1}] if found else [])
+        if norm.startswith('DELETE FROM t_zone WHERE id_zone = %s'):
+            zid = int(params[0])
+            self.state.setdefault('zones', {}).pop(zid, None)
             return _FakeCursor([])
         if norm.startswith('INSERT INTO cor_disposition_zone'):
             did, zid = int(params[0]), int(params[1])
@@ -2582,6 +2614,391 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertIn('Alinéa 1', doc_xml)
             self.assertIn('Article 2', doc_xml)
             self.assertIn('Alinéa 2', doc_xml)
+
+    def test_raw_xlsx_export_and_reimport_roundtrip(self) -> None:
+        from apps.zonages import xlsx_io
+
+        state = _sample_state()
+        state['texte_zones'] = {1: [], 2: []}
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '20',
+            'X-Cicada-User-Name': 'Lecteur',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+
+        def _raw_req(
+            method: str,
+            path: str,
+            headers: dict[str, str],
+            body: bytes | None = None,
+        ) -> tuple[int, str, str, bytes]:
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            ctype = resp.getheader('Content-Type') or ''
+            cdisp = resp.getheader('Content-Disposition') or ''
+            conn.close()
+            return resp.status, ctype, cdisp, raw
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(state)),
+        ):
+            # 1. Créer 2 zones + 1 règle + 1 exception sur texte 1
+            poly = {
+                'type': 'Polygon',
+                'coordinates': [[[4.52, 43.51], [4.56, 43.51], [4.56, 43.54], [4.52, 43.51]]],
+            }
+            c, z1 = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone Cœur',
+                'description': 'Secteur protégé',
+                'geom': json.dumps(poly),
+                'texte_ids': [1],
+            })
+            self.assertEqual(c, 201)
+            c, z2 = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone Tampon',
+                'description': 'Zone périphérique',
+                'geom': '',
+                'texte_ids': [1],
+            })
+            self.assertEqual(c, 201)
+
+            c, d_root = self._req('POST', '/api/dispositions', headers=admin_hdrs, body={
+                'id_texte': 1,
+                'portees': [
+                    {'type_portee': 'Activité', 'code_portee': 'L.1.11.1', 'connecteur': None},
+                    {'type_portee': 'Activité', 'code_portee': 'L.1.11.2', 'connecteur': 'OU'},
+                ],
+                'regime': 'Interdit strict',
+                'attributs': [{'attribut': 'Feu', 'code': 'ATFEU.1', 'valeur': 'Avec', 'type': 'transversal', 'connecteur': None}],
+                'zone_ids': [z1['id_zone'], z2['id_zone']],
+                'article': 'Art. 3',
+                'alinea': 'Al. 1',
+                'condition_temporelle': "Toute l'année",
+                'verbatim': 'Le bivouac et le camping sont strictement interdits.',
+            })
+            self.assertEqual(c, 201)
+            root_id = d_root['created'][0]['id_disposition']
+
+            c, d_exc = self._req('POST', '/api/dispositions', headers=admin_hdrs, body={
+                'id_texte': 1,
+                'portees': [{'type_portee': 'Activité', 'code_portee': 'L.1.11.1', 'connecteur': None}],
+                'regime': 'Autorisé sous conditions',
+                'attributs': [{'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'type': 'transversal', 'connecteur': None}],
+                'zone_ids': [z1['id_zone']],
+                'article': 'Art. 3',
+                'alinea': 'Al. 2',
+                'id_disposition_parente': root_id,
+                'verbatim': 'Par dérogation, le bivouac scientifique peut être autorisé.',
+            })
+            self.assertEqual(c, 201)
+
+            # 2. Export données brutes Excel (.xlsx)
+            status, ctype, cdisp, xlsx_raw = _raw_req('GET', '/api/export/xlsx?id_texte=1', viewer_hdrs)
+            self.assertEqual(status, 200)
+            self.assertIn('spreadsheetml.sheet', ctype)
+            self.assertIn('zonage_texte_1_donnees_brutes.xlsx', cdisp)
+
+            sheets = dict(xlsx_io.read_xlsx_sheets(xlsx_raw))
+            self.assertEqual(
+                list(sheets.keys()),
+                ['Lisez-moi', 'Textes', 'Zones', 'Dispositions', 'Listes'],
+            )
+            self.assertEqual(len(sheets['Textes']), 2)
+            self.assertEqual(len(sheets['Zones']), 3)  # header + 2 zones
+            self.assertEqual(len(sheets['Dispositions']), 3)  # header + 2 disps
+
+            # 3. Réimporter ce classeur Excel directement dans le texte 2 (vide)
+            status, _, _, val_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=export.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 200)
+            report = json.loads(val_raw.decode('utf-8'))
+            self.assertTrue(report['can_import'], report)
+            self.assertEqual(report['detected_format'], 'xlsx')
+            self.assertEqual(report['summary'], {'zones': 2, 'dispositions': 2, 'exceptions': 1})
+
+            status, _, _, exec_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/execute?filename=export.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 201)
+            exec_res = json.loads(exec_raw.decode('utf-8'))
+            self.assertEqual(exec_res['summary'], {'zones': 2, 'dispositions': 2, 'exceptions': 1})
+
+            # Vérifier les zones et dispositions créées sur le texte 2
+            c, z_t2 = self._req('GET', '/api/zones?id_texte=2', headers=viewer_hdrs)
+            self.assertEqual(c, 200)
+            self.assertEqual(len(z_t2['items']), 2)
+            c, d_t2 = self._req('GET', '/api/dispositions?id_texte=2', headers=viewer_hdrs)
+            self.assertEqual(c, 200)
+            self.assertEqual(len(d_t2['items']), 2)
+            imported_exc = [d for d in d_t2['items'] if d['id_disposition_parente'] is not None]
+            self.assertEqual(len(imported_exc), 1)
+            self.assertEqual(imported_exc[0]['regime'], 'Autorisé sous conditions')
+
+            # 4. Mode `create` refusé sur texte 2 désormais non vide ; mode `replace` accepté
+            status, _, _, err_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=export.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 200)
+            self.assertFalse(json.loads(err_raw.decode('utf-8'))['can_import'])
+
+            status, _, _, rep_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/execute?filename=export.xlsx&mode=replace',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 201)
+            c, d_t2_after = self._req('GET', '/api/dispositions?id_texte=2', headers=viewer_hdrs)
+            self.assertEqual(len(d_t2_after['items']), 2)
+
+    def test_import_xls_csv_templates_grid_and_security(self) -> None:
+        import struct
+
+        state = _sample_state()
+        state['texte_zones'] = {1: [], 2: []}
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '20',
+            'X-Cicada-User-Name': 'Lecteur',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+
+        def _raw_req(
+            method: str,
+            path: str,
+            headers: dict[str, str],
+            body: bytes | None = None,
+        ) -> tuple[int, str, str, bytes]:
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            ctype = resp.getheader('Content-Type') or ''
+            cdisp = resp.getheader('Content-Disposition') or ''
+            conn.close()
+            return resp.status, ctype, cdisp, raw
+
+        def _make_minimal_biff8_xls() -> bytes:
+            """Construit un véritable fichier binaire OLE2 + BIFF8 (.xls) avec 1 onglet Dispositions."""
+            def _rec(rid: int, payload: bytes) -> bytes:
+                return struct.pack('<HH', rid, len(payload)) + payload
+
+            def _biff_label(r: int, c: int, txt: str) -> bytes:
+                enc = txt.encode('utf-16-le')
+                return _rec(0x0204, struct.pack('<HHHHB', r, c, 0, len(txt), 1) + enc)
+
+            sheet_stream = b''.join([
+                _rec(0x0809, struct.pack('<HHHHHHHH', 0x0600, 0x0010, 0, 0, 0, 0, 0, 0)),
+                _biff_label(0, 0, 'Code'),
+                _biff_label(0, 1, 'Type de portée'),
+                _biff_label(0, 2, 'Code(s) portée'),
+                _biff_label(0, 3, 'Régime'),
+                _biff_label(0, 4, 'Verbatim'),
+                _biff_label(1, 0, 'D1'),
+                _biff_label(1, 1, 'Thème'),
+                _biff_label(1, 2, 'Feu'),
+                _biff_label(1, 3, 'Interdit strict'),
+                _biff_label(1, 4, 'Tout feu est interdit (import BIFF8 .xls).'),
+                _rec(0x000A, b''),
+            ])
+
+            bof_global = _rec(0x0809, struct.pack('<HHHHHHHH', 0x0600, 0x0005, 0, 0, 0, 0, 0, 0))
+            name_bytes = 'Dispositions'.encode('latin-1')
+            # Placeholder BOUNDSHEET pour calculer l'offset exact
+            bs_len = 4 + 4 + 1 + 1 + 1 + 1 + len(name_bytes)
+            eof_global = _rec(0x000A, b'')
+            sheet_off = len(bof_global) + bs_len + len(eof_global)
+            boundsheet = _rec(
+                0x0085,
+                struct.pack('<IBBBB', sheet_off, 0, 0, len(name_bytes), 0) + name_bytes,
+            )
+            wb_stream = bof_global + boundsheet + eof_global + sheet_stream
+            # Compléter au-delà du mini-stream cutoff (4096 octets) pour un secteur FAT simple
+            wb_padded = wb_stream.ljust(4096, b'\x00')
+            wb_sectors = len(wb_padded) // 512  # 8 secteurs : 2..9
+
+            # Secteur 0 = FAT, Secteur 1 = Directory, Secteurs 2..9 = Workbook
+            fat_entries = [-1] * 128
+            fat_entries[0] = -3  # FATSECT
+            fat_entries[1] = -2  # ENDOFCHAIN (Directory)
+            for s in range(2, 2 + wb_sectors - 1):
+                fat_entries[s] = s + 1
+            fat_entries[2 + wb_sectors - 1] = -2
+            fat_sector = struct.pack('<128i', *fat_entries)
+
+            def _dir_entry(name: str, obj_type: int, start_sec: int, size: int, child: int = -1) -> bytes:
+                raw_name = (name + '\x00').encode('utf-16-le')
+                buf = bytearray(128)
+                buf[:len(raw_name)] = raw_name
+                struct.pack_into('<H', buf, 64, len(raw_name))
+                buf[66] = obj_type
+                buf[67] = 1  # black
+                struct.pack_into('<iii', buf, 68, -1, -1, child)
+                struct.pack_into('<iI', buf, 116, start_sec, size)
+                return bytes(buf)
+
+            dir_sector = (
+                _dir_entry('Root Entry', 5, -2, 0, child=1)
+                + _dir_entry('Workbook', 2, 2, len(wb_stream))
+                + b'\x00' * 256
+            )
+
+            header = bytearray(512)
+            header[:8] = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
+            struct.pack_into('<HH', header, 24, 0x003E, 0x0003)
+            struct.pack_into('<HHH', header, 28, 0xFFFE, 9, 6)
+            struct.pack_into('<Ii', header, 44, 1, 1)  # 1 FAT sector, dir starts at sec 1
+            struct.pack_into('<Iii', header, 56, 4096, -2, 0)
+            struct.pack_into('<iI', header, 68, -2, 0)
+            # DIFAT[0] = sector 0, rest = FREESECT (-1)
+            struct.pack_into('<i', header, 76, 0)
+            for i in range(1, 109):
+                struct.pack_into('<i', header, 76 + i * 4, -1)
+
+            return bytes(header) + fat_sector + dir_sector + wb_padded
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(state)),
+        ):
+            # 1. Schéma, modèles (.xlsx & .csv) et exemple
+            code, schema = self._req('GET', '/api/import/schema', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual([s['key'] for s in schema['sheets']], ['zones', 'dispositions'])
+
+            st, ct, cd, tpl_xlsx = _raw_req('GET', '/api/import/template?format=xlsx', viewer_hdrs)
+            self.assertEqual(st, 200)
+            self.assertIn('spreadsheetml.sheet', ct)
+            self.assertIn('modele_import_zonages.xlsx', cd)
+            self.assertTrue(tpl_xlsx.startswith(b'PK\x03\x04'))
+
+            st, ct, cd, tpl_csv = _raw_req('GET', '/api/import/template?format=csv', viewer_hdrs)
+            self.assertEqual(st, 200)
+            self.assertIn('text/csv', ct)
+            self.assertIn('(exemple) D1', tpl_csv.decode('utf-8-sig'))
+
+            st, _, cd, ex_xlsx = _raw_req('GET', '/api/import/example', viewer_hdrs)
+            self.assertEqual(st, 200)
+            self.assertIn('exemple_zonages_reglementaires.xlsx', cd)
+
+            # 2. Import de l'exemple complet dans le texte 1
+            st, _, _, ex_res = _raw_req(
+                'POST',
+                '/api/textes/1/import/execute?filename=exemple.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=ex_xlsx,
+            )
+            self.assertEqual(st, 201)
+            self.assertEqual(json.loads(ex_res.decode('utf-8'))['summary'], {'zones': 2, 'dispositions': 4, 'exceptions': 1})
+
+            # 3. Import d'un CSV en mode `add` référençant une zone existante par son nom
+            csv_bytes = (
+                '\ufeffCode;Article;Type de portée;Code(s) portée;Régime;Zones;Verbatim\n'
+                'D10;Art. 12;Activité;L.1.11.1;Interdit strict;Zone de quiétude — Cœur nord;Bivouac interdit (CSV).\n'
+            ).encode('utf-8')
+            st, _, _, csv_res = _raw_req(
+                'POST',
+                '/api/textes/1/import/execute?filename=ajout.csv&mode=add',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=csv_bytes,
+            )
+            self.assertEqual(st, 201)
+            csv_payload = json.loads(csv_res.decode('utf-8'))
+            self.assertEqual(csv_payload['detected_format'], 'csv')
+            self.assertEqual(csv_payload['summary'], {'zones': 0, 'dispositions': 1, 'exceptions': 0})
+
+            # 4. Import d'un vrai fichier binaire BIFF8 (.xls) sur le texte 2
+            xls_raw = _make_minimal_biff8_xls()
+            st, _, _, xls_res = _raw_req(
+                'POST',
+                '/api/textes/2/import/execute?filename=regles.xls&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xls_raw,
+            )
+            self.assertEqual(st, 201)
+            xls_payload = json.loads(xls_res.decode('utf-8'))
+            self.assertEqual(xls_payload['detected_format'], 'xls')
+            self.assertEqual(xls_payload['summary'], {'zones': 0, 'dispositions': 1, 'exceptions': 0})
+
+            # 5. Import d'un CSV avec erreurs -> dry-run échoue -> correction via validate-data & execute-data
+            bad_csv = (
+                'Code;Type de portée;Code(s) portée;Régime;Verbatim\n'
+                'D20;Activité;CODE_INCONNU;RegimeBidon;\n'
+            ).encode('utf-8')
+            st, _, _, bad_val_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=bad.csv&mode=add',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=bad_csv,
+            )
+            self.assertEqual(st, 200)
+            bad_report = json.loads(bad_val_raw.decode('utf-8'))
+            self.assertFalse(bad_report['can_import'])
+            self.assertGreaterEqual(bad_report['n_errors'], 3)
+
+            fixed_data = bad_report['data']
+            fixed_data['dispositions'][0]['code_portee'] = 'L.1.11.1'
+            fixed_data['dispositions'][0]['regime'] = 'Réglementé'
+            fixed_data['dispositions'][0]['verbatim'] = 'Corrigé dans la grille interactive.'
+
+            c, ok_val = self._req(
+                'POST',
+                '/api/textes/2/import/validate-data',
+                headers=admin_hdrs,
+                body={'data': fixed_data, 'mode': 'add'},
+            )
+            self.assertEqual(c, 200)
+            self.assertTrue(ok_val['can_import'], ok_val)
+
+            c, ok_exec = self._req(
+                'POST',
+                '/api/textes/2/import/execute-data',
+                headers=admin_hdrs,
+                body={'data': fixed_data, 'mode': 'add'},
+            )
+            self.assertEqual(c, 201)
+            self.assertEqual(ok_exec['summary']['dispositions'], 1)
+
+            # 6. Sécurité : lecteur -> 403 ; texte validé/verrouillé -> 409
+            st, _, _, _ = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=ajout.csv&mode=add',
+                {**viewer_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=csv_bytes,
+            )
+            self.assertEqual(st, 403)
+
+            c, _ = self._req('POST', '/api/textes/1/validate', headers=admin_hdrs, body={})
+            self.assertEqual(c, 200)
+            st, _, _, _ = _raw_req(
+                'POST',
+                '/api/textes/1/import/validate?filename=ajout.csv&mode=add',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=csv_bytes,
+            )
+            self.assertEqual(st, 409)
 
 
 if __name__ == '__main__':

@@ -23,6 +23,7 @@ import { DispositionsTabComponent } from '../../dispositions/dispositions-tab.co
 import { ZonesTabComponent } from '../../zones/zones-tab.component';
 import { TexteFormComponent } from '../texte-form.component';
 import { TexteExportsComponent } from './texte-exports.component';
+import { TexteSettingsComponent } from './texte-settings.component';
 import { TexteSidebarComponent } from './texte-sidebar.component';
 
 interface SyntheseDispositionGroup {
@@ -39,6 +40,7 @@ interface SyntheseDispositionGroup {
     TexteLifecycleTimelineComponent,
     TexteSidebarComponent,
     TexteExportsComponent,
+    TexteSettingsComponent,
     TexteFormComponent,
     ZonesTabComponent,
     DispositionsTabComponent,
@@ -147,6 +149,8 @@ export class TexteDetailComponent implements OnDestroy {
         return 'Modification du texte';
       case 'exports':
         return 'Exports';
+      case 'settings':
+        return 'Paramètres';
       default:
         return null;
     }
@@ -207,7 +211,7 @@ export class TexteDetailComponent implements OnDestroy {
     return `./api/documents/${encodeURIComponent(filename)}`;
   }
 
-  exportUrl(format: 'json' | 'csv' | 'geojson', idTexte: number): string {
+  exportUrl(format: 'xlsx' | 'csv' | 'geojson', idTexte: number): string {
     return `./api/export/${format}?id_texte=${idTexte}`;
   }
 

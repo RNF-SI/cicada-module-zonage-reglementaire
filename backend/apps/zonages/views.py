@@ -36,7 +36,7 @@ from apps.referentiel import (
 )
 from config import settings
 
-from . import geo_utils, repository, seed, services_export
+from . import geo_utils, repository, seed, services_export, services_import
 
 LOCK = threading.Lock()
 VALID_THEMES = frozenset({'primary', 'terra-cotta', 'salmon', 'yellow'})
@@ -647,7 +647,59 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'items': items})
             return
 
+        if path == '/api/import/schema':
+            self._send_json(services_import.get_import_schema())
+            return
+
+        if path == '/api/import/template':
+            fmt = ((qs.get('format') or ['xlsx'])[0] or 'xlsx').strip().lower()
+            sheet = ((qs.get('sheet') or ['dispositions'])[0] or 'dispositions').strip().lower()
+            if fmt == 'csv':
+                raw_csv = services_import.build_template_csv_bytes(
+                    sheet='zones' if sheet == 'zones' else 'dispositions',
+                )
+                fname = (
+                    'modele_import_zones.csv'
+                    if sheet == 'zones'
+                    else 'modele_import_dispositions.csv'
+                )
+                self._send_bytes(
+                    raw_csv,
+                    'text/csv; charset=utf-8',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{fname}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+            raw_xlsx = services_import.build_template_xlsx_bytes()
+            self._send_bytes(
+                raw_xlsx,
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                extra_headers={
+                    'Content-Disposition': 'attachment; filename="modele_import_zonages.xlsx"',
+                    'Cache-Control': 'no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            )
+            return
+
+        if path == '/api/import/example':
+            raw_xlsx = services_import.build_example_xlsx_bytes()
+            self._send_bytes(
+                raw_xlsx,
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                extra_headers={
+                    'Content-Disposition': 'attachment; filename="exemple_zonages_reglementaires.xlsx"',
+                    'Cache-Control': 'no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            )
+            return
+
         if path in (
+            '/api/export/xlsx',
             '/api/export/json',
             '/api/export/csv',
             '/api/export/zones-csv',
@@ -662,6 +714,27 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 scope_suffix += f'_texte_{id_texte}'
             if id_zone is not None:
                 scope_suffix += f'_zone_{id_zone}'
+
+            if path == '/api/export/xlsx':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_import.build_raw_xlsx_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = (
+                    f'zonage{scope_suffix}_donnees_brutes.xlsx'
+                    if scope_suffix
+                    else 'zonages_reglementaires_donnees_brutes.xlsx'
+                )
+                self._send_bytes(
+                    raw,
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
 
             if path == '/api/export/json':
                 with LOCK, db.get_conn() as conn:
@@ -801,6 +874,25 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._save_texte_document_bytes(int(m_doc.group(1)), filename, raw, user)
             return
 
+        m_imp_val = re.fullmatch(r'/api/textes/(\d+)/import/validate', path)
+        m_imp_exec = re.fullmatch(r'/api/textes/(\d+)/import/execute', path)
+        if (m_imp_val or m_imp_exec) and content_type != 'application/json':
+            user = self._resolve_user()
+            qs = parse_qs(parsed.query)
+            filename = clean_str((qs.get('filename') or [''])[0], 180)
+            mode = clean_str((qs.get('mode') or ['create'])[0], 20) or 'create'
+            try:
+                raw = self._read_raw_body()
+            except ValueError as exc:
+                self.close_connection = True
+                self._send_json({'detail': str(exc)}, code=413)
+                return
+            tid = int((m_imp_val or m_imp_exec).group(1))
+            self._handle_texte_import_file(
+                tid, filename, raw, mode, user, execute=bool(m_imp_exec),
+            )
+            return
+
         try:
             data = self._read_json_body()
         except ValueError as exc:
@@ -824,6 +916,38 @@ class ZonagesHandler(BaseHTTPRequestHandler):
 
         if m_doc:
             self._upload_texte_document(int(m_doc.group(1)), data, user)
+            return
+
+        if m_imp_val or m_imp_exec:
+            tid = int((m_imp_val or m_imp_exec).group(1))
+            filename = clean_str(data.get('filename'), 180)
+            mode = clean_str(data.get('mode'), 20) or 'create'
+            content_b64 = data.get('content_base64') or ''
+            if not content_b64:
+                self._send_json({'detail': 'Contenu de fichier obligatoire.'}, code=400)
+                return
+            try:
+                raw = base64.b64decode(content_b64)
+            except Exception:
+                self._send_json({'detail': 'Contenu base64 invalide.'}, code=400)
+                return
+            self._handle_texte_import_file(
+                tid, filename, raw, mode, user, execute=bool(m_imp_exec),
+            )
+            return
+
+        m_imp_val_data = re.fullmatch(r'/api/textes/(\d+)/import/validate-data', path)
+        if m_imp_val_data:
+            self._handle_texte_import_data(
+                int(m_imp_val_data.group(1)), data, user, execute=False,
+            )
+            return
+
+        m_imp_exec_data = re.fullmatch(r'/api/textes/(\d+)/import/execute-data', path)
+        if m_imp_exec_data:
+            self._handle_texte_import_data(
+                int(m_imp_exec_data.group(1)), data, user, execute=True,
+            )
             return
 
         m_val = re.fullmatch(r'/api/textes/(\d+)/validate', path)
@@ -2057,3 +2181,114 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     )
             updated = repository.serialize_disposition(conn, row, has_global_write=True)
         self._send_json(updated)
+
+    def _handle_texte_import_file(
+        self,
+        tid: int,
+        filename: str,
+        raw: bytes,
+        mode: str,
+        user: dict[str, Any],
+        *,
+        execute: bool,
+    ) -> None:
+        if not raw:
+            self._send_json({'detail': 'Le fichier importé est vide.'}, code=400)
+            return
+        limit_mb = self._max_upload_mb()
+        if len(raw) > limit_mb * 1024 * 1024:
+            self._send_json({'detail': f'Fichier trop volumineux (max {limit_mb} Mo).'}, code=413)
+            return
+
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            if not self._check_texte_not_locked(conn, tid):
+                return
+
+            try:
+                detected_format, parsed_data = services_import.parse_upload_to_data(raw, filename)
+            except ValueError as exc:
+                self._send_json({'detail': str(exc)}, code=400)
+                return
+
+            if not execute:
+                report, _ = services_import.validate_import_data(
+                    conn, tid, parsed_data, mode=mode,
+                )
+                report['detected_format'] = detected_format
+                self._send_json(report, code=200)
+                return
+
+            try:
+                result = services_import.execute_import_data(
+                    conn, tid, parsed_data, user, mode=mode,
+                )
+            except services_import.ImportValidationError as exc:
+                payload = dict(exc.report)
+                payload['detected_format'] = detected_format
+                payload['detail'] = str(exc)
+                self._send_json(payload, code=400)
+                return
+
+            row = conn.execute(
+                'SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
+            sids = access.get_texte_site_ids(conn, tid, (row or {}).get('id_site'))
+            edit_src = access.get_texte_edit_source(scope, user, row or {}, site_ids=sids)
+            updated_texte = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
+
+        result['detected_format'] = detected_format
+        result['texte'] = updated_texte
+        self._send_json(result, code=201)
+
+    def _handle_texte_import_data(
+        self,
+        tid: int,
+        payload: dict[str, Any],
+        user: dict[str, Any],
+        *,
+        execute: bool,
+    ) -> None:
+        raw_data = payload.get('data')
+        if not isinstance(raw_data, dict):
+            self._send_json({'detail': 'Le champ data (objet zones/dispositions) est obligatoire.'}, code=400)
+            return
+        mode = clean_str(payload.get('mode'), 20) or 'create'
+
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            if not self._check_texte_not_locked(conn, tid):
+                return
+
+            if not execute:
+                report, _ = services_import.validate_import_data(
+                    conn, tid, raw_data, mode=mode,
+                )
+                self._send_json(report, code=200)
+                return
+
+            try:
+                result = services_import.execute_import_data(
+                    conn, tid, raw_data, user, mode=mode,
+                )
+            except services_import.ImportValidationError as exc:
+                err_payload = dict(exc.report)
+                err_payload['detail'] = str(exc)
+                self._send_json(err_payload, code=400)
+                return
+
+            row = conn.execute(
+                'SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
+            sids = access.get_texte_site_ids(conn, tid, (row or {}).get('id_site'))
+            edit_src = access.get_texte_edit_source(scope, user, row or {}, site_ids=sids)
+            updated_texte = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
+
+        result['texte'] = updated_texte
+        self._send_json(result, code=201)
