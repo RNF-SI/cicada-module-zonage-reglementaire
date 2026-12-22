@@ -1,0 +1,384 @@
+<div class="texte-settings">
+  <section class="exports-header">
+    <button
+      type="button"
+      class="exports-back-link"
+      (click)="store.switchTexteSection('overview')"
+    >
+      <i class="fi fi-rr-arrow-left" aria-hidden="true"></i>
+      <span>Retour au texte</span>
+    </button>
+
+    <h1>
+      <i class="fi fi-rr-settings" aria-hidden="true"></i>
+      <span>Paramètres du texte réglementaire</span>
+    </h1>
+
+    <p class="exports-texte-name">{{ texte().nom_reglementation }}</p>
+    <p class="exports-subtitle">
+      Import de données (Excel / CSV) et gestion avancée de ce texte réglementaire.
+    </p>
+  </section>
+
+  @if (!texte().can_edit) {
+    <div class="settings-alert settings-alert--warning" role="status">
+      <i class="fi fi-rr-info" aria-hidden="true"></i>
+      <span>Vous n'avez pas les droits d'édition requis pour accéder aux paramètres de ce texte réglementaire.</span>
+    </div>
+  } @else {
+    <!-- Import des zones et dispositions — parcours guidé identique à Plans de gestion -->
+    <section class="exports-section import-guided">
+      <h2 class="exports-section-title">Import des zones et dispositions</h2>
+
+      <details class="settings-accordion">
+        <summary class="settings-accordion__summary">
+          <i class="fi fi-rr-interrogation" aria-hidden="true"></i>
+          <span>Comment ça marche ?</span>
+          <i class="fi fi-rr-angle-small-down settings-accordion__chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="settings-accordion__body">
+          <ol class="import-howto">
+            <li>Téléchargez le modèle Excel (.xlsx) ou CSV à remplir, ou l'exemple complet (fictif) pour comprendre le format.</li>
+            <li>Complétez-le dans Excel ou un tableur : un onglet « Zones » (codes Z1, Z2…) et un onglet « Dispositions » (codes D1, D2…), avec listes déroulantes et ligne « (exemple) » grisée automatiquement ignorée.</li>
+            <li>Importez votre fichier (.xlsx, .xls ou .csv) à l'étape 3 : toutes les valeurs (activités ZPF, thèmes, qualificatifs, régimes, géométries GeoJSON) sont vérifiées avant écriture, et les éventuelles erreurs peuvent être corrigées directement dans le tableau interactif.</li>
+            <li>Sur un texte encore vide, l'import crée les zones et dispositions. S'il contient déjà du contenu, vous choisissez d'y ajouter de nouveaux éléments ou de tout remplacer.</li>
+            <li>L'import n'est possible que sur un texte en cours d'intégration (non validé).</li>
+          </ol>
+        </div>
+      </details>
+
+      <!-- Étape 1 : partir d'un modèle -->
+      <div class="import-step">
+        <span class="import-step-num">1</span>
+        <div class="import-step-body">
+          <h3 class="import-step-title">Partir d'un modèle</h3>
+          <div class="import-actions">
+            <button
+              type="button"
+              class="btn btn-primary"
+              data-testid="zonages-import-example"
+              [disabled]="downloadingExample()"
+              (click)="downloadExample()"
+            >
+              @if (downloadingExample()) {
+                <span class="export-spinner" aria-hidden="true"></span>
+              } @else {
+                <i class="fi fi-rr-graduation-cap" aria-hidden="true"></i>
+              }
+              <span>Télécharger un exemple complet (.xlsx)</span>
+            </button>
+
+            <button
+              type="button"
+              class="export-btn"
+              data-testid="zonages-import-template"
+              [disabled]="downloadingTemplateXlsx()"
+              (click)="downloadTemplateXlsx()"
+            >
+              @if (downloadingTemplateXlsx()) {
+                <span class="export-spinner" aria-hidden="true"></span>
+              } @else {
+                <i class="fi fi-rr-file-spreadsheet" aria-hidden="true"></i>
+              }
+              <span>Télécharger le modèle Excel (.xlsx)</span>
+            </button>
+
+            <button
+              type="button"
+              class="export-btn"
+              data-testid="zonages-import-template-csv"
+              [disabled]="downloadingTemplateCsv()"
+              (click)="downloadTemplateCsv()"
+            >
+              @if (downloadingTemplateCsv()) {
+                <span class="export-spinner" aria-hidden="true"></span>
+              } @else {
+                <i class="fi fi-rr-file" aria-hidden="true"></i>
+              }
+              <span>Télécharger le modèle CSV</span>
+            </button>
+          </div>
+          <ul class="import-download-hints">
+            <li><strong>Exemple complet :</strong> un jeu de données fictif (2 zones géographiques, 3 règles principales et 1 exception) pour illustrer les onglets et les liens par codes.</li>
+            <li><strong>Modèle à remplir :</strong> classeur Excel (.xlsx) multi-onglets ou fichier CSV (.csv) avec une ligne « (exemple) » grisée qui n'est jamais importée.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Étape 2 : remplir le fichier -->
+      <div class="import-step">
+        <span class="import-step-num">2</span>
+        <div class="import-step-body">
+          <h3 class="import-step-title">Remplir le fichier dans Excel ou en CSV</h3>
+          <p class="export-hint">
+            Dans le classeur Excel, l'onglet <strong>Zones</strong> déclare vos zones (Z1, Z2… ; la géométrie GeoJSON est optionnelle) et l'onglet <strong>Dispositions</strong> saisit vos règles et exceptions (D1, D2…, reliées aux zones et à leur règle parente par code). En CSV, importez directement un tableau de dispositions (pouvant référencer les zones existantes par nom) ou de zones.
+          </p>
+        </div>
+      </div>
+
+      <!-- Étape 3 : importer -->
+      <div class="import-step">
+        <span class="import-step-num">3</span>
+        <div class="import-step-body">
+          <h3 class="import-step-title">Importer votre fichier (.xlsx, .xls ou .csv)</h3>
+
+          @if (isLocked()) {
+            <div class="settings-alert settings-alert--warning" role="status">
+              <i class="fi fi-rr-lock" aria-hidden="true"></i>
+              <div class="settings-alert__body">
+                <span>
+                  L'import n'est possible que sur un texte en cours d'intégration.
+                  Ce texte est actuellement validé et verrouillé en lecture seule.
+                </span>
+                <button
+                  type="button"
+                  class="btn btn-outline-primary btn-sm"
+                  [disabled]="store.validatingTexteId() === texte().id_texte"
+                  (click)="store.unvalidateTexteIntegration(texte())"
+                >
+                  <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                  <span>Repasser en cours d'intégration</span>
+                </button>
+              </div>
+            </div>
+          } @else {
+            <div class="import-upload">
+              @if (hasExistingContent()) {
+                <div class="import-mode-choice" data-testid="zonages-import-mode-choice">
+                  <span class="mode-choice-title">
+                    Ce texte contient déjà {{ zones().length }} zone(s) et {{ dispositions().length }} disposition(s). Que faire ?
+                  </span>
+                  <label>
+                    <input
+                      type="radio"
+                      name="zonagesImportMode"
+                      value="add"
+                      [checked]="importMode() === 'add'"
+                      (change)="onModeChange('add')"
+                    />
+                    <span>Ajouter au contenu existant (les zones et dispositions actuelles sont conservées).</span>
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name="zonagesImportMode"
+                      value="replace"
+                      data-testid="zonages-import-mode-replace"
+                      [checked]="importMode() === 'replace'"
+                      (change)="onModeChange('replace')"
+                    />
+                    <span class="mode-danger">
+                      Remplacer tout le contenu existant (supprime les dispositions actuelles et détache/supprime les zones propres à ce texte).
+                    </span>
+                  </label>
+                </div>
+              }
+
+              <div class="file-picker" [class.is-disabled]="importValidating() || importing()">
+                <label class="file-picker-btn">
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    data-testid="zonages-import-file"
+                    [disabled]="importValidating() || importing()"
+                    (change)="onFileSelected($event)"
+                    hidden
+                  />
+                  <span class="export-btn">
+                    <i class="fi fi-rr-folder-upload" aria-hidden="true"></i>
+                    <span>Choisir un fichier (.xlsx, .xls, .csv)…</span>
+                  </span>
+                </label>
+
+                <span class="file-picker-name" [class.has-file]="!!importFile()">
+                  {{ importFile()?.name || 'Aucun fichier sélectionné' }}
+                </span>
+              </div>
+
+              @if (importValidating()) {
+                <div class="import-status">
+                  <span class="export-spinner" aria-hidden="true"></span>
+                  <span>Vérification du fichier…</span>
+                </div>
+              }
+
+              @if (importReport(); as report) {
+                @if (report.can_import) {
+                  <div class="settings-alert settings-alert--success" data-testid="zonages-import-report-ok" role="status">
+                    <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
+                    <span>
+                      Fichier valide{{ report.detected_format ? ' (' + report.detected_format.toUpperCase() + ')' : '' }} :
+                      <strong>{{ report.summary.zones }}</strong> zone(s) et
+                      <strong>{{ report.summary.dispositions }}</strong> disposition(s)
+                      @if (report.summary.exceptions > 0) {
+                        (dont {{ report.summary.exceptions }} exception(s))
+                      }
+                      seront importées.
+                    </span>
+                  </div>
+                } @else {
+                  <div class="settings-alert settings-alert--error" data-testid="zonages-import-report-error" role="alert">
+                    <i class="fi fi-rr-exclamation" aria-hidden="true"></i>
+                    <span>
+                      {{ report.n_errors }} anomalie{{ report.n_errors > 1 ? 's' : '' }} bloquante{{ report.n_errors > 1 ? 's' : '' }} à corriger avant l'import.
+                    </span>
+                  </div>
+                }
+
+                @if (importErrors().length > 0) {
+                  <ul class="import-issues import-issues-error" data-testid="zonages-import-errors">
+                    @for (issue of importErrors(); track $index) {
+                      <li>
+                        @if (issue.sheet) {
+                          <span class="issue-loc">
+                            {{ issue.sheet }}@if (issue.row) { · L{{ issue.row }} }@if (issue.column) { · {{ issue.column }} }
+                          </span>
+                        }
+                        <span class="issue-msg">{{ issue.message }}</span>
+                      </li>
+                    }
+                  </ul>
+                }
+
+                @if (importWarnings().length > 0) {
+                  <ul class="import-issues import-issues-warning" data-testid="zonages-import-warnings">
+                    @for (issue of importWarnings(); track $index) {
+                      <li>
+                        @if (issue.sheet) {
+                          <span class="issue-loc">
+                            {{ issue.sheet }}@if (issue.row) { · L{{ issue.row }} }
+                          </span>
+                        }
+                        <span class="issue-msg">{{ issue.message }}</span>
+                      </li>
+                    }
+                  </ul>
+                }
+
+                @if (!showGrid()) {
+                  <div class="import-buttons">
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      data-testid="zonages-import-submit"
+                      [disabled]="!report.can_import || importing()"
+                      (click)="runImport()"
+                    >
+                      @if (importing()) {
+                        <span class="export-spinner" aria-hidden="true"></span>
+                      } @else {
+                        <i class="fi fi-rr-cloud-upload" aria-hidden="true"></i>
+                      }
+                      <span>Importer</span>
+                    </button>
+
+                    @if (report.data) {
+                      <button
+                        type="button"
+                        class="export-btn"
+                        data-testid="zonages-import-correct"
+                        [disabled]="importing()"
+                        (click)="openGrid()"
+                      >
+                        <i class="fi fi-rr-pencil" aria-hidden="true"></i>
+                        <span>Corriger dans un tableau</span>
+                      </button>
+                    }
+
+                    <button
+                      type="button"
+                      class="btn btn-ghost"
+                      [disabled]="importing()"
+                      (click)="clearImport()"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+                }
+
+                @if (showGrid() && report.data) {
+                  <app-texte-import-grid
+                    [texteId]="texte().id_texte"
+                    [sheets]="importSchema()"
+                    [initialData]="report.data"
+                    [initialReport]="report"
+                    [mode]="effectiveMode()"
+                    [existingZonesCount]="zones().length"
+                    [existingDispositionsCount]="dispositions().length"
+                    (imported)="onGridImported($event)"
+                    (cancelled)="onGridCancelled()"
+                  />
+                }
+              }
+            </div>
+          }
+        </div>
+      </div>
+
+      <!-- Options avancées (identique à Plans de gestion) -->
+      <details class="settings-accordion settings-accordion--bottom">
+        <summary class="settings-accordion__summary">
+          <i class="fi fi-rr-settings-sliders" aria-hidden="true"></i>
+          <span>Options avancées</span>
+          <i class="fi fi-rr-angle-small-down settings-accordion__chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="settings-accordion__body">
+          <div class="import-advanced">
+            <div class="advanced-item">
+              <button
+                type="button"
+                class="export-btn"
+                data-testid="zonages-settings-exports-link"
+                (click)="store.switchTexteSection('exports')"
+              >
+                <i class="fi fi-rr-download" aria-hidden="true"></i>
+                <span>Voir les exports du texte</span>
+              </button>
+              <span class="export-hint">
+                Pour repartir du contenu déjà saisi, téléchargez l'export Excel des données brutes depuis la rubrique « Exports » : il suit le même format et peut être réimporté directement.
+              </span>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- Zone dangereuse : suppression du texte (identique à Plans de gestion) -->
+    <section class="exports-section settings-section--danger">
+      <h2 class="exports-section-title">Supprimer ce texte réglementaire</h2>
+      <p class="export-hint">
+        Supprimer ce texte efface définitivement ses métadonnées ainsi que toutes les dispositions réglementaires qui lui sont rattachées. Cette action est irréversible.
+      </p>
+
+      <div class="settings-danger-row">
+        <div class="settings-danger-info">
+          <strong>{{ texte().nom_reglementation }}</strong>
+          <span class="export-hint">
+            {{ zones().length }} zone(s) · {{ dispositions().length }} disposition(s)
+          </span>
+        </div>
+
+        @if (!isLocked()) {
+          <button
+            type="button"
+            class="btn-lifecycle-danger"
+            data-testid="zonages-settings-delete-texte"
+            [disabled]="deleting()"
+            (click)="confirmDeleteTexte()"
+          >
+            @if (deleting()) {
+              <span class="export-spinner" aria-hidden="true"></span>
+            } @else {
+              <i class="fi fi-rr-trash" aria-hidden="true"></i>
+            }
+            <span>Supprimer ce texte</span>
+          </button>
+        } @else {
+          <span class="export-hint">
+            Un texte validé ne peut pas être supprimé : repassez-le en cours d'intégration si nécessaire.
+          </span>
+        }
+      </div>
+    </section>
+  }
+</div>

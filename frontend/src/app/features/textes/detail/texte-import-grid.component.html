@@ -1,0 +1,141 @@
+<div class="import-grid" data-testid="zonages-import-grid">
+  <div class="grid-toolbar">
+    <div class="grid-status">
+      @if (errorCount() > 0) {
+        <span class="status-errors">{{ errorCount() }} erreur{{ errorCount() > 1 ? 's' : '' }} à corriger</span>
+      } @else {
+        <span class="status-ok">Aucune erreur</span>
+      }
+      @if (warningCount() > 0) {
+        <span class="status-warnings">{{ warningCount() }} avertissement{{ warningCount() > 1 ? 's' : '' }}</span>
+      }
+    </div>
+
+    <div class="grid-actions">
+      <button
+        type="button"
+        class="btn btn-outline-primary btn-sm"
+        data-testid="zonages-grid-revalidate"
+        [disabled]="validating() || importing()"
+        (click)="revalidate()"
+      >
+        @if (validating()) {
+          <span class="export-spinner" aria-hidden="true"></span>
+        } @else {
+          <i class="fi fi-rr-refresh" aria-hidden="true"></i>
+        }
+        <span>Revalider</span>
+      </button>
+
+      <button
+        type="button"
+        class="btn btn-primary btn-sm"
+        data-testid="zonages-grid-import"
+        [disabled]="!canImport() || importing()"
+        (click)="runImport()"
+      >
+        @if (importing()) {
+          <span class="export-spinner" aria-hidden="true"></span>
+        } @else {
+          <i class="fi fi-rr-cloud-upload" aria-hidden="true"></i>
+        }
+        <span>Importer</span>
+      </button>
+
+      <button
+        type="button"
+        class="btn btn-ghost btn-sm"
+        [disabled]="importing()"
+        (click)="cancel()"
+      >
+        Annuler
+      </button>
+    </div>
+  </div>
+
+  <p class="import-grid-help">
+    Corrigez directement les cellules surlignées en rouge (survolez-les pour voir le détail de l'erreur), puis cliquez sur « Revalider ». Inutile de repasser par Excel.
+  </p>
+
+  @if (generalErrors().length > 0) {
+    <ul class="import-issues import-issues-error">
+      @for (issue of generalErrors(); track $index) {
+        <li>
+          <span class="issue-msg">{{ issue.message }}</span>
+        </li>
+      }
+    </ul>
+  }
+
+  @for (sheet of visibleSheets(); track sheet.key) {
+    <section class="grid-sheet">
+      <div class="grid-sheet-header">
+        <h4 class="grid-sheet-title">{{ sheet.name }} ({{ rowsOf(sheet.key).length }})</h4>
+        <button
+          type="button"
+          class="btn-link-inline"
+          (click)="addRow(sheet)"
+        >
+          <i class="fi fi-rr-plus-small" aria-hidden="true"></i>
+          <span>Ajouter une ligne</span>
+        </button>
+      </div>
+
+      <div class="grid-table-wrap">
+        <table class="grid-table">
+          <thead>
+            <tr>
+              <th class="col-row">#</th>
+              @for (col of sheet.columns; track col.key) {
+                <th [class.col-required]="col.required" [title]="col.help">
+                  {{ col.header }}@if (col.required) { <span class="req-star">*</span> }
+                </th>
+              }
+              <th class="col-actions"></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rowsOf(sheet.key); track $index) {
+              <tr>
+                <td class="col-row">{{ row['_row'] }}</td>
+                @for (col of sheet.columns; track col.key) {
+                  @let errMsg = cellError(sheet.name, row, col.key);
+                  <td [class.cell-error]="!!errMsg" [title]="errMsg || ''">
+                    @if (col.options && col.options.length > 0) {
+                      <select
+                        [value]="cellValue(row, col.key)"
+                        (change)="onCellInput(row, col.key, $any($event.target).value)"
+                      >
+                        <option value="">—</option>
+                        @for (opt of col.options; track opt) {
+                          <option [value]="opt" [selected]="opt === cellValue(row, col.key)">{{ opt }}</option>
+                        }
+                      </select>
+                    } @else {
+                      <input
+                        type="text"
+                        [value]="cellValue(row, col.key)"
+                        (input)="onCellInput(row, col.key, $any($event.target).value)"
+                      />
+                    }
+                  </td>
+                }
+                <td class="col-actions">
+                  <button
+                    type="button"
+                    class="grid-delete-btn"
+                    title="Supprimer cette ligne"
+                    aria-label="Supprimer cette ligne"
+                    (click)="removeRow(sheet.key, $index)"
+                  >
+                    <i class="fi fi-rr-trash" aria-hidden="true"></i>
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  }
+</div>

@@ -4,6 +4,40 @@
   </div>
 
   <nav class="sidebar-nav">
+    <!-- Paramétrage (identique à Plans de gestion : réservé aux éditeurs, en tête du menu) -->
+    @if (texte.can_edit) {
+      <div class="menu-item-wrapper">
+        <button
+          type="button"
+          class="menu-item has-children"
+          [class.active]="activeSection === 'settings'"
+          (click)="toggleParametrage()"
+        >
+          <i class="fi fi-rr-settings" aria-hidden="true"></i>
+          <span>Paramétrage</span>
+          <i
+            class="fi fi-rr-angle-small-up chevron"
+            [class.collapsed]="!parametrageExpanded()"
+            aria-hidden="true"
+          ></i>
+        </button>
+
+        @if (parametrageExpanded()) {
+          <div class="submenu">
+            <button
+              type="button"
+              class="submenu-item"
+              data-testid="sidebar-texte-settings"
+              [class.active-sub]="activeSection === 'settings'"
+              (click)="openSettings()"
+            >
+              Paramètres
+            </button>
+          </div>
+        }
+      </div>
+    }
+
     <!-- Vue d'ensemble (Synthèse) -->
     <button
       type="button"

@@ -201,7 +201,7 @@ jobs:
           MODULE_REPO: ${{ github.repository }}
         run: |
           if [ -z "$CATALOG_DISPATCH_TOKEN" ]; then
-            echo "::notice::Secret CATALOG_DISPATCH_TOKEN absent : le catalogue se synchronisera lors du prochain cron quotidien (05:00 UTC) ou par déclenchement manuel."
+            echo "::notice::Secret CATALOG_DISPATCH_TOKEN absent : le catalogue se synchronisera lors du prochain cron horaire ou par déclenchement manuel."
             exit 0
           fi
           payload=$(python3 -c 'import json, os; print(json.dumps({"event_type": "module-released", "client_payload": {"repository": os.environ["MODULE_REPO"], "version": os.environ["MODULE_VERSION"], "tag": "v" + os.environ["MODULE_VERSION"]}}))')

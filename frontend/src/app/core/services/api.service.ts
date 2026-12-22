@@ -10,6 +10,11 @@ import {
   Disposition,
   DispositionPayload,
   ExportFormat,
+  ImportExecuteResult,
+  ImportMode,
+  ImportParsedData,
+  ImportSchemaResponse,
+  ImportValidationReport,
   ModuleContext,
   ReferentielPayload,
   Texte,
@@ -223,11 +228,152 @@ export class ApiService {
         'zones-csv': 'zones_reglementaires.csv',
         docx: 'fiche_zonage.docx',
         csv: 'dispositions_reglementaires.csv',
-        json: 'zonages_reglementaires_standard.json',
+        xlsx: 'zonages_reglementaires_donnees_brutes.xlsx',
       };
       return {
         blob,
         filename: match?.[1] || fallbackExt[format],
+      };
+    } catch (err) {
+      this.handleError(err);
+    }
+  }
+
+  getImportSchema(): Promise<ImportSchemaResponse> {
+    return this.get<ImportSchemaResponse>('./api/import/schema');
+  }
+
+  async downloadImportTemplate(
+    format: 'xlsx' | 'csv' = 'xlsx',
+    sheet: 'dispositions' | 'zones' = 'dispositions',
+  ): Promise<{ blob: Blob; filename: string }> {
+    const qs = new URLSearchParams({ format });
+    if (format === 'csv') {
+      qs.set('sheet', sheet);
+    }
+    return this.downloadBinaryUrl(
+      `./api/import/template?${qs.toString()}`,
+      format === 'csv'
+        ? sheet === 'zones'
+          ? 'modele_import_zones.csv'
+          : 'modele_import_dispositions.csv'
+        : 'modele_import_zonages.xlsx',
+    );
+  }
+
+  async downloadImportExample(): Promise<{ blob: Blob; filename: string }> {
+    return this.downloadBinaryUrl(
+      './api/import/example',
+      'exemple_zonages_reglementaires.xlsx',
+    );
+  }
+
+  async validateTexteImport(
+    idTexte: number,
+    file: File,
+    mode: ImportMode,
+  ): Promise<ImportValidationReport> {
+    const qs = new URLSearchParams({ filename: file.name, mode });
+    try {
+      return await firstValueFrom(
+        this.http.post<ImportValidationReport>(
+          `./api/textes/${idTexte}/import/validate?${qs.toString()}`,
+          file,
+          {
+            withCredentials: true,
+            headers: { 'Content-Type': 'application/octet-stream' },
+          },
+        ),
+      );
+    } catch (err) {
+      this.handleError(err);
+    }
+  }
+
+  async executeTexteImport(
+    idTexte: number,
+    file: File,
+    mode: ImportMode,
+  ): Promise<ImportExecuteResult> {
+    const qs = new URLSearchParams({ filename: file.name, mode });
+    try {
+      return await firstValueFrom(
+        this.http.post<ImportExecuteResult>(
+          `./api/textes/${idTexte}/import/execute?${qs.toString()}`,
+          file,
+          {
+            withCredentials: true,
+            headers: { 'Content-Type': 'application/octet-stream' },
+          },
+        ),
+      );
+    } catch (err) {
+      this.handleImportError(err);
+    }
+  }
+
+  async validateTexteImportData(
+    idTexte: number,
+    data: ImportParsedData,
+    mode: ImportMode,
+  ): Promise<ImportValidationReport> {
+    return this.post<ImportValidationReport>(
+      `./api/textes/${idTexte}/import/validate-data`,
+      { data, mode },
+    );
+  }
+
+  async executeTexteImportData(
+    idTexte: number,
+    data: ImportParsedData,
+    mode: ImportMode,
+  ): Promise<ImportExecuteResult> {
+    try {
+      return await firstValueFrom(
+        this.http.post<ImportExecuteResult>(
+          `./api/textes/${idTexte}/import/execute-data`,
+          { data, mode },
+          { withCredentials: true },
+        ),
+      );
+    } catch (err) {
+      this.handleImportError(err);
+    }
+  }
+
+  private handleImportError(err: unknown): never {
+    if (err instanceof HttpErrorResponse && err.status === 400 && err.error && typeof err.error === 'object' && 'issues' in err.error) {
+      const report = err.error as ImportValidationReport;
+      const wrapped = new Error(report.detail || `${report.n_errors} anomalie(s) bloquante(s).`) as Error & {
+        report?: ImportValidationReport;
+      };
+      wrapped.report = report;
+      throw wrapped;
+    }
+    this.handleError(err);
+  }
+
+  private async downloadBinaryUrl(
+    url: string,
+    fallbackFilename: string,
+  ): Promise<{ blob: Blob; filename: string }> {
+    try {
+      const response = await firstValueFrom(
+        this.http.get(url, {
+          withCredentials: true,
+          responseType: 'blob',
+          observe: 'response',
+        }),
+      );
+      const blob = response.body;
+      if (!blob) {
+        throw new Error('Réponse de téléchargement vide.');
+      }
+      const disposition = response.headers.get('Content-Disposition') || '';
+      const match = /filename="([^"]+)"/i.exec(disposition);
+      return {
+        blob,
+        filename: match?.[1] || fallbackFilename,
       };
     } catch (err) {
       this.handleError(err);

@@ -79,11 +79,11 @@ const ZONE_EXPORT_GROUPS: ZoneExportGroup[] = [
     title: 'Données brutes (Standard ZPF)',
     items: [
       {
-        key: 'json',
-        testId: 'zonages-export-json',
-        icon: 'fi-rr-file-code',
-        label: 'Exporter le jeu de données complet (Standard JSON ZPF)',
-        hint: 'Export structuré des 5 tables du modèle conceptuel ZPF (1_Texte, 2_Zone, 3_Cor_Zone_Texte, 4_Dispositions, 5_Cor_Zone_Disposition), conforme au standard zonages_reglementaires_zpf_2026.',
+        key: 'xlsx',
+        testId: 'zonages-export-xlsx',
+        icon: 'fi-rr-file-spreadsheet',
+        label: 'Exporter les données brutes (Excel)',
+        hint: "Classeur Excel (.xlsx) multi-onglets (Lisez-moi, Textes, Zones, Dispositions) contenant l'ensemble des données brutes au format du modèle d'import : directement réimportable dans un autre texte en cours d'intégration.",
       },
     ],
   },

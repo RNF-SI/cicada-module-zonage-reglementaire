@@ -14,10 +14,19 @@ export class TexteSidebarComponent {
 
   @Input({ required: true }) texte!: Texte;
 
+  readonly parametrageExpanded = signal<boolean>(true);
   readonly detailsExpanded = signal<boolean>(true);
 
   get activeSection(): TexteDetailSection {
     return this.store.texteDetailSection();
+  }
+
+  toggleParametrage(): void {
+    this.parametrageExpanded.update((v) => !v);
+  }
+
+  openSettings(): void {
+    this.store.switchTexteSection('settings');
   }
 
   toggleDetails(): void {
