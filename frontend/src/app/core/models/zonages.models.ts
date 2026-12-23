@@ -429,7 +429,7 @@ export interface ImportColumnSpec {
 }
 
 export interface ImportSheetSpec {
-  key: 'zones' | 'dispositions';
+  key: 'dispositions';
   name: string;
   description: string;
   columns: ImportColumnSpec[];
@@ -454,12 +454,10 @@ export interface ImportParsedRow {
 }
 
 export interface ImportParsedData {
-  zones: ImportParsedRow[];
   dispositions: ImportParsedRow[];
 }
 
 export interface ImportSummary {
-  zones: number;
   dispositions: number;
   exceptions: number;
 }

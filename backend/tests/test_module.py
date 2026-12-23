@@ -2715,7 +2715,36 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(len(sheets['Zones']), 3)  # header + 2 zones
             self.assertEqual(len(sheets['Dispositions']), 3)  # header + 2 disps
 
-            # 3. Réimporter ce classeur Excel directement dans le texte 2 (vide)
+            # 3. Réimporter ce classeur Excel sur texte 2 SANS zones -> erreur claire (ne crée pas de zones)
+            status, _, _, missing_z_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=export.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 200)
+            missing_report = json.loads(missing_z_raw.decode('utf-8'))
+            self.assertFalse(missing_report['can_import'])
+            self.assertTrue(any(i['column'] == 'zones' for i in missing_report['issues']))
+
+            # Créer d'abord les zones (avec polygones) sur le texte 2 via l'onglet Zones géographiques
+            c, z2_a = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone Cœur',
+                'description': 'Polygone importé dans Zones géographiques',
+                'geom': json.dumps(poly),
+                'texte_ids': [2],
+            })
+            self.assertEqual(c, 201)
+            c, z2_b = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone Tampon',
+                'description': 'Polygone tampon',
+                'geom': json.dumps(poly),
+                'texte_ids': [2],
+            })
+            self.assertEqual(c, 201)
+            zones_before = {z2_a['id_zone'], z2_b['id_zone']}
+
+            # Réimporter le classeur Excel dans le texte 2 (les dispositions sont créées, AUCUNE zone créée)
             status, _, _, val_raw = _raw_req(
                 'POST',
                 '/api/textes/2/import/validate?filename=export.xlsx&mode=create',
@@ -2726,7 +2755,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             report = json.loads(val_raw.decode('utf-8'))
             self.assertTrue(report['can_import'], report)
             self.assertEqual(report['detected_format'], 'xlsx')
-            self.assertEqual(report['summary'], {'zones': 2, 'dispositions': 2, 'exceptions': 1})
+            self.assertEqual(report['summary'], {'dispositions': 2, 'exceptions': 1})
 
             status, _, _, exec_raw = _raw_req(
                 'POST',
@@ -2736,20 +2765,22 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             )
             self.assertEqual(status, 201)
             exec_res = json.loads(exec_raw.decode('utf-8'))
-            self.assertEqual(exec_res['summary'], {'zones': 2, 'dispositions': 2, 'exceptions': 1})
+            self.assertEqual(exec_res['summary'], {'dispositions': 2, 'exceptions': 1})
 
-            # Vérifier les zones et dispositions créées sur le texte 2
+            # Vérifier que les zones du texte 2 n'ont pas été dupliquées ni modifiées
             c, z_t2 = self._req('GET', '/api/zones?id_texte=2', headers=viewer_hdrs)
             self.assertEqual(c, 200)
-            self.assertEqual(len(z_t2['items']), 2)
+            self.assertEqual({z['id_zone'] for z in z_t2['items']}, zones_before)
             c, d_t2 = self._req('GET', '/api/dispositions?id_texte=2', headers=viewer_hdrs)
             self.assertEqual(c, 200)
             self.assertEqual(len(d_t2['items']), 2)
             imported_exc = [d for d in d_t2['items'] if d['id_disposition_parente'] is not None]
             self.assertEqual(len(imported_exc), 1)
             self.assertEqual(imported_exc[0]['regime'], 'Autorisé sous conditions')
+            self.assertEqual(imported_exc[0]['zone_ids'], [z2_a['id_zone']])
 
-            # 4. Mode `create` refusé sur texte 2 désormais non vide ; mode `replace` accepté
+            # 4. Mode `create` refusé sur texte 2 désormais doté de dispositions ; mode `replace` remplace
+            #    uniquement les dispositions sans jamais supprimer ni recréer les zones
             status, _, _, err_raw = _raw_req(
                 'POST',
                 '/api/textes/2/import/validate?filename=export.xlsx&mode=create',
@@ -2766,6 +2797,8 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body=xlsx_raw,
             )
             self.assertEqual(status, 201)
+            c, z_t2_after = self._req('GET', '/api/zones?id_texte=2', headers=viewer_hdrs)
+            self.assertEqual({z['id_zone'] for z in z_t2_after['items']}, zones_before)
             c, d_t2_after = self._req('GET', '/api/dispositions?id_texte=2', headers=viewer_hdrs)
             self.assertEqual(len(d_t2_after['items']), 2)
 
@@ -2883,15 +2916,27 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             patch.object(settings, 'CICADA_CORE_API_URL', ''),
             patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(state)),
         ):
-            # 1. Schéma, modèles (.xlsx & .csv) et exemple
+            # 1. Schéma, modèles (.xlsx & .csv) et exemple (uniquement dispositions, sans création de zones)
             code, schema = self._req('GET', '/api/import/schema', headers=viewer_hdrs)
             self.assertEqual(code, 200)
-            self.assertEqual([s['key'] for s in schema['sheets']], ['zones', 'dispositions'])
+            self.assertEqual([s['key'] for s in schema['sheets']], ['dispositions'])
 
-            st, ct, cd, tpl_xlsx = _raw_req('GET', '/api/import/template?format=xlsx', viewer_hdrs)
+            # Créer une zone existante sur le texte 1 (avec polygone)
+            c, z_existing = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone de quiétude — Cœur nord',
+                'description': 'Zone existante avec polygone',
+                'geom': json.dumps({
+                    'type': 'Polygon',
+                    'coordinates': [[[4.52, 43.51], [4.56, 43.51], [4.56, 43.54], [4.52, 43.51]]],
+                }),
+                'texte_ids': [1],
+            })
+            self.assertEqual(c, 201)
+
+            st, ct, cd, tpl_xlsx = _raw_req('GET', '/api/import/template?format=xlsx&id_texte=1', viewer_hdrs)
             self.assertEqual(st, 200)
             self.assertIn('spreadsheetml.sheet', ct)
-            self.assertIn('modele_import_zonages.xlsx', cd)
+            self.assertIn('modele_import_dispositions.xlsx', cd)
             self.assertTrue(tpl_xlsx.startswith(b'PK\x03\x04'))
 
             st, ct, cd, tpl_csv = _raw_req('GET', '/api/import/template?format=csv', viewer_hdrs)
@@ -2903,7 +2948,18 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertIn('exemple_zonages_reglementaires.xlsx', cd)
 
-            # 2. Import de l'exemple complet dans le texte 1
+            # Un CSV contenant uniquement des zones doit être refusé (l'import ne crée pas de zones)
+            zones_only_csv = 'Code;Nom de la zone;Description\nZ1;Zone sans polygone;Test\n'.encode('utf-8')
+            st, _, _, z_err_raw = _raw_req(
+                'POST',
+                '/api/textes/1/import/validate?filename=zones.csv&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=zones_only_csv,
+            )
+            self.assertEqual(st, 400)
+            self.assertIn('Zones géographiques', json.loads(z_err_raw.decode('utf-8'))['detail'])
+
+            # 2. Import de l'exemple complet dans le texte 1 (ne crée aucune zone)
             st, _, _, ex_res = _raw_req(
                 'POST',
                 '/api/textes/1/import/execute?filename=exemple.xlsx&mode=create',
@@ -2911,9 +2967,11 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body=ex_xlsx,
             )
             self.assertEqual(st, 201)
-            self.assertEqual(json.loads(ex_res.decode('utf-8'))['summary'], {'zones': 2, 'dispositions': 4, 'exceptions': 1})
+            self.assertEqual(json.loads(ex_res.decode('utf-8'))['summary'], {'dispositions': 4, 'exceptions': 1})
+            c, z_t1 = self._req('GET', '/api/zones?id_texte=1', headers=viewer_hdrs)
+            self.assertEqual([z['id_zone'] for z in z_t1['items']], [z_existing['id_zone']])
 
-            # 3. Import d'un CSV en mode `add` référençant une zone existante par son nom
+            # 3. Import d'un CSV en mode `add` référençant la zone existante par son nom
             csv_bytes = (
                 '\ufeffCode;Article;Type de portée;Code(s) portée;Régime;Zones;Verbatim\n'
                 'D10;Art. 12;Activité;L.1.11.1;Interdit strict;Zone de quiétude — Cœur nord;Bivouac interdit (CSV).\n'
@@ -2927,7 +2985,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(st, 201)
             csv_payload = json.loads(csv_res.decode('utf-8'))
             self.assertEqual(csv_payload['detected_format'], 'csv')
-            self.assertEqual(csv_payload['summary'], {'zones': 0, 'dispositions': 1, 'exceptions': 0})
+            self.assertEqual(csv_payload['summary'], {'dispositions': 1, 'exceptions': 0})
 
             # 4. Import d'un vrai fichier binaire BIFF8 (.xls) sur le texte 2
             xls_raw = _make_minimal_biff8_xls()
@@ -2940,7 +2998,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(st, 201)
             xls_payload = json.loads(xls_res.decode('utf-8'))
             self.assertEqual(xls_payload['detected_format'], 'xls')
-            self.assertEqual(xls_payload['summary'], {'zones': 0, 'dispositions': 1, 'exceptions': 0})
+            self.assertEqual(xls_payload['summary'], {'dispositions': 1, 'exceptions': 0})
 
             # 5. Import d'un CSV avec erreurs -> dry-run échoue -> correction via validate-data & execute-data
             bad_csv = (

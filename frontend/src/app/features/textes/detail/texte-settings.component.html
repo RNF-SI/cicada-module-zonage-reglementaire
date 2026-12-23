@@ -26,9 +26,9 @@
       <span>Vous n'avez pas les droits d'édition requis pour accéder aux paramètres de ce texte réglementaire.</span>
     </div>
   } @else {
-    <!-- Import des zones et dispositions — parcours guidé identique à Plans de gestion -->
+    <!-- Import des dispositions — parcours guidé identique à Plans de gestion -->
     <section class="exports-section import-guided">
-      <h2 class="exports-section-title">Import des zones et dispositions</h2>
+      <h2 class="exports-section-title">Import des dispositions</h2>
 
       <details class="settings-accordion">
         <summary class="settings-accordion__summary">
@@ -38,10 +38,10 @@
         </summary>
         <div class="settings-accordion__body">
           <ol class="import-howto">
-            <li>Téléchargez le modèle Excel (.xlsx) ou CSV à remplir, ou l'exemple complet (fictif) pour comprendre le format.</li>
-            <li>Complétez-le dans Excel ou un tableur : un onglet « Zones » (codes Z1, Z2…) et un onglet « Dispositions » (codes D1, D2…), avec listes déroulantes et ligne « (exemple) » grisée automatiquement ignorée.</li>
-            <li>Importez votre fichier (.xlsx, .xls ou .csv) à l'étape 3 : toutes les valeurs (activités ZPF, thèmes, qualificatifs, régimes, géométries GeoJSON) sont vérifiées avant écriture, et les éventuelles erreurs peuvent être corrigées directement dans le tableau interactif.</li>
-            <li>Sur un texte encore vide, l'import crée les zones et dispositions. S'il contient déjà du contenu, vous choisissez d'y ajouter de nouveaux éléments ou de tout remplacer.</li>
+            <li>Créez ou importez d'abord vos polygones dans l'onglet <strong>Zones géographiques</strong> : l'import ci-dessous ne crée et ne modifie jamais de zones.</li>
+            <li>Téléchargez le modèle Excel (.xlsx) ou CSV à remplir, ou l'exemple complet (fictif) pour comprendre le format. Le modèle Excel inclut automatiquement la liste des zones déjà existantes sur ce texte.</li>
+            <li>Complétez l'onglet « Dispositions » (codes D1, D2…, exceptions via « Code parent », noms exacts des zones existantes dans la colonne « Zones »). La ligne « (exemple) » grisée est automatiquement ignorée.</li>
+            <li>Importez votre fichier (.xlsx, .xls ou .csv) à l'étape 3 : toutes les valeurs (activités ZPF, thèmes, qualificatifs, régimes, zones rattachées) sont vérifiées avant écriture, et les éventuelles erreurs peuvent être corrigées directement dans le tableau interactif.</li>
             <li>L'import n'est possible que sur un texte en cours d'intégration (non validé).</li>
           </ol>
         </div>
@@ -99,8 +99,8 @@
             </button>
           </div>
           <ul class="import-download-hints">
-            <li><strong>Exemple complet :</strong> un jeu de données fictif (2 zones géographiques, 3 règles principales et 1 exception) pour illustrer les onglets et les liens par codes.</li>
-            <li><strong>Modèle à remplir :</strong> classeur Excel (.xlsx) multi-onglets ou fichier CSV (.csv) avec une ligne « (exemple) » grisée qui n'est jamais importée.</li>
+            <li><strong>Exemple complet :</strong> un jeu de données fictif (3 règles principales et 1 exception) pour illustrer les portées ZPF, attributs, régimes et liens parent/exception.</li>
+            <li><strong>Modèle à remplir :</strong> classeur Excel (.xlsx) avec listes déroulantes (incluant les zones déjà créées sur ce texte) ou fichier CSV (.csv) avec une ligne « (exemple) » grisée qui n'est jamais importée.</li>
           </ul>
         </div>
       </div>
@@ -111,7 +111,7 @@
         <div class="import-step-body">
           <h3 class="import-step-title">Remplir le fichier dans Excel ou en CSV</h3>
           <p class="export-hint">
-            Dans le classeur Excel, l'onglet <strong>Zones</strong> déclare vos zones (Z1, Z2… ; la géométrie GeoJSON est optionnelle) et l'onglet <strong>Dispositions</strong> saisit vos règles et exceptions (D1, D2…, reliées aux zones et à leur règle parente par code). En CSV, importez directement un tableau de dispositions (pouvant référencer les zones existantes par nom) ou de zones.
+            Saisissez vos règles et exceptions (codes D1, D2…) dans l'onglet <strong>Dispositions</strong> (ou directement en CSV). Pour rattacher une disposition à une ou plusieurs zones, indiquez les <strong>noms exacts des zones déjà créées</strong> dans l'onglet « Zones géographiques » (séparés par « | » ou des virgules). L'import ne crée et ne modifie aucune zone géographique.
           </p>
         </div>
       </div>
@@ -146,7 +146,7 @@
               @if (hasExistingContent()) {
                 <div class="import-mode-choice" data-testid="zonages-import-mode-choice">
                   <span class="mode-choice-title">
-                    Ce texte contient déjà {{ zones().length }} zone(s) et {{ dispositions().length }} disposition(s). Que faire ?
+                    Ce texte contient déjà {{ dispositions().length }} disposition(s). Que faire ?
                   </span>
                   <label>
                     <input
@@ -156,7 +156,7 @@
                       [checked]="importMode() === 'add'"
                       (change)="onModeChange('add')"
                     />
-                    <span>Ajouter au contenu existant (les zones et dispositions actuelles sont conservées).</span>
+                    <span>Ajouter aux dispositions existantes (les dispositions actuelles sont conservées).</span>
                   </label>
                   <label>
                     <input
@@ -168,7 +168,7 @@
                       (change)="onModeChange('replace')"
                     />
                     <span class="mode-danger">
-                      Remplacer tout le contenu existant (supprime les dispositions actuelles et détache/supprime les zones propres à ce texte).
+                      Remplacer toutes les dispositions existantes (les zones géographiques ne sont pas touchées).
                     </span>
                   </label>
                 </div>
@@ -208,12 +208,11 @@
                     <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
                     <span>
                       Fichier valide{{ report.detected_format ? ' (' + report.detected_format.toUpperCase() + ')' : '' }} :
-                      <strong>{{ report.summary.zones }}</strong> zone(s) et
                       <strong>{{ report.summary.dispositions }}</strong> disposition(s)
                       @if (report.summary.exceptions > 0) {
                         (dont {{ report.summary.exceptions }} exception(s))
                       }
-                      seront importées.
+                      seront importées (les zones géographiques ne sont pas modifiées).
                     </span>
                   </div>
                 } @else {
@@ -303,7 +302,6 @@
                     [initialData]="report.data"
                     [initialReport]="report"
                     [mode]="effectiveMode()"
-                    [existingZonesCount]="zones().length"
                     [existingDispositionsCount]="dispositions().length"
                     (imported)="onGridImported($event)"
                     (cancelled)="onGridCancelled()"

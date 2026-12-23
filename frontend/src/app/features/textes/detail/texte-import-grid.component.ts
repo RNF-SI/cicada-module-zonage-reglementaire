@@ -30,13 +30,12 @@ export class TexteImportGridComponent implements OnInit {
   readonly initialData = input.required<ImportParsedData>();
   readonly initialReport = input.required<ImportValidationReport>();
   readonly mode = input<ImportMode>('create');
-  readonly existingZonesCount = input<number>(0);
   readonly existingDispositionsCount = input<number>(0);
 
   readonly imported = output<ImportExecuteResult>();
   readonly cancelled = output<void>();
 
-  readonly data = signal<ImportParsedData>({ zones: [], dispositions: [] });
+  readonly data = signal<ImportParsedData>({ dispositions: [] });
   readonly report = signal<ImportValidationReport | null>(null);
   readonly validating = signal<boolean>(false);
   readonly importing = signal<boolean>(false);
@@ -44,7 +43,6 @@ export class TexteImportGridComponent implements OnInit {
   ngOnInit(): void {
     const src = this.initialData();
     this.data.set({
-      zones: (src.zones || []).map((r) => ({ ...r })),
       dispositions: (src.dispositions || []).map((r) => ({ ...r })),
     });
     this.report.set(this.initialReport());
@@ -74,7 +72,7 @@ export class TexteImportGridComponent implements OnInit {
   readonly errorCount = computed<number>(() => this.report()?.n_errors ?? 0);
   readonly warningCount = computed<number>(() => this.report()?.n_warnings ?? 0);
 
-  rowsOf(sheetKey: 'zones' | 'dispositions'): ImportParsedRow[] {
+  rowsOf(sheetKey: 'dispositions'): ImportParsedRow[] {
     return this.data()[sheetKey] ?? [];
   }
 
@@ -91,7 +89,7 @@ export class TexteImportGridComponent implements OnInit {
     row[colKey] = value;
   }
 
-  removeRow(sheetKey: 'zones' | 'dispositions', index: number): void {
+  removeRow(sheetKey: 'dispositions', index: number): void {
     this.data.update((cur) => ({
       ...cur,
       [sheetKey]: (cur[sheetKey] ?? []).filter((_, i) => i !== index),
@@ -102,8 +100,7 @@ export class TexteImportGridComponent implements OnInit {
     const current = this.data()[sheet.key] ?? [];
     const nextRowNum =
       current.reduce((max, r) => Math.max(max, Number(r['_row'] ?? 1)), 1) + 1;
-    const prefix = sheet.key === 'zones' ? 'Z' : 'D';
-    const nextCode = `${prefix}${current.length + 1}`;
+    const nextCode = `D${current.length + 1}`;
     const newRow: ImportParsedRow = { _row: nextRowNum };
     for (const col of sheet.columns) {
       newRow[col.key] = col.key === 'code' ? nextCode : '';
@@ -125,7 +122,6 @@ export class TexteImportGridComponent implements OnInit {
       this.report.set(rep);
       if (rep.data) {
         this.data.set({
-          zones: (rep.data.zones || []).map((r) => ({ ...r })),
           dispositions: (rep.data.dispositions || []).map((r) => ({ ...r })),
         });
       }
@@ -146,10 +142,10 @@ export class TexteImportGridComponent implements OnInit {
     if (!this.canImport() || this.importing()) return;
     if (this.mode() === 'replace') {
       const ok = await this.ui.confirm({
-        title: 'Remplacer tout le contenu du texte ?',
+        title: 'Remplacer toutes les dispositions du texte ?',
         message:
           `Cette opération va supprimer les ${this.existingDispositionsCount()} disposition(s) existante(s) ` +
-          `et détacher/supprimer les ${this.existingZonesCount()} zone(s) propres à ce texte avant d'importer les nouvelles données.`,
+          `avant d'importer les nouvelles données. Les zones géographiques ne seront pas modifiées.`,
         confirmLabel: 'Remplacer et importer',
         cancelLabel: 'Annuler',
         danger: true,
@@ -171,7 +167,6 @@ export class TexteImportGridComponent implements OnInit {
         this.report.set(maybeReport);
         if (maybeReport.data) {
           this.data.set({
-            zones: (maybeReport.data.zones || []).map((r) => ({ ...r })),
             dispositions: (maybeReport.data.dispositions || []).map((r) => ({ ...r })),
           });
         }

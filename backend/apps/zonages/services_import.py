@@ -1,14 +1,17 @@
 """
-Import / export Excel (.xlsx, .xls) et CSV des zones et dispositions
-d'un texte réglementaire (standard ZPF / CICADA).
+Import / export Excel (.xlsx, .xls) et CSV des dispositions d'un texte
+réglementaire (standard ZPF / CICADA).
 
 Miroir de `backend/apps/plans/services_import.py` dans le noyau CICADA :
-- Construction du classeur modèle vierge (.xlsx et .csv), d'un exemple complet
-  fictif (.xlsx) et de l'export des données brutes réimportables (.xlsx).
+- Construction du classeur modèle vierge (.xlsx et .csv) pour les dispositions,
+  d'un exemple complet fictif (.xlsx) et de l'export des données brutes (.xlsx).
 - Parsing multi-formats : `.xlsx`, `.xls` et `.csv`.
 - Validation à blanc (dry-run) avec rapport structuré par onglet/ligne/colonne
   et normalisation pour la grille de correction interactive.
 - Exécution transactionnelle en modes `create`, `add` ou `replace`.
+- L'import ne crée, ne modifie et ne supprime jamais de zones géographiques :
+  les zones (et leurs polygones) se gèrent dans l'onglet « Zones géographiques »,
+  et les dispositions importées se rattachent aux zones existantes du texte par nom.
 """
 from __future__ import annotations
 
@@ -136,8 +139,8 @@ DISPOSITION_COLUMNS: list[dict[str, Any]] = [
         'key': 'zones',
         'header': 'Zones',
         'required': False,
-        'width': 24,
-        'help': 'Codes ou noms des zones séparés par des virgules ou « | » (ex. Z1, Z2).',
+        'width': 28,
+        'help': 'Noms des zones géographiques déjà créées sur ce texte, séparés par « | » ou des virgules (laisser vide si non spécifique).',
     },
     {
         'key': 'condition_temporelle',
@@ -171,15 +174,9 @@ DISPOSITION_COLUMNS: list[dict[str, Any]] = [
 
 IMPORT_SHEETS_SPEC: list[dict[str, Any]] = [
     {
-        'key': 'zones',
-        'name': 'Zones',
-        'description': 'Zones géographiques rattachées au texte réglementaire.',
-        'columns': ZONE_COLUMNS,
-    },
-    {
         'key': 'dispositions',
         'name': 'Dispositions',
-        'description': 'Dispositions réglementaires et exceptions rattachées au texte et aux zones.',
+        'description': 'Dispositions réglementaires et exceptions rattachées au texte et à ses zones existantes.',
         'columns': DISPOSITION_COLUMNS,
     },
 ]
@@ -316,37 +313,45 @@ def get_import_schema() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _listes_ranges() -> dict[str, str]:
+def _listes_ranges(zone_names: list[str] | None = None) -> dict[str, str]:
     types_portee = [item['code'] for item in NOMENCLATURES['TYPE_PORTEE']]
     regimes = [item['code'] for item in NOMENCLATURES['REGIME']]
     themes = [item['code'] for item in NOMENCLATURES['THEME']]
-    return {
+    ranges = {
         'TYPE_PORTEE': f"'Listes'!$A$2:$A${len(types_portee) + 1}",
         'REGIME': f"'Listes'!$B$2:$B${len(regimes) + 1}",
         'THEME': f"'Listes'!$C$2:$C${len(themes) + 1}",
     }
+    if zone_names:
+        ranges['ZONES'] = f"'Listes'!$D$2:$D${len(zone_names) + 1}"
+    return ranges
 
 
-def _populate_listes_sheet(wb: xlsx_io.SimpleXlsxBuilder) -> dict[str, str]:
+def _populate_listes_sheet(
+    wb: xlsx_io.SimpleXlsxBuilder,
+    zone_names: list[str] | None = None,
+) -> dict[str, str]:
     """Ajoute l'onglet masqué `Listes` et renvoie les plages Excel pour les dropdowns."""
-    sh = wb.add_sheet('Listes', hidden=True, freeze_header=False, col_widths=[24, 42, 46])
+    z_list = list(zone_names or [])
+    widths = [24, 42, 46, 34] if z_list else [24, 42, 46]
+    sh = wb.add_sheet('Listes', hidden=True, freeze_header=False, col_widths=widths)
     types_portee = [item['code'] for item in NOMENCLATURES['TYPE_PORTEE']]
     regimes = [item['code'] for item in NOMENCLATURES['REGIME']]
     themes = [item['code'] for item in NOMENCLATURES['THEME']]
 
-    wb.append_row(sh, ['TYPE_PORTEE', 'REGIME', 'THEME'], style=xlsx_io.STYLE_HEADER_OPTIONAL)
-    max_len = max(len(types_portee), len(regimes), len(themes))
+    hdr = ['TYPE_PORTEE', 'REGIME', 'THEME', 'ZONES'] if z_list else ['TYPE_PORTEE', 'REGIME', 'THEME']
+    wb.append_row(sh, hdr, style=xlsx_io.STYLE_HEADER_OPTIONAL)
+    max_len = max(len(types_portee), len(regimes), len(themes), len(z_list))
     for i in range(max_len):
-        wb.append_row(
-            sh,
-            [
-                types_portee[i] if i < len(types_portee) else '',
-                regimes[i] if i < len(regimes) else '',
-                themes[i] if i < len(themes) else '',
-            ],
-            style=xlsx_io.STYLE_DATA,
-        )
-    return _listes_ranges()
+        row = [
+            types_portee[i] if i < len(types_portee) else '',
+            regimes[i] if i < len(regimes) else '',
+            themes[i] if i < len(themes) else '',
+        ]
+        if z_list:
+            row.append(z_list[i] if i < len(z_list) else '')
+        wb.append_row(sh, row, style=xlsx_io.STYLE_DATA)
+    return _listes_ranges(z_list)
 
 
 def _add_lisez_moi_sheet(
@@ -437,7 +442,7 @@ def _add_dispositions_sheet(
             'L.1.11.1',
             'Interdit strict',
             'ATFEU.1',
-            'Z1',
+            '',
             "Toute l'année",
             '',
             'Sauf dérogation préfectorale',
@@ -471,127 +476,141 @@ def _add_dispositions_sheet(
         prompt='Choisissez un régime issu de la nomenclature ZPF.',
         error_style='stop',
     )
+    if 'ZONES' in listes_ranges:
+        wb.add_list_validation(
+            sh,
+            col_idx_1based=9,
+            start_row=start_val_row,
+            end_row=end_val_row,
+            formula1=listes_ranges['ZONES'],
+            prompt_title='Zone existante',
+            prompt='Choisissez une zone du texte (ou saisissez plusieurs noms séparés par « | »).',
+            error_style='warning',
+        )
     last_col = xlsx_io.col_index_to_letter(len(headers))
     sh.auto_filter_ref = f'A1:{last_col}{max(len(sh.rows), 2)}'
     return sh
 
 
-def build_template_xlsx_bytes() -> bytes:
-    """Classeur modèle vierge (.xlsx) prêt à compléter puis importer."""
+def build_template_xlsx_bytes(zone_names: list[str] | None = None) -> bytes:
+    """Classeur modèle vierge (.xlsx) pour l'import des dispositions (sans création de zones)."""
+    z_list = [z for z in (zone_names or []) if str(z).strip()]
     wb = xlsx_io.SimpleXlsxBuilder(
-        title="Modèle d'import — Zonages réglementaires (CICADA)",
+        title="Modèle d'import des dispositions — Zonages réglementaires (CICADA)",
         created_iso=now_iso(),
     )
+    lines: list[tuple[str, str]] = [
+        ("## Mode d'emploi", ''),
+        (
+            '1. Zones géographiques',
+            "L'import ne crée et ne modifie jamais les zones géographiques : créez ou importez d'abord vos polygones dans l'onglet « Zones géographiques » du texte.",
+        ),
+        (
+            '2. Onglet Dispositions',
+            "Saisissez vos dispositions réglementaires avec un code logique unique (D1, D2…). Rattachez les zones existantes par leur nom exact (séparées par « | » ou des virgules) et créez des exceptions en indiquant le code de la règle parente dans « Code parent (exception) ».",
+        ),
+        (
+            '3. Lignes exemples',
+            "La ligne grisée commençant par « (exemple) » sert uniquement d'illustration : elle est automatiquement ignorée à l'import.",
+        ),
+        (
+            '4. Portées ZPF',
+            "Indiquez un code d'activité ZPF (ex. L.1.11.1), un Thème (ex. Feu), un code Qualificatif (ex. ATCHIEN.1) ou une expression combinée (ex. L.1.11.1 OU L.1.11.2, (L.1.11.1 ET ATCAD.2) OU L.1.11.4).",
+        ),
+        (
+            '5. Formats acceptés',
+            "L'import accepte ce classeur Excel (.xlsx), un ancien fichier Excel (.xls) ou un fichier CSV (.csv) séparé par points-virgules ou virgules.",
+        ),
+        (
+            '6. Validation',
+            "À l'import, toutes les lignes sont vérifiées avant écriture. Les éventuelles anomalies peuvent être corrigées directement dans le tableau interactif.",
+        ),
+    ]
+    if z_list:
+        lines.append(('Zones existantes du texte', ' | '.join(z_list)))
+
     _add_lisez_moi_sheet(
         wb,
-        title="CICADA · Modèle d'import — Zonages réglementaires (Standard ZPF)",
+        title="CICADA · Modèle d'import des dispositions — Zonages réglementaires (Standard ZPF)",
         subtitle=f'Format v{FORMAT_VERSION} · Modèle vierge à compléter puis importer depuis Paramètres > Import',
-        lines=[
-            ('## Mode d\'emploi', ''),
-            ('1. Onglet Zones', "Déclarez les zones géographiques du texte avec un code logique unique (Z1, Z2…). La géométrie GeoJSON WGS84 est optionnelle : vous pourrez aussi la dessiner sur la carte après l'import."),
-            ('2. Onglet Dispositions', "Saisissez les dispositions réglementaires avec un code logique unique (D1, D2…). Rattachez les zones via leurs codes (ex. Z1, Z2) et créez des exceptions en indiquant le code de la règle parente dans « Code parent (exception) »."),
-            ('3. Lignes exemples', "Les lignes grisées commençant par « (exemple) » servent uniquement d'illustration : elles sont automatiquement ignorées à l'import."),
-            ('4. Portées ZPF', "Indiquez un code d'activité ZPF (ex. L.1.11.1), un Thème (ex. Feu), un code Qualificatif (ex. ATCHIEN.1) ou une expression combinée (ex. L.1.11.1 OU L.1.11.2, (L.1.11.1 ET ATCAD.2) OU L.1.11.4)."),
-            ('5. Formats acceptés', "L'import accepte ce classeur Excel (.xlsx), un ancien fichier Excel (.xls) ou un fichier CSV (.csv) séparé par points-virgules ou virgules."),
-            ('6. Validation', "À l'import, toutes les lignes sont vérifiées avant écriture. Les éventuelles anomalies peuvent être corrigées directement dans le tableau interactif."),
-        ],
+        lines=lines,
     )
-    listes = _listes_ranges()
-    _add_zones_sheet(wb, [], include_example=True)
+    listes = _listes_ranges(z_list)
     _add_dispositions_sheet(wb, [], listes, include_example=True)
-    _populate_listes_sheet(wb)
+    _populate_listes_sheet(wb, zone_names=z_list)
     return wb.to_bytes()
 
 
 def build_template_csv_bytes(sheet: str = 'dispositions') -> bytes:
-    """Modèle CSV UTF-8 BOM (séparateur `;`) pour les dispositions ou les zones."""
+    """Modèle CSV UTF-8 BOM (séparateur `;`) pour l'import des dispositions."""
+    _ = sheet
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=';')
-    if sheet == 'zones':
-        writer.writerow([c['header'] for c in ZONE_COLUMNS])
-        writer.writerow([
-            '(exemple) Z1',
-            'Zone cœur de protection',
-            'Secteur sensible de nidification (ligne exemple non importée)',
-            '',
-        ])
-    else:
-        writer.writerow([c['header'] for c in DISPOSITION_COLUMNS])
-        writer.writerow([
-            '(exemple) D1',
-            '',
-            'Art. 5',
-            'Al. 1',
-            'Activité',
-            'L.1.11.1',
-            'Interdit strict',
-            'ATFEU.1',
-            'Z1',
-            "Toute l'année",
-            '',
-            'Sauf dérogation préfectorale',
-            "Le bivouac est interdit sur l'ensemble de la zone cœur.",
-        ])
+    writer.writerow([c['header'] for c in DISPOSITION_COLUMNS])
+    writer.writerow([
+        '(exemple) D1',
+        '',
+        'Art. 5',
+        'Al. 1',
+        'Activité',
+        'L.1.11.1',
+        'Interdit strict',
+        'ATFEU.1',
+        '',
+        "Toute l'année",
+        '',
+        'Sauf dérogation préfectorale',
+        "Le bivouac est interdit sur l'ensemble de la zone cœur.",
+    ])
     return ('\ufeff' + buf.getvalue()).encode('utf-8')
 
 
 def build_example_xlsx_bytes() -> bytes:
-    """Classeur d'exemple fictif complet (.xlsx) illustrant zones, règles et exceptions."""
+    """Classeur d'exemple fictif complet (.xlsx) illustrant dispositions et exceptions."""
     wb = xlsx_io.SimpleXlsxBuilder(
-        title='Exemple complet — Zonages réglementaires (CICADA)',
+        title='Exemple complet des dispositions — Zonages réglementaires (CICADA)',
         created_iso=now_iso(),
     )
     _add_lisez_moi_sheet(
         wb,
-        title='CICADA · Exemple complet — Zonages réglementaires (Standard ZPF)',
-        subtitle=f'Format v{FORMAT_VERSION} · Jeu de données fictif pour illustrer les onglets, codes, exceptions et géométries',
+        title='CICADA · Exemple complet — Dispositions réglementaires (Standard ZPF)',
+        subtitle=f'Format v{FORMAT_VERSION} · Jeu de données fictif pour illustrer les règles principales, exceptions, portées ZPF et attributs',
         lines=[
             ('## À propos de cet exemple', ''),
-            ('Contenu', 'Cet exemple fictif illustre 2 zones géographiques (Z1 et Z2 avec géométries WGS84), 3 règles principales (D1, D3, D4) et 1 exception (D2 rattachée à D1).'),
-            ('Utilisation', "Consultez les onglets Zones et Dispositions pour voir comment remplir vos propres données. Vous pouvez aussi tester l'import de cet exemple sur un texte de test."),
+            (
+                'Contenu',
+                "Cet exemple fictif illustre 3 règles principales (D1, D3, D4) et 1 exception (D2 rattachée à D1). La colonne « Zones » est laissée vide afin que l'exemple soit importable sur n'importe quel texte sans dépendre de noms de zones préexistants.",
+            ),
+            (
+                'Zones géographiques',
+                "L'import ne crée pas de zones : créez d'abord vos polygones dans l'onglet « Zones géographiques », puis indiquez leurs noms exacts dans la colonne « Zones » pour rattacher chaque disposition.",
+            ),
         ],
     )
     listes = _listes_ranges()
 
-    poly_z1 = json.dumps({
-        'type': 'Polygon',
-        'coordinates': [[[4.52, 43.51], [4.56, 43.51], [4.56, 43.54], [4.52, 43.54], [4.52, 43.51]]],
-    })
-    poly_z2 = json.dumps({
-        'type': 'Polygon',
-        'coordinates': [[[4.56, 43.51], [4.60, 43.51], [4.60, 43.54], [4.56, 43.54], [4.56, 43.51]]],
-    })
-
-    _add_zones_sheet(
-        wb,
-        [
-            ['Z1', 'Zone de quiétude — Cœur nord', 'Secteur de nidification sensible à accès restreint', poly_z1],
-            ['Z2', 'Zone de découverte — Sentier littoral', 'Secteur ouvert au public sous conditions de balisage', poly_z2],
-        ],
-        include_example=False,
-    )
     _add_dispositions_sheet(
         wb,
         [
             [
                 'D1', '', 'Art. 4', 'Al. 1', 'Activité', 'L.1.11.1', 'Interdit strict',
-                'ATFEU.1', 'Z1', "Toute l'année", '', '',
-                "Le bivouac et l'usage du feu sont strictement interdits dans la zone de quiétude.",
+                'ATFEU.1', '', "Toute l'année", '', '',
+                "Le bivouac et l'usage du feu sont strictement interdits dans le périmètre protégé.",
             ],
             [
                 'D2', 'D1', 'Art. 4', 'Al. 2', 'Activité', 'L.1.11.1', 'Autorisé sous conditions',
-                'ATCAD.1', 'Z1', 'Du 15 juin au 15 septembre', 'Maximum 2 tentes',
+                'ATCAD.1', '', 'Du 15 juin au 15 septembre', 'Maximum 2 tentes',
                 'Sur autorisation préalable du gestionnaire pour les missions scientifiques',
                 'Par dérogation, le bivouac des équipes scientifiques peut être autorisé par le gestionnaire.',
             ],
             [
                 'D3', '', 'Art. 7', '', 'Thème', 'Feu', 'Interdit strict',
-                '', 'Z1, Z2', "Toute l'année", '', '',
+                '', '', "Toute l'année", '', '',
                 "Il est interdit d'allumer tout feu sur l'ensemble du périmètre réglementé.",
             ],
             [
                 'D4', '', 'Art. 9', 'Al. 1', 'Activité', 'L.1.1.1 OU L.1.1.2', 'Réglementé',
-                'ATCHIEN.1', 'Z2', '', 'Groupe limité à 20 personnes',
+                'ATCHIEN.1', '', '', 'Groupe limité à 20 personnes',
                 'Circulation uniquement sur les sentiers balisés, chiens tenus en laisse',
                 'La randonnée pédestre est réglementée sur les sentiers balisés avec chiens tenus en laisse.',
             ],
@@ -685,9 +704,10 @@ def build_raw_xlsx_export_bytes(
         parent_id = d.get('id_disposition_parente')
         parent_code = disp_code_by_id.get(int(parent_id), '') if parent_id is not None else ''
         t = textes_by_id.get(int(d['id_texte']), {})
-        zones_codes = ', '.join(
-            zone_code_by_id.get(int(z['id_zone']), z.get('nom_zone', ''))
+        zones_labels = ' | '.join(
+            str(z.get('nom_zone') or '').strip()
             for z in (d.get('zones') or [])
+            if str(z.get('nom_zone') or '').strip()
         )
         attrs_txt = services_export._format_attributs_text(d.get('attributs', []), include_code=True)
         disp_rows.append([
@@ -699,7 +719,7 @@ def build_raw_xlsx_export_bytes(
             services_export._portees_codes(d),
             d.get('regime', ''),
             attrs_txt,
-            zones_codes,
+            zones_labels,
             d.get('condition_temporelle', ''),
             d.get('condition_quantitative', ''),
             d.get('condition_autre', ''),
@@ -721,8 +741,9 @@ def build_raw_xlsx_export_bytes(
         ('## Réimportation dans CICADA', ''),
         (
             'Compatibilité',
-            "Les onglets « Zones » et « Dispositions » suivent exactement le format du modèle d'import : "
-            "vous pouvez réimporter ce fichier directement depuis Paramètres > Import sur un texte en cours d'intégration.",
+            "L'onglet « Dispositions » suit exactement le format du modèle d'import : "
+            "vous pouvez réimporter ce fichier depuis Paramètres > Import sur un texte en cours d'intégration "
+            "(l'import ne crée ni ne modifie les zones géographiques ; les dispositions se rattachent aux zones existantes par leur nom).",
         ),
         (
             'Colonnes informatives',
@@ -941,10 +962,17 @@ def _parse_sheet_rows(
 
 
 def parse_upload_to_data(raw: bytes, filename: str = '') -> tuple[str, dict[str, list[dict[str, Any]]]]:
-    """Lit un fichier `.xlsx`, `.xls` ou `.csv` et extrait `{zones, dispositions}`."""
+    """
+    Lit un fichier `.xlsx`, `.xls` ou `.csv` et extrait `{'dispositions': [...]}`.
+    Un éventuel onglet « Zones » présent dans un classeur exporté sert uniquement
+    de table de correspondance lecture seule `code -> nom_zone` (aucune zone n'est
+    jamais créée par l'import).
+    """
     detected_format, sheets = xlsx_io.read_spreadsheet(raw, filename)
-    data: dict[str, list[dict[str, Any]]] = {'zones': [], 'dispositions': []}
-    matched_any = False
+    dispositions: list[dict[str, Any]] = []
+    zone_code_to_name: dict[str, str] = {}
+    matched_dispositions = False
+    found_zones_only = False
 
     zone_keys = [c['key'] for c in ZONE_COLUMNS]
     disp_keys = [c['key'] for c in DISPOSITION_COLUMNS]
@@ -953,19 +981,46 @@ def parse_upload_to_data(raw: bytes, filename: str = '') -> tuple[str, dict[str,
         headers = next((r for r in matrix if any(str(c or '').strip() for c in r)), [])
         kind = _classify_sheet(sheet_name, headers)
         if kind == 'zones':
-            matched_any = True
-            data['zones'].extend(_parse_sheet_rows(matrix, _ZONE_HEADER_ALIASES, zone_keys, prefix='Z'))
+            found_zones_only = True
+            for zrow in _parse_sheet_rows(matrix, _ZONE_HEADER_ALIASES, zone_keys, prefix='Z'):
+                zcode = str(zrow.get('code') or '').strip().upper()
+                zname = str(zrow.get('nom_zone') or '').strip()
+                if zcode and zname:
+                    zone_code_to_name[zcode] = zname
         elif kind == 'dispositions':
-            matched_any = True
-            data['dispositions'].extend(_parse_sheet_rows(matrix, _DISP_HEADER_ALIASES, disp_keys, prefix='D'))
+            matched_dispositions = True
+            dispositions.extend(_parse_sheet_rows(matrix, _DISP_HEADER_ALIASES, disp_keys, prefix='D'))
 
-    if not matched_any:
+    if not matched_dispositions:
+        if found_zones_only:
+            raise ValueError(
+                "L'import depuis Paramètres ne concerne que les dispositions réglementaires "
+                "(les zones géographiques et leurs polygones s'importent dans l'onglet « Zones géographiques »). "
+                "Aucun onglet « Dispositions » n'a été trouvé dans ce fichier."
+            )
         raise ValueError(
-            "Impossible d'identifier un onglet « Zones » ou « Dispositions » dans ce fichier. "
-            "Utilisez le modèle Excel (.xlsx) ou un CSV contenant les colonnes attendues (ex. Nom de la zone ou Régime / Code(s) portée / Verbatim)."
+            "Impossible d'identifier un onglet « Dispositions » dans ce fichier. "
+            "Utilisez le modèle Excel (.xlsx) ou un CSV contenant les colonnes attendues (Régime, Code(s) portée, Verbatim…)."
         )
 
-    return detected_format, data
+    # Si un ancien classeur exporté référençait les zones par code (Z1, Z2…),
+    # traduire automatiquement ces codes en noms de zones via l'onglet Zones lecture seule.
+    if zone_code_to_name:
+        for drow in dispositions:
+            raw_z = str(drow.get('zones') or '').strip()
+            if not raw_z:
+                continue
+            translated: list[str] = []
+            for tok in re.split(r'[,;|]', raw_z):
+                zt = tok.strip()
+                if not zt:
+                    continue
+                mapped = zone_code_to_name.get(zt.upper(), zt)
+                if mapped not in translated:
+                    translated.append(mapped)
+            drow['zones'] = ' | '.join(translated)
+
+    return detected_format, {'dispositions': dispositions}
 
 
 # ---------------------------------------------------------------------------
@@ -1258,28 +1313,27 @@ def _sync_qualificatif_attributs(
 
 def _normalize_input_data(raw_data: Any) -> dict[str, list[dict[str, Any]]]:
     if not isinstance(raw_data, dict):
-        return {'zones': [], 'dispositions': []}
-    out: dict[str, list[dict[str, Any]]] = {'zones': [], 'dispositions': []}
-    for key, cols in (('zones', ZONE_COLUMNS), ('dispositions', DISPOSITION_COLUMNS)):
-        rows = raw_data.get(key)
-        if not isinstance(rows, list):
+        return {'dispositions': []}
+    out: dict[str, list[dict[str, Any]]] = {'dispositions': []}
+    rows = raw_data.get('dispositions')
+    if not isinstance(rows, list):
+        return out
+    col_keys = [c['key'] for c in DISPOSITION_COLUMNS]
+    for idx, row in enumerate(rows, start=2):
+        if not isinstance(row, dict):
             continue
-        col_keys = [c['key'] for c in cols]
-        for idx, row in enumerate(rows, start=2):
-            if not isinstance(row, dict):
-                continue
-            code_val = str(row.get('code') or '').strip()
-            if _is_example_row(code_val):
-                continue
-            cleaned: dict[str, Any] = {'_row': row.get('_row', idx)}
-            has_any = False
-            for ck in col_keys:
-                val = str(row.get(ck) or '').strip()
-                cleaned[ck] = val
-                if val:
-                    has_any = True
-            if has_any:
-                out[key].append(cleaned)
+        code_val = str(row.get('code') or '').strip()
+        if _is_example_row(code_val):
+            continue
+        cleaned: dict[str, Any] = {'_row': row.get('_row', idx)}
+        has_any = False
+        for ck in col_keys:
+            val = str(row.get(ck) or '').strip()
+            cleaned[ck] = val
+            if val:
+                has_any = True
+        if has_any:
+            out['dispositions'].append(cleaned)
     return out
 
 
@@ -1291,9 +1345,9 @@ def validate_import_data(
     mode: str = 'create',
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
-    Valide `{zones, dispositions}` sans modifier la base.
-    Renvoie `(report_json, compiled_plan)` où `compiled_plan` est prêt pour
-    `execute_import_data` si `report['can_import']` est True.
+    Valide `{'dispositions': [...]}` sans modifier la base.
+    L'import ne crée, ne modifie et ne supprime jamais de zones géographiques :
+    les zones référencées doivent déjà exister sur ce texte.
     """
     data = _normalize_input_data(raw_data)
     issues: list[dict[str, Any]] = []
@@ -1312,87 +1366,39 @@ def validate_import_data(
 
     existing_zones = repository.list_zones(conn, id_texte=id_texte)
     existing_disps = repository.list_dispositions(conn, id_texte=id_texte)
-    if mode == 'create' and (existing_zones or existing_disps):
+    if mode == 'create' and existing_disps:
         _add_issue(
             'error',
             '',
             None,
             '',
-            "Ce texte contient déjà des zones ou des dispositions. Choisissez le mode « Ajouter » ou « Remplacer ».",
+            "Ce texte contient déjà des dispositions. Choisissez le mode « Ajouter » ou « Remplacer ».",
         )
 
-    if not data['zones'] and not data['dispositions']:
+    if not data['dispositions']:
         _add_issue(
             'error',
             '',
             None,
             '',
-            'Aucune zone ni disposition à importer dans le fichier.',
+            'Aucune disposition à importer dans le fichier.',
         )
 
-    # Index des zones existantes (disponibles en mode `add` / `create`)
+    # Index des zones déjà existantes sur ce texte (jamais modifiées ni supprimées, quel que soit le mode)
     existing_zone_by_name: dict[str, int] = {}
     existing_zone_by_id: dict[str, int] = {}
-    if mode != 'replace':
-        for ez in existing_zones:
-            nm = _norm_text(ez.get('nom_zone'))
-            if nm and nm not in existing_zone_by_name:
-                existing_zone_by_name[nm] = int(ez['id_zone'])
-            existing_zone_by_id[str(ez['id_zone'])] = int(ez['id_zone'])
-            existing_zone_by_id[f"#{ez['id_zone']}"] = int(ez['id_zone'])
+    existing_zone_names_display: list[str] = []
+    for ez in existing_zones:
+        raw_nm = str(ez.get('nom_zone') or '').strip()
+        if raw_nm:
+            existing_zone_names_display.append(raw_nm)
+        nm = _norm_text(raw_nm)
+        if nm and nm not in existing_zone_by_name:
+            existing_zone_by_name[nm] = int(ez['id_zone'])
+        existing_zone_by_id[str(ez['id_zone'])] = int(ez['id_zone'])
+        existing_zone_by_id[f"#{ez['id_zone']}"] = int(ez['id_zone'])
 
-    # --- 1. Validation des Zones ---
-    compiled_zones: list[dict[str, Any]] = []
-    zone_codes_seen: dict[str, int] = {}
-    zone_names_in_import: dict[str, str] = {}
-
-    for zrow in data['zones']:
-        rnum = zrow.get('_row')
-        code = clean_str(zrow.get('code'), 80)
-        nom = clean_str(zrow.get('nom_zone'), 250)
-        desc = clean_str(zrow.get('description'), 3000)
-        raw_geom = str(zrow.get('geom') or '').strip()
-
-        if not code:
-            _add_issue('error', 'Zones', rnum, 'code', 'Le code de zone est obligatoire.')
-        else:
-            cu = code.upper()
-            if cu in zone_codes_seen:
-                _add_issue('error', 'Zones', rnum, 'code', f"Code de zone en doublon : « {code} » (déjà utilisé ligne {zone_codes_seen[cu]}).")
-            else:
-                zone_codes_seen[cu] = rnum or 0
-
-        if not nom:
-            _add_issue('error', 'Zones', rnum, 'nom_zone', 'Le nom de la zone géographique est obligatoire.')
-        elif code:
-            nm = _norm_text(nom)
-            if nm and nm not in zone_names_in_import:
-                zone_names_in_import[nm] = code.upper()
-
-        geom_str: str | None = None
-        if raw_geom:
-            try:
-                geom_str = geo_utils.validate_wgs84_geojson(raw_geom)
-            except ValueError as exc:
-                _add_issue('error', 'Zones', rnum, 'geom', f'Géométrie GeoJSON invalide : {exc}')
-        else:
-            _add_issue(
-                'warning',
-                'Zones',
-                rnum,
-                'geom',
-                f"La zone « {nom or code} » sera importée sans géométrie (vous pourrez la dessiner sur la carte).",
-            )
-
-        compiled_zones.append({
-            'code_upper': code.upper(),
-            'code': code,
-            'nom_zone': nom,
-            'description': desc,
-            'geom_str': geom_str,
-        })
-
-    # --- 2. Validation des Dispositions ---
+    # --- Validation des Dispositions ---
     compiled_disps: list[dict[str, Any]] = []
     disp_codes_seen: dict[str, int] = {}
     for drow in data['dispositions']:
@@ -1469,35 +1475,35 @@ def validate_import_data(
                     'Indiquez au moins une portée (activité ZPF, thème ou qualificatif).',
                 )
 
-        # Zones rattachées
+        # Zones rattachées (exclusivement parmi les zones déjà existantes sur ce texte)
         raw_zones = clean_str(drow.get('zones'), 1000)
-        zone_refs: list[tuple[str, Any]] = []  # ('import', code_upper) | ('existing', id_zone)
+        zone_ids: list[int] = []
         if raw_zones:
             for tok in re.split(r'[,;|]', raw_zones):
                 zt = tok.strip()
                 if not zt:
                     continue
-                zu = zt.upper()
                 zn = _norm_text(zt)
-                if zu in zone_codes_seen:
-                    ref = ('import', zu)
-                elif zn in zone_names_in_import:
-                    ref = ('import', zone_names_in_import[zn])
-                elif zn in existing_zone_by_name:
-                    ref = ('existing', existing_zone_by_name[zn])
+                if zn in existing_zone_by_name:
+                    zid = existing_zone_by_name[zn]
                 elif zt in existing_zone_by_id:
-                    ref = ('existing', existing_zone_by_id[zt])
+                    zid = existing_zone_by_id[zt]
                 else:
+                    if existing_zone_names_display:
+                        avail = ', '.join(existing_zone_names_display[:10])
+                        suffix = f' Zones existantes sur ce texte : {avail}.'
+                    else:
+                        suffix = " Ce texte ne possède encore aucune zone : importez d'abord vos polygones dans l'onglet « Zones géographiques » ou laissez cette colonne vide."
                     _add_issue(
                         'error',
                         'Dispositions',
                         rnum,
                         'zones',
-                        f"Zone introuvable : « {zt} » (déclarez-la dans l'onglet Zones ou utilisez le nom exact d'une zone existante).",
+                        f"Zone introuvable : « {zt} » (l'import ne crée pas de zones).{suffix}",
                     )
                     continue
-                if ref not in zone_refs:
-                    zone_refs.append(ref)
+                if zid not in zone_ids:
+                    zone_ids.append(zid)
 
         # Verbatim (obligatoire)
         verbatim = clean_str(drow.get('verbatim'), 5000)
@@ -1520,7 +1526,7 @@ def validate_import_data(
             'portees': portees,
             'regime': resolved_regime,
             'attributs': attributs,
-            'zone_refs': zone_refs,
+            'zone_ids': zone_ids,
             'condition_temporelle': clean_str(drow.get('condition_temporelle'), 500),
             'condition_quantitative': clean_str(drow.get('condition_quantitative'), 500),
             'condition_autre': clean_str(drow.get('condition_autre'), 2000),
@@ -1565,14 +1571,12 @@ def validate_import_data(
         'n_warnings': n_warnings,
         'issues': issues,
         'summary': {
-            'zones': len(compiled_zones),
             'dispositions': len(compiled_disps),
             'exceptions': exceptions_count,
         },
         'data': data,
     }
     compiled = {
-        'zones': compiled_zones,
         'dispositions': compiled_disps,
     }
     return report, compiled
@@ -1604,7 +1608,11 @@ def execute_import_data(
     *,
     mode: str = 'create',
 ) -> dict[str, Any]:
-    """Valide puis exécute l'import de façon atomique (SAVEPOINT) dans le texte cible."""
+    """
+    Valide puis exécute l'import des dispositions de façon atomique (SAVEPOINT).
+    Ne crée, ne modifie et ne supprime JAMAIS de zones géographiques.
+    """
+    _ = user
     report, compiled = validate_import_data(conn, id_texte, raw_data, mode=mode)
     if not report['can_import']:
         raise ImportValidationError(report)
@@ -1612,58 +1620,17 @@ def execute_import_data(
     conn.execute('SAVEPOINT sp_zonages_import')
     try:
         if mode == 'replace':
-            # 1. Supprimer toutes les dispositions du texte (cascade sur cor_disposition_zone)
+            # Supprime uniquement les dispositions du texte (cascade sur cor_disposition_zone).
+            # Les zones géographiques (t_zone, cor_texte_zone) restent strictement intactes.
             conn.execute('DELETE FROM t_disposition WHERE id_texte = %s', (id_texte,))
-            # 2. Détacher les zones de ce texte et supprimer celles devenues orphelines
-            linked_rows = conn.execute(
-                'SELECT id_zone FROM cor_texte_zone WHERE id_texte = %s',
-                (id_texte,),
-            ).fetchall()
-            linked_zids = [int(r['id_zone']) for r in linked_rows]
-            conn.execute('DELETE FROM cor_texte_zone WHERE id_texte = %s', (id_texte,))
-            for zid in linked_zids:
-                other = conn.execute(
-                    'SELECT 1 FROM cor_texte_zone WHERE id_zone = %s LIMIT 1',
-                    (zid,),
-                ).fetchone()
-                if not other:
-                    conn.execute('DELETE FROM t_zone WHERE id_zone = %s', (zid,))
 
-        # 3. Créer les nouvelles zones
-        imported_zone_id_by_code: dict[str, int] = {}
-        created_zones = 0
-        for z in compiled['zones']:
-            if z['geom_str']:
-                zid = conn.execute(
-                    'INSERT INTO t_zone (nom_zone, description, geom, source_site_id, created_by_id) '
-                    'VALUES (%s, %s, ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326), %s, %s) RETURNING id_zone',
-                    (z['nom_zone'], z['description'], z['geom_str'], None, user.get('id_role')),
-                ).fetchone()['id_zone']
-            else:
-                zid = conn.execute(
-                    'INSERT INTO t_zone (nom_zone, description, geom, source_site_id, created_by_id) '
-                    'VALUES (%s, %s, NULL, %s, %s) RETURNING id_zone',
-                    (z['nom_zone'], z['description'], None, user.get('id_role')),
-                ).fetchone()['id_zone']
-            conn.execute(
-                'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
-                (id_texte, zid),
-            )
-            imported_zone_id_by_code[z['code_upper']] = int(zid)
-            created_zones += 1
-
-        # 4. Créer les dispositions (parents avant enfants)
+        # Créer les dispositions (parents avant enfants)
         created_disp_ids_by_code: dict[str, list[int]] = {}
         created_disps = 0
         created_exceptions = 0
 
         for d in _topological_sort_dispositions(compiled['dispositions']):
-            resolved_zids: list[int] = []
-            for kind, ref_val in d['zone_refs']:
-                zid = imported_zone_id_by_code.get(ref_val) if kind == 'import' else int(ref_val)
-                if zid is not None and zid not in resolved_zids:
-                    resolved_zids.append(zid)
-
+            resolved_zids: list[int] = list(d['zone_ids'])
             portees = d['portees']
             attributs = d['attributs']
             primary_tp = portees[0]['type_portee'] if portees else ''
@@ -1731,9 +1698,8 @@ def execute_import_data(
     return {
         'status': 'ok',
         'summary': {
-            'zones': created_zones,
             'dispositions': created_disps,
             'exceptions': created_exceptions,
         },
-        'total': created_zones + created_disps,
+        'total': created_disps,
     }

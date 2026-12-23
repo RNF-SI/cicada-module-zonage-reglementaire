@@ -54,7 +54,7 @@ export class TexteSettingsComponent {
   readonly isLocked = computed<boolean>(() => this.store.isTexteLocked(this.texte()));
 
   readonly hasExistingContent = computed<boolean>(
-    () => this.zones().length > 0 || this.dispositions().length > 0,
+    () => this.dispositions().length > 0,
   );
 
   readonly effectiveMode = computed<ImportMode>(() =>
@@ -87,7 +87,10 @@ export class TexteSettingsComponent {
     if (this.downloadingTemplateXlsx()) return;
     this.downloadingTemplateXlsx.set(true);
     try {
-      const { blob, filename } = await this.api.downloadImportTemplate('xlsx');
+      const { blob, filename } = await this.api.downloadImportTemplate(
+        'xlsx',
+        this.texte().id_texte,
+      );
       this.saveBlob(blob, filename);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Le téléchargement du modèle Excel a échoué.';
@@ -101,7 +104,7 @@ export class TexteSettingsComponent {
     if (this.downloadingTemplateCsv()) return;
     this.downloadingTemplateCsv.set(true);
     try {
-      const { blob, filename } = await this.api.downloadImportTemplate('csv', 'dispositions');
+      const { blob, filename } = await this.api.downloadImportTemplate('csv');
       this.saveBlob(blob, filename);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Le téléchargement du modèle CSV a échoué.';
@@ -164,10 +167,10 @@ export class TexteSettingsComponent {
 
     if (this.effectiveMode() === 'replace') {
       const ok = await this.ui.confirm({
-        title: 'Remplacer tout le contenu du texte ?',
+        title: 'Remplacer toutes les dispositions du texte ?',
         message:
           `Cette opération va supprimer les ${this.dispositions().length} disposition(s) existante(s) ` +
-          `et détacher/supprimer les ${this.zones().length} zone(s) propres à ce texte avant d'importer les nouvelles données.`,
+          `avant d'importer les nouvelles données. Les zones géographiques ne seront pas modifiées.`,
         confirmLabel: 'Remplacer et importer',
         cancelLabel: 'Annuler',
         danger: true,
@@ -225,9 +228,9 @@ export class TexteSettingsComponent {
     await this.store.refreshAllData();
     const s = result.summary;
     this.ui.showToast(
-      `Import terminé : ${s.zones} zone(s) et ${s.dispositions} disposition(s) importée(s).`,
+      `Import terminé : ${s.dispositions} disposition(s) importée(s).`,
     );
-    this.store.switchTexteSection('overview');
+    this.store.switchTexteSection('dispositions');
   }
 
   async confirmDeleteTexte(): Promise<void> {

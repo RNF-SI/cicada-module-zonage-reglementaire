@@ -245,19 +245,17 @@ export class ApiService {
 
   async downloadImportTemplate(
     format: 'xlsx' | 'csv' = 'xlsx',
-    sheet: 'dispositions' | 'zones' = 'dispositions',
+    idTexte?: number | null,
   ): Promise<{ blob: Blob; filename: string }> {
     const qs = new URLSearchParams({ format });
-    if (format === 'csv') {
-      qs.set('sheet', sheet);
+    if (idTexte !== null && idTexte !== undefined) {
+      qs.set('id_texte', String(idTexte));
     }
     return this.downloadBinaryUrl(
       `./api/import/template?${qs.toString()}`,
       format === 'csv'
-        ? sheet === 'zones'
-          ? 'modele_import_zones.csv'
-          : 'modele_import_dispositions.csv'
-        : 'modele_import_zonages.xlsx',
+        ? 'modele_import_dispositions.csv'
+        : 'modele_import_dispositions.xlsx',
     );
   }
 
