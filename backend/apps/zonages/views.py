@@ -653,32 +653,33 @@ class ZonagesHandler(BaseHTTPRequestHandler):
 
         if path == '/api/import/template':
             fmt = ((qs.get('format') or ['xlsx'])[0] or 'xlsx').strip().lower()
-            sheet = ((qs.get('sheet') or ['dispositions'])[0] or 'dispositions').strip().lower()
+            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
             if fmt == 'csv':
-                raw_csv = services_import.build_template_csv_bytes(
-                    sheet='zones' if sheet == 'zones' else 'dispositions',
-                )
-                fname = (
-                    'modele_import_zones.csv'
-                    if sheet == 'zones'
-                    else 'modele_import_dispositions.csv'
-                )
+                raw_csv = services_import.build_template_csv_bytes()
                 self._send_bytes(
                     raw_csv,
                     'text/csv; charset=utf-8',
                     extra_headers={
-                        'Content-Disposition': f'attachment; filename="{fname}"',
+                        'Content-Disposition': 'attachment; filename="modele_import_dispositions.csv"',
                         'Cache-Control': 'no-store',
                         'X-Content-Type-Options': 'nosniff',
                     },
                 )
                 return
-            raw_xlsx = services_import.build_template_xlsx_bytes()
+            zone_names: list[str] = []
+            if id_texte is not None:
+                with LOCK, db.get_conn() as conn:
+                    zone_names = [
+                        str(z.get('nom_zone') or '').strip()
+                        for z in repository.list_zones(conn, id_texte=id_texte)
+                        if str(z.get('nom_zone') or '').strip()
+                    ]
+            raw_xlsx = services_import.build_template_xlsx_bytes(zone_names=zone_names)
             self._send_bytes(
                 raw_xlsx,
                 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                 extra_headers={
-                    'Content-Disposition': 'attachment; filename="modele_import_zonages.xlsx"',
+                    'Content-Disposition': 'attachment; filename="modele_import_dispositions.xlsx"',
                     'Cache-Control': 'no-store',
                     'X-Content-Type-Options': 'nosniff',
                 },
