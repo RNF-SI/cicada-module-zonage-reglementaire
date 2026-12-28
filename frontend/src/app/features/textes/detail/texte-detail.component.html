@@ -527,6 +527,15 @@
                                           @if (k.alinea) {
                                             <span class="tag tag--alinea tag--xs">{{ store.formatAlinea(k.alinea) }}</span>
                                           }
+                                          @if (store.exceptionParentTargetInfo(k, group.root); as targetInfo) {
+                                            <span
+                                              class="tag tag--parent-target tag--xs"
+                                              [class.tag--parent-target-subset]="targetInfo.isSubset"
+                                              [title]="'Portée(s) rattachée(s) sur la règle mère : ' + targetInfo.fullLabel"
+                                            >
+                                              {{ targetInfo.badgeLabel }}
+                                            </span>
+                                          }
                                           <span class="synthese-exception-label">
                                             <app-portees-display [disposition]="k" [compact]="true" />
                                           </span>

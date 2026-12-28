@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 from apps.core.db import now_iso
 from apps.referentiel import ACTIVITES_BY_CODE, QUALIFICATIFS_BY_CODE
+from apps.referentiel.nomenclatures import MATRICE_THEME_ZPF
 from config import settings
 
 from . import docx_writer, repository
@@ -143,6 +144,102 @@ def _portees_codes(d: dict[str, Any]) -> str:
         else:
             parts.append(wrapped)
     return ' '.join(parts)
+
+
+def _composite_parent_options(parent: dict[str, Any]) -> list[dict[str, str]]:
+    portees = [
+        p for p in _disposition_portees(parent)
+        if p.get('type_portee') in repository.VALID_TYPES_PORTEE and p.get('code_portee')
+    ]
+    principals: list[dict[str, str]] = []
+    seen_p: set[tuple[str, str]] = set()
+    for p in portees:
+        if p['type_portee'] in ('Activité', 'Thème'):
+            pair = (p['type_portee'], p['code_portee'])
+            if pair not in seen_p:
+                seen_p.add(pair)
+                principals.append({'type_portee': p['type_portee'], 'code_portee': p['code_portee']})
+    if len(principals) > 1:
+        return principals
+    if len(principals) == 0:
+        qualifs: list[dict[str, str]] = []
+        seen_q: set[tuple[str, str]] = set()
+        for p in portees:
+            if p['type_portee'] == 'Qualificatif':
+                pair = (p['type_portee'], p['code_portee'])
+                if pair not in seen_q:
+                    seen_q.add(pair)
+                    qualifs.append({'type_portee': p['type_portee'], 'code_portee': p['code_portee']})
+        if len(qualifs) > 1:
+            return qualifs
+    return []
+
+
+def _resolved_exception_parent_targets(
+    exc: dict[str, Any],
+    parent: dict[str, Any] | None,
+) -> list[dict[str, str]]:
+    if not parent or not exc.get('id_disposition_parente'):
+        return []
+    options = _composite_parent_options(parent)
+    if len(options) <= 1:
+        return []
+    opt_set = {(o['type_portee'], o['code_portee']) for o in options}
+
+    explicit = repository.normalize_portees_parentes(exc.get('portees_parentes'))
+    if explicit:
+        matched = [
+            o for o in options
+            if any(
+                e['type_portee'] == o['type_portee'] and e['code_portee'] == o['code_portee']
+                for e in explicit
+            )
+        ]
+        if matched:
+            return matched
+
+    exc_portees = _disposition_portees(exc)
+    direct = [
+        o for o in options
+        if any(
+            ep.get('type_portee') == o['type_portee'] and ep.get('code_portee') == o['code_portee']
+            for ep in exc_portees
+        )
+    ]
+    if direct and len(direct) < len(options) and opt_set:
+        return direct
+
+    exc_acts = [
+        str(ep.get('code_portee') or '')
+        for ep in exc_portees
+        if ep.get('type_portee') == 'Activité' and ep.get('code_portee')
+    ]
+    if exc_acts:
+        via_matrix = []
+        for o in options:
+            if o['type_portee'] != 'Thème':
+                continue
+            m_codes = MATRICE_THEME_ZPF.get(o['code_portee'], [])
+            if any(
+                act == mc or act.startswith(f'{mc}.')
+                for act in exc_acts
+                for mc in m_codes
+            ):
+                via_matrix.append(o)
+        if via_matrix:
+            return via_matrix
+
+    return options
+
+
+def _format_parent_targets_summary(
+    exc: dict[str, Any],
+    parent: dict[str, Any] | None,
+) -> str:
+    targets = _resolved_exception_parent_targets(exc, parent)
+    if not targets:
+        return ''
+    return ' · '.join(_portee_item_label(t) for t in targets)
 
 
 def _format_attributs_text(attributs: list[dict[str, Any]], include_code: bool = True) -> str:
@@ -314,6 +411,9 @@ def build_geojson_export(
                     {
                         'id_disposition': d['id_disposition'],
                         'id_disposition_parente': d['id_disposition_parente'],
+                        'portees_parentes': repository.normalize_portees_parentes(
+                            d.get('portees_parentes')
+                        ),
                         'article': d.get('article', ''),
                         'alinea': d.get('alinea', ''),
                         'type_portee': d['type_portee'],
@@ -590,14 +690,22 @@ def build_fiche_docx_export_bytes(
                 continue
 
             disp_rows = []
+            z_disps_by_id = {int(item['id_disposition']): item for item in all_disps}
+            for item in z_disps:
+                z_disps_by_id.setdefault(int(item['id_disposition']), item)
             for d in z_disps:
                 is_exc = bool(d.get('id_disposition_parente'))
+                parent_disp = (
+                    z_disps_by_id.get(int(d['id_disposition_parente']))
+                    if d.get('id_disposition_parente') is not None
+                    else None
+                )
                 attrs_txt = _format_attributs_text(d.get('attributs', []), include_code=False)
                 conds = [
                     c
                     for c in (
-                        f"Période : {d['condition_temporelle']}" if d.get('condition_temporelle') else '',
-                        f"Seuil : {d['condition_quantitative']}" if d.get('condition_quantitative') else '',
+                        f"Condition temporelle de la disposition : {d['condition_temporelle']}" if d.get('condition_temporelle') else '',
+                        f"Condition quantitative de la disposition : {d['condition_quantitative']}" if d.get('condition_quantitative') else '',
                         d.get('condition_autre') or '',
                     )
                     if c
@@ -612,6 +720,12 @@ def build_fiche_docx_export_bytes(
                         docx_writer.TEXT_HEX,
                     ),
                 ]
+                if is_exc and parent_disp is not None:
+                    targets_txt = _format_parent_targets_summary(d, parent_disp)
+                    if targets_txt:
+                        portee_runs.append(
+                            (f"\nRattachée à : {targets_txt}", False, True, 7.5, docx_writer.PRIMARY_HEX)
+                        )
                 ptypes = _portees_types(d)
                 if ptypes:
                     portee_runs.append(

@@ -3,6 +3,7 @@ import {
   Disposition,
   DispositionAttribut,
   DispositionPorteeSelection,
+  ExceptionParentTargetInfo,
   QualificatifRef,
   TagVariant,
   Texte,
@@ -79,6 +80,10 @@ export interface ArboBuildHelpers {
   dispositionPortees: (d: Disposition) => DispositionPorteeSelection[];
   dispositionPorteeSummary: (d: Disposition) => string;
   unlistedAttributs: (d: Disposition) => DispositionAttribut[];
+  exceptionParentTargetInfo?: (
+    exc: Disposition,
+    parent: Disposition,
+  ) => ExceptionParentTargetInfo | null;
   regimeVariant: (regime: string) => TagVariant;
   formatArticle: (article: string | null | undefined) => string;
   formatAlinea: (alinea: string | null | undefined) => string;
@@ -146,10 +151,10 @@ function buildDispositionTooltipDetails(
     });
   }
   if (d.condition_temporelle?.trim()) {
-    details.push({ label: 'Période / temporalité', value: d.condition_temporelle.trim() });
+    details.push({ label: 'Condition temporelle de la disposition', value: d.condition_temporelle.trim() });
   }
   if (d.condition_quantitative?.trim()) {
-    details.push({ label: 'Seuil quantitatif', value: d.condition_quantitative.trim() });
+    details.push({ label: 'Condition quantitative de la disposition', value: d.condition_quantitative.trim() });
   }
   if (d.condition_autre?.trim()) {
     details.push({ label: 'Condition particulière', value: d.condition_autre.trim() });
@@ -237,18 +242,28 @@ function buildExceptionCellNode(
     .map((zid) => allZonesById.get(zid)?.nom_zone)
     .filter((n): n is string => Boolean(n));
 
+  const targetInfo = helpers.exceptionParentTargetInfo?.(exc, parent) ?? null;
+  const tooltipDetails = buildDispositionTooltipDetails(exc, zoneNames, helpers);
+  if (targetInfo) {
+    tooltipDetails.unshift({
+      label: 'Portée(s) mère(s) rattachée(s)',
+      value: targetInfo.fullLabel,
+    });
+  }
+
   return {
     key: `${keyPrefix}:exc:${exc.id_disposition}`,
     name,
     entityType: 'exception',
     typeLabel,
+    subtitle: targetInfo ? targetInfo.badgeLabel : undefined,
     regime: exc.regime,
     regimeVariant: helpers.regimeVariant(exc.regime),
     targetId: exc.id_disposition,
     targetSection: 'dispositions',
     tooltipType: excRef ? `Exception · ${excRef}` : 'Exception réglementaire',
     tooltipTitle: excPortee === parentPortee && extra ? `${excPortee} (${extra})` : name,
-    tooltipDetails: buildDispositionTooltipDetails(exc, zoneNames, helpers),
+    tooltipDetails,
     tooltipVerbatim: exc.verbatim?.trim() || undefined,
     children: children && children.length > 0 ? children : undefined,
   };
@@ -608,6 +623,7 @@ interface UsageBucket {
   name: string;
   description?: string;
   dispositions: Disposition[];
+  matchedPorteeKeysByDisp: Map<number, Set<string>>;
 }
 
 function resolveZpfBranch(code: string, zpfByCode: Record<string, ActiviteZpf>): ActiviteZpf | null {
@@ -642,15 +658,32 @@ export function buildUsagesArborescence(
     typeLabel: string,
     name: string,
     d: Disposition,
+    porteeKey?: string,
     description?: string,
   ): void => {
     let bucket = buckets.get(bucketKey);
     if (!bucket) {
-      bucket = { key: bucketKey, sortKey, typeLabel, name, description, dispositions: [] };
+      bucket = {
+        key: bucketKey,
+        sortKey,
+        typeLabel,
+        name,
+        description,
+        dispositions: [],
+        matchedPorteeKeysByDisp: new Map<number, Set<string>>(),
+      };
       buckets.set(bucketKey, bucket);
     }
     if (!bucket.dispositions.some((x) => x.id_disposition === d.id_disposition)) {
       bucket.dispositions.push(d);
+    }
+    if (porteeKey) {
+      let keySet = bucket.matchedPorteeKeysByDisp.get(d.id_disposition);
+      if (!keySet) {
+        keySet = new Set<string>();
+        bucket.matchedPorteeKeysByDisp.set(d.id_disposition, keySet);
+      }
+      keySet.add(porteeKey);
     }
   };
 
@@ -662,6 +695,7 @@ export function buildUsagesArborescence(
     }
 
     for (const p of portees) {
+      const pKey = `${p.type_portee}::${p.code_portee}`;
       if (p.type_portee === 'Activité') {
         const branch = resolveZpfBranch(p.code_portee, helpers.zpfByCode);
         if (branch) {
@@ -671,19 +705,20 @@ export function buildUsagesArborescence(
             'Activité ZPF',
             `${branch.code} · ${branch.libelle}`,
             d,
+            pKey,
             branch.definition || undefined,
           );
         } else {
           const code = p.code_portee || 'Activité';
-          addToBucket(`zpf:${code}`, `0:${code}`, 'Activité ZPF', code, d);
+          addToBucket(`zpf:${code}`, `0:${code}`, 'Activité ZPF', code, d, pKey);
         }
       } else if (p.type_portee === 'Thème') {
         const theme = p.code_portee || 'Thème transversal';
-        addToBucket(`theme:${theme}`, `1:${theme}`, 'Thème réglementaire', theme, d);
+        addToBucket(`theme:${theme}`, `1:${theme}`, 'Thème réglementaire', theme, d, pKey);
       } else if (p.type_portee === 'Qualificatif') {
         const q = helpers.qualificatifsByCode[p.code_portee];
         const attrName = q?.attribut || 'Qualificatifs';
-        addToBucket(`qualif:${attrName}`, `2:${attrName}`, 'Qualificatif', attrName, d);
+        addToBucket(`qualif:${attrName}`, `2:${attrName}`, 'Qualificatif', attrName, d, pKey);
       } else {
         addToBucket('other:general', '9:general', 'Portée', 'Portée générale', d);
       }
@@ -693,17 +728,26 @@ export function buildUsagesArborescence(
   return [...buckets.values()]
     .sort((a, b) => a.sortKey.localeCompare(b.sortKey, 'fr', { numeric: true, sensitivity: 'base' }))
     .map((bucket) => {
-      const dispNodes = bucket.dispositions.map((d) =>
-        buildDispositionToZonesNode(
+      const dispNodes = bucket.dispositions.map((d) => {
+        const allKids = childrenByParent.get(d.id_disposition) || [];
+        const bucketMatchedKeys = bucket.matchedPorteeKeysByDisp.get(d.id_disposition);
+        const scopedKids = allKids.filter((exc) => {
+          const info = helpers.exceptionParentTargetInfo?.(exc, d);
+          if (!info || !bucketMatchedKeys || bucketMatchedKeys.size === 0) {
+            return true;
+          }
+          return info.targets.some((t) => bucketMatchedKeys.has(t.key));
+        });
+        return buildDispositionToZonesNode(
           d,
-          childrenByParent.get(d.id_disposition) || [],
+          scopedKids,
           `v-usages:${bucket.key}`,
           true,
           texte,
           zonesById,
           helpers,
-        ),
-      );
+        );
+      });
 
       const details: ArboTooltipDetail[] = [
         {

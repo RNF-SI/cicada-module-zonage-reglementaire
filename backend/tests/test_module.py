@@ -604,6 +604,7 @@ class _FakeConn:
                 'verbatim': params[11],
                 'id_disposition_parente': params[12],
                 'id_groupe_exception': params[13] if len(params) > 13 else None,
+                'portees_parentes': params[14] if len(params) > 14 else '[]',
                 'created_at': '2026-12-10T12:00:00Z',
                 'updated_at': '2026-12-10T12:00:00Z',
             }
@@ -632,6 +633,8 @@ class _FakeConn:
             d['alinea'] = params[9]
             d['verbatim'] = params[10]
             d['id_disposition_parente'] = params[11]
+            if len(params) > 13 and params[12] is not None:
+                d['portees_parentes'] = params[12]
             d['updated_at'] = '2026-12-11T12:00:00Z'
             return _FakeCursor([dict(d)])
         if norm.startswith('DELETE FROM cor_disposition_zone WHERE id_disposition = %s'):
@@ -1945,6 +1948,124 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual([a['code'] for a in exc_p1['attributs']], ['ATCHIEN.1'])
             self.assertEqual([a['code'] for a in exc_p2['attributs']], ['ATCHIEN.1'])
 
+            # 3c. Disposition composite (Introduction d'animaux domestiques OU non domestiques) :
+            # rattachement d'exceptions à l'une, à l'autre ou aux deux composantes
+            code, res_comp = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'article': 'Article 7',
+                    'verbatim': "Il est interdit d'introduire des animaux domestiques ou non domestiques.",
+                    'portees': [
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques", 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques", 'connecteur': 'OU'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            comp_id = res_comp['created'][0]['id_disposition']
+            self.assertEqual(res_comp['created'][0]['portees_parentes'], [])
+
+            # Exception rattachée uniquement à "Introduction d'animaux domestiques"
+            code, res_exc_dom = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé sous conditions',
+                    'article': 'Article 7',
+                    'verbatim': 'Sauf pour les chiens tenus en laisse sur les sentiers balisés.',
+                    'id_disposition_parente': comp_id,
+                    'portees_parentes': [
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques"},
+                    ],
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.1.2', 'connecteur': None},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            exc_dom = res_exc_dom['created'][0]
+            self.assertEqual(
+                exc_dom['portees_parentes'],
+                [{'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques"}],
+            )
+
+            # Exception rattachée uniquement à "Introduction d'animaux non domestiques"
+            code, res_exc_non_dom = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Soumis à autorisation',
+                    'article': 'Article 7',
+                    'verbatim': 'Sauf opérations de réintroduction scientifique autorisées.',
+                    'id_disposition_parente': comp_id,
+                    'portees_parentes': [
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques"},
+                    ],
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'J.2.1.1', 'connecteur': None},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            exc_non_dom = res_exc_non_dom['created'][0]
+            self.assertEqual(
+                exc_non_dom['portees_parentes'],
+                [{'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques"}],
+            )
+
+            # Mise à jour de l'exception pour la rattacher aux deux composantes de la disposition composite
+            code, updated_exc_both = self._req(
+                'PUT',
+                f"/api/dispositions/{exc_non_dom['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Soumis à autorisation',
+                    'article': 'Article 7',
+                    'verbatim': 'Sauf interventions de secours et soins aux animaux.',
+                    'id_disposition_parente': comp_id,
+                    'portees_parentes': [
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques"},
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques"},
+                    ],
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'M.1.1', 'connecteur': None},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(
+                updated_exc_both['portees_parentes'],
+                [
+                    {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques"},
+                    {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques"},
+                ],
+            )
+
+            # Validation d'un type_portee invalide dans portees_parentes -> 400
+            code, err_bad_pp = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé sous conditions',
+                    'verbatim': 'Exception invalide.',
+                    'id_disposition_parente': comp_id,
+                    'portees_parentes': [{'type_portee': 'Inconnu', 'code_portee': 'X'}],
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'L.1.1.2'}],
+                },
+            )
+            self.assertEqual(code, 400)
+
             # 4. Validation : verbatim manquant/vide, portees vide, type_portee inconnu, ou connecteur invalide -> 400
             code, err_no_verbatim = self._req(
                 'POST',
@@ -2696,6 +2817,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 'article': 'Art. 3',
                 'alinea': 'Al. 2',
                 'id_disposition_parente': root_id,
+                'portees_parentes': [{'type_portee': 'Activité', 'code_portee': 'L.1.11.1'}],
                 'verbatim': 'Par dérogation, le bivouac scientifique peut être autorisé.',
             })
             self.assertEqual(c, 201)
@@ -2778,6 +2900,10 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(len(imported_exc), 1)
             self.assertEqual(imported_exc[0]['regime'], 'Autorisé sous conditions')
             self.assertEqual(imported_exc[0]['zone_ids'], [z2_a['id_zone']])
+            self.assertEqual(
+                imported_exc[0]['portees_parentes'],
+                [{'type_portee': 'Activité', 'code_portee': 'L.1.11.1'}],
+            )
 
             # 4. Mode `create` refusé sur texte 2 désormais doté de dispositions ; mode `replace` remplace
             #    uniquement les dispositions sans jamais supprimer ni recréer les zones

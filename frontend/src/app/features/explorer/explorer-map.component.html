@@ -450,8 +450,9 @@
                 </div>
 
                 @if (parentDisposition(d); as parent) {
+                @let parentTarget = store.exceptionParentTargetInfo(d, parent);
                 <div class="explorer-disp-card__parent-note">
-                  Dérogation à : {{ store.dispositionPorteeSummary(parent) }} ({{ parent.regime }})
+                  Dérogation à : {{ parentTarget ? parentTarget.fullLabel : store.dispositionPorteeSummary(parent) }} ({{ parent.regime }})
                 </div>
                 }
 
@@ -465,10 +466,10 @@
                 @if (d.condition_temporelle || d.condition_quantitative || d.condition_autre) {
                 <div class="explorer-disp-card__conditions">
                   @if (d.condition_temporelle) {
-                  <div><strong>Période :</strong> {{ d.condition_temporelle }}</div>
+                  <div><strong>Condition temporelle de la disposition :</strong> {{ d.condition_temporelle }}</div>
                   }
                   @if (d.condition_quantitative) {
-                  <div><strong>Quantité :</strong> {{ d.condition_quantitative }}</div>
+                  <div><strong>Condition quantitative de la disposition :</strong> {{ d.condition_quantitative }}</div>
                   }
                   @if (d.condition_autre) {
                   <div><strong>Conditions d'application :</strong> {{ d.condition_autre }}</div>
@@ -529,10 +530,10 @@
                 @if (d.condition_temporelle || d.condition_quantitative || d.condition_autre) {
                 <div class="explorer-disp-card__conditions">
                   @if (d.condition_temporelle) {
-                  <div><strong>Période :</strong> {{ d.condition_temporelle }}</div>
+                  <div><strong>Condition temporelle de la disposition :</strong> {{ d.condition_temporelle }}</div>
                   }
                   @if (d.condition_quantitative) {
-                  <div><strong>Quantité :</strong> {{ d.condition_quantitative }}</div>
+                  <div><strong>Condition quantitative de la disposition :</strong> {{ d.condition_quantitative }}</div>
                   }
                   @if (d.condition_autre) {
                   <div><strong>Conditions d'application :</strong> {{ d.condition_autre }}</div>
@@ -549,6 +550,15 @@
                   <div class="explorer-disp-kid">
                     <div class="explorer-disp-card__top">
                       <span class="tag tag--salmon tag--xs">Exception</span>
+                      @if (store.exceptionParentTargetInfo(kid, d); as targetInfo) {
+                      <span
+                        class="tag tag--parent-target tag--xs"
+                        [class.tag--parent-target-subset]="targetInfo.isSubset"
+                        [title]="'Portée(s) rattachée(s) sur la règle mère : ' + targetInfo.fullLabel"
+                      >
+                        {{ targetInfo.badgeLabel }}
+                      </span>
+                      }
                       @if (kid.article) {
                       <span class="tag tag--primary tag--xs">{{ store.formatArticle(kid.article) }}</span>
                       }
@@ -566,10 +576,13 @@
                       <app-attributs-display [attributs]="kidExtraAttrs" [compact]="true" />
                     </div>
                     }
-                    @if (kid.condition_temporelle || kid.condition_autre) {
+                    @if (kid.condition_temporelle || kid.condition_quantitative || kid.condition_autre) {
                     <div class="explorer-disp-card__conditions">
                       @if (kid.condition_temporelle) {
-                      <div><strong>Période :</strong> {{ kid.condition_temporelle }}</div>
+                      <div><strong>Condition temporelle de la disposition :</strong> {{ kid.condition_temporelle }}</div>
+                      }
+                      @if (kid.condition_quantitative) {
+                      <div><strong>Condition quantitative de la disposition :</strong> {{ kid.condition_quantitative }}</div>
                       }
                       @if (kid.condition_autre) {
                       <div><strong>Conditions d'application :</strong> {{ kid.condition_autre }}</div>

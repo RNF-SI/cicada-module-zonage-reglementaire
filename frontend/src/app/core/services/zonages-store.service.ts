@@ -7,7 +7,9 @@ import {
   CicadaSite,
   Disposition,
   DispositionAttribut,
+  DispositionParentTargetOption,
   DispositionPorteeSelection,
+  ExceptionParentTargetInfo,
   IntegrationStatusFilter,
   LogicalConnector,
   ModuleAccess,
@@ -742,6 +744,166 @@ export class ZonagesStoreService {
         return `${this.effectiveConnector(p.connecteur, fallback)} ${lbl}`;
       })
       .join(' ');
+  }
+
+  compositeParentOptions(
+    parent:
+      | (Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+          attributs?: DispositionAttribut[];
+        })
+      | null
+      | undefined,
+  ): DispositionParentTargetOption[] {
+    if (!parent) return [];
+    const rawPortees = this.dispositionPortees(parent).filter(
+      (p) => (p.type_portee as string) !== 'Texte' && Boolean(p.code_portee),
+    );
+    const fullPortees: Array<{ type_portee: TypePortee; code_portee: string }> = [
+      ...rawPortees.map((p) => ({ type_portee: p.type_portee, code_portee: p.code_portee })),
+    ];
+    for (const a of parent.attributs || []) {
+      if (!a.code) continue;
+      if (!fullPortees.some((p) => p.type_portee === 'Qualificatif' && p.code_portee === a.code)) {
+        fullPortees.push({ type_portee: 'Qualificatif', code_portee: a.code });
+      }
+    }
+
+    const principals: DispositionParentTargetOption[] = [];
+    const seenP = new Set<string>();
+    for (const p of fullPortees) {
+      if (p.type_portee === 'Activité' || p.type_portee === 'Thème') {
+        const key = `${p.type_portee}::${p.code_portee}`;
+        if (!seenP.has(key)) {
+          seenP.add(key);
+          principals.push({
+            key,
+            type_portee: p.type_portee,
+            code_portee: p.code_portee,
+            label: this.porteeLabel(p.type_portee, p.code_portee, parent.attributs),
+          });
+        }
+      }
+    }
+    if (principals.length > 1) {
+      return principals;
+    }
+    if (principals.length === 0) {
+      const qualifs: DispositionParentTargetOption[] = [];
+      const seenQ = new Set<string>();
+      for (const p of fullPortees) {
+        if (p.type_portee === 'Qualificatif') {
+          const key = `${p.type_portee}::${p.code_portee}`;
+          if (!seenQ.has(key)) {
+            seenQ.add(key);
+            qualifs.push({
+              key,
+              type_portee: 'Qualificatif',
+              code_portee: p.code_portee,
+              label: this.porteeLabel('Qualificatif', p.code_portee, parent.attributs),
+            });
+          }
+        }
+      }
+      if (qualifs.length > 1) {
+        return qualifs;
+      }
+    }
+    return [];
+  }
+
+  isCompositeDisposition(
+    d:
+      | (Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+          attributs?: DispositionAttribut[];
+        })
+      | null
+      | undefined,
+  ): boolean {
+    return this.compositeParentOptions(d).length > 1;
+  }
+
+  resolvedExceptionParentTargets(
+    exc: Pick<Disposition, 'id_disposition_parente' | 'type_portee' | 'code_portee' | 'portees' | 'portees_parentes'> & {
+      attributs?: DispositionAttribut[];
+    },
+    parent:
+      | (Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+          attributs?: DispositionAttribut[];
+        })
+      | null
+      | undefined,
+  ): DispositionParentTargetOption[] {
+    if (!parent || !exc.id_disposition_parente) return [];
+    const options = this.compositeParentOptions(parent);
+    if (options.length <= 1) return [];
+
+    if (Array.isArray(exc.portees_parentes) && exc.portees_parentes.length > 0) {
+      const explicitKeys = new Set(
+        exc.portees_parentes.map((p) => `${p.type_portee}::${p.code_portee}`),
+      );
+      const matched = options.filter((o) => explicitKeys.has(o.key));
+      if (matched.length > 0) {
+        return matched;
+      }
+    }
+
+    const excPortees = this.dispositionPortees(exc);
+    const excKeys = new Set(excPortees.map((p) => `${p.type_portee}::${p.code_portee}`));
+    const direct = options.filter((o) => excKeys.has(o.key));
+    if (direct.length > 0 && direct.length < options.length) {
+      return direct;
+    }
+
+    const excActCodes = excPortees
+      .filter((p) => p.type_portee === 'Activité' && Boolean(p.code_portee))
+      .map((p) => p.code_portee);
+    if (excActCodes.length > 0) {
+      const matrice = this.referentiel()?.matrice_theme_zpf || {};
+      const viaMatrix = options.filter((o) => {
+        if (o.type_portee !== 'Thème') return false;
+        const mCodes = matrice[o.code_portee] || [];
+        return excActCodes.some((act) =>
+          mCodes.some((mc) => act === mc || act.startsWith(`${mc}.`)),
+        );
+      });
+      if (viaMatrix.length > 0) {
+        return viaMatrix;
+      }
+    }
+
+    return options;
+  }
+
+  exceptionParentTargetInfo(
+    exc: Pick<Disposition, 'id_disposition_parente' | 'type_portee' | 'code_portee' | 'portees' | 'portees_parentes'> & {
+      attributs?: DispositionAttribut[];
+    },
+    parent:
+      | (Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+          attributs?: DispositionAttribut[];
+        })
+      | null
+      | undefined,
+  ): ExceptionParentTargetInfo | null {
+    if (!parent || !exc.id_disposition_parente) return null;
+    const options = this.compositeParentOptions(parent);
+    if (options.length <= 1) return null;
+    const targets = this.resolvedExceptionParentTargets(exc, parent);
+    const isSubset = targets.length > 0 && targets.length < options.length;
+    const fullLabel = targets.map((t) => t.label).join(' · ');
+    const badgeLabel = isSubset
+      ? `Rattachée à : ${fullLabel}`
+      : options.length === 2
+        ? 'Rattachée aux 2 portées'
+        : `Rattachée aux ${options.length} portées`;
+    return {
+      isComposite: true,
+      isSubset,
+      totalCount: options.length,
+      targets,
+      badgeLabel,
+      fullLabel,
+    };
   }
 
   regimeVariant(regime: string): TagVariant {

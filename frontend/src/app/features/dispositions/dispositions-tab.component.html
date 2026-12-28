@@ -206,10 +206,10 @@
               @if (d.condition_temporelle || d.condition_quantitative || d.condition_autre) {
                 <div class="disp-conditions">
                   @if (d.condition_temporelle) {
-                    <span><strong>Période :</strong> {{ d.condition_temporelle }}</span>
+                    <span><strong>Condition temporelle de la disposition :</strong> {{ d.condition_temporelle }}</span>
                   }
                   @if (d.condition_quantitative) {
-                    <span><strong>Quantité :</strong> {{ d.condition_quantitative }}</span>
+                    <span><strong>Condition quantitative de la disposition :</strong> {{ d.condition_quantitative }}</span>
                   }
                   @if (d.condition_autre) {
                     <span><strong>Conditions d'application :</strong> {{ d.condition_autre }}</span>
@@ -269,6 +269,15 @@
               <div>
                 <div class="disp-meta">
                   <span class="tag tag--terra">Exception</span>
+                  @if (store.exceptionParentTargetInfo(k, d); as targetInfo) {
+                    <span
+                      class="tag tag--parent-target"
+                      [class.tag--parent-target-subset]="targetInfo.isSubset"
+                      [title]="'Portée(s) rattachée(s) sur la règle mère : ' + targetInfo.fullLabel"
+                    >
+                      {{ targetInfo.badgeLabel }}
+                    </span>
+                  }
                   @if (k.article) {
                     <span class="tag tag--primary">{{ store.formatArticle(k.article) }}</span>
                   }
@@ -304,10 +313,10 @@
                 @if (k.condition_temporelle || k.condition_quantitative || k.condition_autre) {
                   <div class="disp-conditions">
                     @if (k.condition_temporelle) {
-                      <span><strong>Période :</strong> {{ k.condition_temporelle }}</span>
+                      <span><strong>Condition temporelle de la disposition :</strong> {{ k.condition_temporelle }}</span>
                     }
                     @if (k.condition_quantitative) {
-                      <span><strong>Quantité :</strong> {{ k.condition_quantitative }}</span>
+                      <span><strong>Condition quantitative de la disposition :</strong> {{ k.condition_quantitative }}</span>
                     }
                     @if (k.condition_autre) {
                       <span><strong>Conditions d'application :</strong> {{ k.condition_autre }}</span>

@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_disposition (
     alinea TEXT NOT NULL DEFAULT '',
     verbatim TEXT NOT NULL DEFAULT '',
     id_disposition_parente INTEGER REFERENCES "{{SCHEMA}}".t_disposition(id_disposition) ON DELETE CASCADE,
+    portees_parentes JSONB NOT NULL DEFAULT '[]'::jsonb,
     id_groupe_exception TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -90,6 +91,7 @@ CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_disposition (
 ALTER TABLE "{{SCHEMA}}".t_disposition ADD COLUMN IF NOT EXISTS portees JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE "{{SCHEMA}}".t_disposition ADD COLUMN IF NOT EXISTS alinea TEXT NOT NULL DEFAULT '';
 ALTER TABLE "{{SCHEMA}}".t_disposition ADD COLUMN IF NOT EXISTS id_groupe_exception TEXT;
+ALTER TABLE "{{SCHEMA}}".t_disposition ADD COLUMN IF NOT EXISTS portees_parentes JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_mod_disp_texte ON "{{SCHEMA}}".t_disposition(id_texte);
 CREATE INDEX IF NOT EXISTS idx_mod_disp_parent ON "{{SCHEMA}}".t_disposition(id_disposition_parente);

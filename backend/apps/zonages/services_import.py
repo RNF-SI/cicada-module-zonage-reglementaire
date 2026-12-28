@@ -258,6 +258,12 @@ _DISP_HEADER_ALIASES: dict[str, str] = {
     'id_disposition_parente': 'parent',
     'disposition_parente': 'parent',
     'parente': 'parent',
+    'portees_parentes': 'portees_parentes',
+    'portee_parente': 'portees_parentes',
+    'portees_parentes_ciblees': 'portees_parentes',
+    'portee_s_parente_s_ciblee_s': 'portees_parentes',
+    'cible_parente': 'portees_parentes',
+    'cibles_parente': 'portees_parentes',
     'article': 'article',
     'art': 'article',
     'alinea': 'alinea',
@@ -710,6 +716,8 @@ def build_raw_xlsx_export_bytes(
             if str(z.get('nom_zone') or '').strip()
         )
         attrs_txt = services_export._format_attributs_text(d.get('attributs', []), include_code=True)
+        pp_items = repository.normalize_portees_parentes(d.get('portees_parentes'))
+        pp_txt = ' | '.join(f"{p['type_portee']}: {p['code_portee']}" for p in pp_items)
         disp_rows.append([
             disp_code_by_id[did],
             parent_code,
@@ -729,6 +737,7 @@ def build_raw_xlsx_export_bytes(
             d.get('id_texte', ''),
             t.get('nom_reglementation', ''),
             d.get('id_groupe_exception') or '',
+            pp_txt,
         ])
 
     readme_lines: list[tuple[str, str]] = [
@@ -859,6 +868,7 @@ def build_raw_xlsx_export_bytes(
             ('ID texte', 10),
             ('Nom réglementation', 30),
             ('Groupe exception', 22),
+            ('Portées parentes ciblées', 32),
         ],
     )
     _populate_listes_sheet(wb)
@@ -975,7 +985,7 @@ def parse_upload_to_data(raw: bytes, filename: str = '') -> tuple[str, dict[str,
     found_zones_only = False
 
     zone_keys = [c['key'] for c in ZONE_COLUMNS]
-    disp_keys = [c['key'] for c in DISPOSITION_COLUMNS]
+    disp_keys = [c['key'] for c in DISPOSITION_COLUMNS] + ['portees_parentes']
 
     for sheet_name, matrix in sheets:
         headers = next((r for r in matrix if any(str(c or '').strip() for c in r)), [])
@@ -1318,7 +1328,7 @@ def _normalize_input_data(raw_data: Any) -> dict[str, list[dict[str, Any]]]:
     rows = raw_data.get('dispositions')
     if not isinstance(rows, list):
         return out
-    col_keys = [c['key'] for c in DISPOSITION_COLUMNS]
+    col_keys = [c['key'] for c in DISPOSITION_COLUMNS] + ['portees_parentes']
     for idx, row in enumerate(rows, start=2):
         if not isinstance(row, dict):
             continue
@@ -1459,6 +1469,20 @@ def validate_import_data(
         if portees_err:
             _add_issue('error', 'Dispositions', rnum, 'code_portee', portees_err)
 
+        # Portées parentes ciblées (optionnel, pour les exceptions sur disposition composite)
+        raw_pp = clean_str(drow.get('portees_parentes'), 1500)
+        portees_parentes: list[dict[str, str]] = []
+        if raw_pp:
+            pp_parsed, pp_err = _parse_portees_expression('', raw_pp)
+            if pp_err:
+                _add_issue('error', 'Dispositions', rnum, 'parent', f'Portée(s) parente(s) ciblée(s) : {pp_err}')
+            elif parent_codes:
+                portees_parentes = [
+                    {'type_portee': p['type_portee'], 'code_portee': p['code_portee']}
+                    for p in pp_parsed
+                    if p.get('type_portee') in repository.VALID_TYPES_PORTEE and p.get('code_portee')
+                ]
+
         # Attributs / Qualificatifs
         attributs, attrs_err = _parse_attributs_expression(str(drow.get('attributs') or ''))
         if attrs_err:
@@ -1521,6 +1545,7 @@ def validate_import_data(
             'code': code,
             'row_num': rnum,
             'parent_codes': parent_codes,
+            'portees_parentes': portees_parentes,
             'article': clean_str(drow.get('article'), 150),
             'alinea': clean_str(drow.get('alinea'), 150),
             'portees': portees,
@@ -1649,15 +1674,18 @@ def execute_import_data(
 
             groupe_uid = str(uuid.uuid4()) if len([p for p in parent_db_ids if p is not None]) > 1 else None
             inserted_ids: list[int] = []
+            pp_list = d.get('portees_parentes') or []
 
             for pid in parent_db_ids:
+                pp_json = json.dumps(pp_list if pid is not None else [], ensure_ascii=False)
                 row = conn.execute(
                     """
                     INSERT INTO t_disposition (
                         id_texte, type_portee, code_portee, portees, regime, attributs,
                         condition_temporelle, condition_quantitative, condition_autre,
-                        article, alinea, verbatim, id_disposition_parente, id_groupe_exception
-                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s)
+                        article, alinea, verbatim, id_disposition_parente, id_groupe_exception,
+                        portees_parentes
+                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
                     RETURNING *
                     """,
                     (
@@ -1675,6 +1703,7 @@ def execute_import_data(
                         d['verbatim'],
                         pid,
                         groupe_uid if pid is not None else None,
+                        pp_json,
                     ),
                 ).fetchone()
                 did = int(row['id_disposition'])

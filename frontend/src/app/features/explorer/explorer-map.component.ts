@@ -502,34 +502,50 @@ export class ExplorerMapComponent implements OnDestroy {
         ? ref?.matrice_theme_zpf?.[portee.code] || []
         : [];
 
+    const singlePorteeMatchesFilter = (p: {
+      type_portee: string;
+      code_portee: string;
+    }): boolean => {
+      if (!portee) return true;
+      if (portee.type === 'Thème') {
+        if (p.type_portee === 'Thème' && p.code_portee === portee.code) return true;
+        if (includeParents && p.type_portee === 'Activité' && themeLinkedZpfCodes.length) {
+          return themeLinkedZpfCodes.some(
+            (c) => p.code_portee === c || p.code_portee.startsWith(`${c}.`),
+          );
+        }
+        return false;
+      }
+      // Activité ZPF
+      if (p.type_portee === 'Activité') {
+        if (p.code_portee === portee.code || p.code_portee.startsWith(`${portee.code}.`)) {
+          return true;
+        }
+        if (includeParents && porteeAncestorCodes.has(p.code_portee)) {
+          return true;
+        }
+        return false;
+      }
+      if (includeParents && p.type_portee === 'Thème') {
+        return porteeLinkedThemes.has(p.code_portee);
+      }
+      return false;
+    };
+
     const matchesPortee = (d: Disposition): boolean => {
       if (!portee) return true;
       const dispPortees = this.store.dispositionPortees(d);
-      return dispPortees.some((p) => {
-        if (portee.type === 'Thème') {
-          if (p.type_portee === 'Thème' && p.code_portee === portee.code) return true;
-          if (includeParents && p.type_portee === 'Activité' && themeLinkedZpfCodes.length) {
-            return themeLinkedZpfCodes.some(
-              (c) => p.code_portee === c || p.code_portee.startsWith(`${c}.`),
-            );
-          }
-          return false;
+      if (dispPortees.some((p) => singlePorteeMatchesFilter(p))) {
+        return true;
+      }
+      if (d.id_disposition_parente) {
+        const parent = dispsById[d.id_disposition_parente];
+        const targetInfo = this.store.exceptionParentTargetInfo(d, parent);
+        if (targetInfo && targetInfo.targets.some((t) => singlePorteeMatchesFilter(t))) {
+          return true;
         }
-        // Activité ZPF
-        if (p.type_portee === 'Activité') {
-          if (p.code_portee === portee.code || p.code_portee.startsWith(`${portee.code}.`)) {
-            return true;
-          }
-          if (includeParents && porteeAncestorCodes.has(p.code_portee)) {
-            return true;
-          }
-          return false;
-        }
-        if (includeParents && p.type_portee === 'Thème') {
-          return porteeLinkedThemes.has(p.code_portee);
-        }
-        return false;
-      });
+      }
+      return false;
     };
 
     const matchesRegime = (d: Disposition): boolean => {
@@ -666,9 +682,16 @@ export class ExplorerMapComponent implements OnDestroy {
       const mainDisps = matchedDisps.filter((d) => !d.id_disposition_parente);
       const excDisps = matchedDisps.filter((d) => Boolean(d.id_disposition_parente));
       const mainIds = new Set(mainDisps.map((d) => d.id_disposition));
-      const attachedExceptions = zoneDisps.filter(
-        (d) => d.id_disposition_parente !== null && mainIds.has(d.id_disposition_parente),
-      );
+      const attachedExceptions = zoneDisps.filter((d) => {
+        if (d.id_disposition_parente === null || !mainIds.has(d.id_disposition_parente)) {
+          return false;
+        }
+        if (!portee) return true;
+        const parent = dispsById[d.id_disposition_parente];
+        const targetInfo = this.store.exceptionParentTargetInfo(d, parent);
+        if (!targetInfo) return true;
+        return targetInfo.targets.some((t) => singlePorteeMatchesFilter(t));
+      });
       const regimes = this.uniqueRegimesOrdered(matchedDisps);
       const fallbackColor = ZONE_COLORS[idx % ZONE_COLORS.length];
       const visualStatus = hasDispFilter

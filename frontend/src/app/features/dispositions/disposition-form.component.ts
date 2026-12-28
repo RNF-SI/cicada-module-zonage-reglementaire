@@ -14,6 +14,7 @@ import {
   ActiviteZpf,
   Disposition,
   DispositionAttribut,
+  DispositionParentPorteeRef,
   DispositionPayload,
   DispositionPorteeSelection,
   LogicalConnector,
@@ -192,6 +193,25 @@ export class DispositionFormComponent implements OnChanges {
           ? [parent.id_disposition]
           : [];
     this.parentTargetKeysByParentId = {};
+    if (disposition?.id_disposition_parente) {
+      const editParent = this.parentCandidates.find(
+        (c) => c.id_disposition === disposition.id_disposition_parente,
+      );
+      if (editParent) {
+        const compOpts = this.compositeOptionsForParent(editParent);
+        if (compOpts.length > 1) {
+          const resolvedTargets = this.store.resolvedExceptionParentTargets(
+            disposition,
+            editParent,
+          );
+          if (resolvedTargets.length > 0) {
+            this.parentTargetKeysByParentId = {
+              [editParent.id_disposition]: resolvedTargets.map((t) => t.key),
+            };
+          }
+        }
+      }
+    }
     this.parentSearch = '';
     this.showParentPicker = this.selectedParentIds.length > 0;
     this.regimeTouched = false;
@@ -435,8 +455,31 @@ export class DispositionFormComponent implements OnChanges {
     return items;
   }
 
+  compositeOptionsForParent(parent: Disposition): ParentPorteeSuggestion[] {
+    const all = this.parentPorteeOptionsFor(parent);
+    const principals = all.filter(
+      (o) => o.type_portee === 'Activité' || o.type_portee === 'Thème',
+    );
+    if (principals.length > 1) {
+      return principals;
+    }
+    if (principals.length === 0) {
+      const qualifs = all.filter((o) => o.type_portee === 'Qualificatif');
+      if (qualifs.length > 1) {
+        return qualifs;
+      }
+    }
+    return [];
+  }
+
+  targetableOptionsForParent(parent: Disposition): ParentPorteeSuggestion[] {
+    const comp = this.compositeOptionsForParent(parent);
+    if (comp.length > 1) return comp;
+    return this.parentPorteeOptionsFor(parent);
+  }
+
   getTargetedKeysForParent(parent: Disposition): Set<string> {
-    const allOpts = this.parentPorteeOptionsFor(parent);
+    const allOpts = this.targetableOptionsForParent(parent);
     const validKeys = allOpts.map((o) => o.key);
     const validSet = new Set(validKeys);
     const stored = this.parentTargetKeysByParentId[parent.id_disposition];
@@ -449,6 +492,61 @@ export class DispositionFormComponent implements OnChanges {
 
   isParentPorteeTargeted(parent: Disposition, sug: ParentPorteeSuggestion): boolean {
     return this.getTargetedKeysForParent(parent).has(sug.key);
+  }
+
+  isExclusiveParentPorteeTargeted(parent: Disposition, sug: ParentPorteeSuggestion): boolean {
+    const current = this.getTargetedKeysForParent(parent);
+    return current.size === 1 && current.has(sug.key);
+  }
+
+  areAllParentPorteesTargeted(parent: Disposition): boolean {
+    const opts = this.compositeOptionsForParent(parent);
+    if (opts.length <= 1) return true;
+    return this.getTargetedKeysForParent(parent).size === opts.length;
+  }
+
+  private syncSelectedPorteesOnCompositeTargetChange(
+    parent: Disposition,
+    orderedKeys: string[],
+  ): void {
+    if (this.isMultiParentMode || this.selectedParents.length !== 1) return;
+    if (this.selectedParents[0].id_disposition !== parent.id_disposition) return;
+    const compOpts = this.compositeOptionsForParent(parent);
+    if (compOpts.length <= 1 || this.selectedPortees.length === 0) return;
+
+    const compKeySet = new Set(compOpts.map((o) => o.key));
+    const hasAnyCompositeInSelected = this.selectedPortees.some((p) =>
+      compKeySet.has(this.porteeKey(p)),
+    );
+    if (!hasAnyCompositeInSelected) return;
+
+    for (const opt of compOpts) {
+      if (opt.legacyAttr && !this.legacyAttrByCode[opt.code_portee]) {
+        this.legacyAttrByCode[opt.code_portee] = opt.legacyAttr;
+      }
+    }
+
+    let extraItems = [...this.selectedPortees];
+    for (let i = extraItems.length - 1; i >= 0; i--) {
+      if (compKeySet.has(this.porteeKey(extraItems[i]))) {
+        extraItems = removePorteeAt(extraItems, i);
+      }
+    }
+
+    const fullParent = this.extractParentFullPortees(parent);
+    const filteredParent = filterPorteesByKeys(fullParent, new Set(orderedKeys));
+    this.selectedPortees = this.normalizePorteesConnectors(
+      combinePorteesWithAnd(filteredParent, this.normalizePorteesConnectors(extraItems)),
+    );
+  }
+
+  setExclusiveTargetedPorteeForParent(parent: Disposition, sug: ParentPorteeSuggestion): void {
+    const orderedKeys = [sug.key];
+    this.parentTargetKeysByParentId = {
+      ...this.parentTargetKeysByParentId,
+      [parent.id_disposition]: orderedKeys,
+    };
+    this.syncSelectedPorteesOnCompositeTargetChange(parent, orderedKeys);
   }
 
   toggleTargetedPorteeForParent(parent: Disposition, sug: ParentPorteeSuggestion): void {
@@ -465,29 +563,76 @@ export class DispositionFormComponent implements OnChanges {
     } else {
       current.add(sug.key);
     }
-    const orderedKeys = this.parentPorteeOptionsFor(parent)
+    const orderedKeys = this.targetableOptionsForParent(parent)
       .map((o) => o.key)
       .filter((k) => current.has(k));
     this.parentTargetKeysByParentId = {
       ...this.parentTargetKeysByParentId,
       [parent.id_disposition]: orderedKeys,
     };
+    this.syncSelectedPorteesOnCompositeTargetChange(parent, orderedKeys);
   }
 
   selectAllTargetedPorteesForParent(parent: Disposition): void {
-    const allKeys = this.parentPorteeOptionsFor(parent).map((o) => o.key);
+    const allKeys = this.targetableOptionsForParent(parent).map((o) => o.key);
     this.parentTargetKeysByParentId = {
       ...this.parentTargetKeysByParentId,
       [parent.id_disposition]: allKeys,
     };
+    this.syncSelectedPorteesOnCompositeTargetChange(parent, allKeys);
+  }
+
+  onEditParentChanged(): void {
+    const editParent = this.selectedParents[0];
+    if (!editParent) return;
+    const compOpts = this.compositeOptionsForParent(editParent);
+    if (compOpts.length > 1 && !this.parentTargetKeysByParentId[editParent.id_disposition]) {
+      this.parentTargetKeysByParentId = {
+        ...this.parentTargetKeysByParentId,
+        [editParent.id_disposition]: compOpts.map((o) => o.key),
+      };
+    }
+  }
+
+  buildPorteesParentesFor(parent: Disposition): DispositionParentPorteeRef[] {
+    const compOpts = this.compositeOptionsForParent(parent);
+    if (compOpts.length <= 1) return [];
+    const targeted = this.getTargetedKeysForParent(parent);
+    return compOpts
+      .filter((o) => targeted.has(o.key))
+      .map((o) => ({
+        type_portee: o.type_portee,
+        code_portee: o.code_portee,
+      }));
+  }
+
+  private computeFilteredParentBasePortees(parent: Disposition): DispositionPorteeSelection[] {
+    const fullParent = this.extractParentFullPortees(parent);
+    const compOpts = this.compositeOptionsForParent(parent);
+    if (compOpts.length > 1) {
+      const targetedKeys = this.getTargetedKeysForParent(parent);
+      return filterPorteesByKeys(fullParent, targetedKeys);
+    }
+    const principals = fullParent.filter(
+      (p) => p.type_portee === 'Activité' || p.type_portee === 'Thème',
+    );
+    if (principals.length > 0) {
+      const pKeys = new Set(principals.map((p) => this.porteeKey(p)));
+      return filterPorteesByKeys(fullParent, pKeys);
+    }
+    return fullParent;
   }
 
   computeResolvedPorteesForParent(parent: Disposition): DispositionPorteeSelection[] {
-    const fullParent = this.extractParentFullPortees(parent);
-    const targetedKeys = this.getTargetedKeysForParent(parent);
-    const filteredParent = filterPorteesByKeys(fullParent, targetedKeys);
+    const filteredParent = this.computeFilteredParentBasePortees(parent);
     const commonExtra = this.normalizePorteesConnectors(this.selectedPortees);
-    return combinePorteesWithAnd(filteredParent, commonExtra).map((p) => {
+    const extraHasPrincipal = commonExtra.some(
+      (p) => p.type_portee === 'Activité' || p.type_portee === 'Thème',
+    );
+    const combined = extraHasPrincipal
+      ? commonExtra
+      : combinePorteesWithAnd(filteredParent, commonExtra);
+    return combined.map((p) => {
       const entry: DispositionPorteeSelection = {
         type_portee: p.type_portee,
         code_portee: p.code_portee,
@@ -501,10 +646,54 @@ export class DispositionFormComponent implements OnChanges {
     });
   }
 
+  get singleParentPreview(): MultiParentPreviewItem | null {
+    if (this.isMultiParentMode || this.selectedParents.length !== 1) return null;
+    const parent = this.selectedParents[0];
+    const options = this.compositeOptionsForParent(parent);
+    const targetedKeys = this.getTargetedKeysForParent(parent);
+    const resolvedPortees = this.isEdit
+      ? this.selectedPortees.length > 0
+        ? this.normalizePorteesConnectors(this.selectedPortees)
+        : this.computeResolvedPorteesForParent(parent)
+      : this.computeResolvedPorteesForParent(parent);
+    const first = resolvedPortees[0];
+    const mergedAttrs = [
+      ...(parent.attributs || []),
+      ...Object.values(this.legacyAttrByCode),
+    ];
+    return {
+      parent,
+      parentRef:
+        this.store.formatArticleAlinea(parent) || `Disposition #${parent.id_disposition}`,
+      options,
+      targetedCount: options.length > 1 ? targetedKeys.size : 1,
+      allTargeted: options.length <= 1 || targetedKeys.size === options.length,
+      resolvedPortees,
+      previewDisp: {
+        type_portee: first ? first.type_portee : '',
+        code_portee: first ? first.code_portee : '',
+        portees: resolvedPortees,
+        attributs: mergedAttrs,
+      },
+    };
+  }
+
+  targetedParentSummaryFor(parent: Disposition): string {
+    const compOpts = this.compositeOptionsForParent(parent);
+    if (compOpts.length <= 1) {
+      return this.store.dispositionPorteeSummary(parent);
+    }
+    const targeted = this.getTargetedKeysForParent(parent);
+    return compOpts
+      .filter((o) => targeted.has(o.key))
+      .map((o) => o.label)
+      .join(' · ');
+  }
+
   get multiParentPreviews(): MultiParentPreviewItem[] {
     if (!this.isMultiParentMode) return [];
     return this.selectedParents.map((parent) => {
-      const options = this.parentPorteeOptionsFor(parent);
+      const options = this.compositeOptionsForParent(parent);
       const targetedKeys = this.getTargetedKeysForParent(parent);
       const resolvedPortees = this.computeResolvedPorteesForParent(parent);
       const first = resolvedPortees[0];
@@ -517,8 +706,8 @@ export class DispositionFormComponent implements OnChanges {
         parentRef:
           this.store.formatArticleAlinea(parent) || `Disposition #${parent.id_disposition}`,
         options,
-        targetedCount: targetedKeys.size,
-        allTargeted: options.length > 0 && targetedKeys.size === options.length,
+        targetedCount: options.length > 1 ? targetedKeys.size : 1,
+        allTargeted: options.length <= 1 || targetedKeys.size === options.length,
         resolvedPortees,
         previewDisp: {
           type_portee: first ? first.type_portee : '',
@@ -549,15 +738,27 @@ export class DispositionFormComponent implements OnChanges {
 
   get matrixSuggestions(): Array<{ code: string; label: string }> {
     const parents = this.selectedParents;
-    if (!parents.length || this.isMultiParentMode) return [];
+    if (!parents.length) return [];
 
     const matrice = this.store.referentiel()?.matrice_theme_zpf || {};
     const codes = new Set<string>();
     for (const p of parents) {
-      for (const portee of this.store.dispositionPortees(p)) {
-        if (portee.type_portee === 'Thème' && matrice[portee.code_portee]) {
-          for (const c of matrice[portee.code_portee]) {
-            codes.add(c);
+      const compOpts = this.compositeOptionsForParent(p);
+      if (compOpts.length > 1) {
+        const targeted = this.getTargetedKeysForParent(p);
+        for (const opt of compOpts) {
+          if (opt.type_portee === 'Thème' && targeted.has(opt.key) && matrice[opt.code_portee]) {
+            for (const c of matrice[opt.code_portee]) {
+              codes.add(c);
+            }
+          }
+        }
+      } else {
+        for (const portee of this.store.dispositionPortees(p)) {
+          if (portee.type_portee === 'Thème' && matrice[portee.code_portee]) {
+            for (const c of matrice[portee.code_portee]) {
+              codes.add(c);
+            }
           }
         }
       }
@@ -966,7 +1167,7 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   get porteeSearch(): string {
-    if (this.isMultiParentMode || this.activePorteeTab === 'Qualificatif') {
+    if (this.activePorteeTab === 'Qualificatif') {
       return this.qualificatifSearch;
     }
     if (this.activePorteeTab === 'Thème') return this.themeSearch;
@@ -974,7 +1175,7 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   set porteeSearch(value: string) {
-    if (this.isMultiParentMode || this.activePorteeTab === 'Qualificatif') {
+    if (this.activePorteeTab === 'Qualificatif') {
       this.qualificatifSearch = value;
     } else if (this.activePorteeTab === 'Thème') {
       this.themeSearch = value;
@@ -989,10 +1190,10 @@ export class DispositionFormComponent implements OnChanges {
         .filter((p) => p.type_portee === 'Activité')
         .map((p) => p.code_portee),
     );
-    if (this.isMultiParentMode) {
+    if (this.selectedParents.length > 0) {
       for (const p of this.selectedParents) {
         const targeted = this.getTargetedKeysForParent(p);
-        for (const opt of this.parentPorteeOptionsFor(p)) {
+        for (const opt of this.targetableOptionsForParent(p)) {
           if (opt.type_portee === 'Activité' && targeted.has(opt.key)) {
             codes.add(opt.code_portee);
           }
@@ -1097,30 +1298,22 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   private enterMultiParentMode(prevParent?: Disposition): void {
-    if (prevParent) {
-      const prevOpts = this.parentPorteeOptionsFor(prevParent);
-      const prevKeys = new Set(prevOpts.map((o) => o.key));
-      const chosenOnPrev = this.selectedPortees
-        .map((p) => this.porteeKey(p))
-        .filter((k) => prevKeys.has(k));
+    if (prevParent && !this.parentTargetKeysByParentId[prevParent.id_disposition]) {
+      const prevOpts = this.compositeOptionsForParent(prevParent);
+      if (prevOpts.length > 1) {
+        const prevKeys = new Set(prevOpts.map((o) => o.key));
+        const chosenOnPrev = this.selectedPortees
+          .map((p) => this.porteeKey(p))
+          .filter((k) => prevKeys.has(k));
 
-      if (chosenOnPrev.length > 0) {
-        this.parentTargetKeysByParentId = {
-          ...this.parentTargetKeysByParentId,
-          [prevParent.id_disposition]: chosenOnPrev,
-        };
+        if (chosenOnPrev.length > 0) {
+          this.parentTargetKeysByParentId = {
+            ...this.parentTargetKeysByParentId,
+            [prevParent.id_disposition]: chosenOnPrev,
+          };
+        }
       }
     }
-
-    // En mode multi-parents, la section 2 ne conserve que les qualificatifs transversaux communs
-    let remaining = [...this.selectedPortees];
-    for (let i = remaining.length - 1; i >= 0; i--) {
-      if (remaining[i].type_portee !== 'Qualificatif') {
-        remaining = removePorteeAt(remaining, i);
-      }
-    }
-    this.selectedPortees = this.normalizePorteesConnectors(remaining);
-    this.activePorteeTab = 'Qualificatif';
   }
 
   private transitionFromMultiToSingleParent(remainingParent: Disposition): void {
@@ -1129,10 +1322,6 @@ export class DispositionFormComponent implements OnChanges {
         this.legacyAttrByCode[opt.code_portee] = opt.legacyAttr;
       }
     }
-    this.selectedPortees = this.normalizePorteesConnectors(
-      this.computeResolvedPorteesForParent(remainingParent),
-    );
-    this.activePorteeTab = this.selectedPortees[0]?.type_portee ?? 'Activité';
   }
 
   isParentSelected(id: number): boolean {
@@ -1736,9 +1925,10 @@ export class DispositionFormComponent implements OnChanges {
     const activeParentIds = this.isEdit
       ? []
       : this.selectedParents.map((p) => p.id_disposition);
+    const singleCreateMode = !this.isEdit && activeParentIds.length === 1;
     const multiMode = !this.isEdit && activeParentIds.length > 1;
 
-    if (!multiMode && !this.selectedPortees.length) {
+    if (!singleCreateMode && !multiMode && !this.selectedPortees.length) {
       this.ui.showToast(
         'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).',
         true,
@@ -1763,11 +1953,43 @@ export class DispositionFormComponent implements OnChanges {
       });
 
     let normalizedPortees = serializePorteesList(this.selectedPortees);
+    let porteesParentes: DispositionParentPorteeRef[] | undefined;
     let perParentPortees: Record<string, DispositionPorteeSelection[]> | undefined;
+    let perParentPorteesParentes: Record<string, DispositionParentPorteeRef[]> | undefined;
     let normalizedAttrs = this.buildAttributsFromPortees(normalizedPortees);
 
-    if (multiMode) {
+    if (this.isEdit) {
+      const editParent = this.selectedParents[0] ?? null;
+      porteesParentes = editParent ? this.buildPorteesParentesFor(editParent) : [];
+    } else if (singleCreateMode) {
+      const singleParent = this.selectedParents[0];
+      for (const a of singleParent.attributs || []) {
+        if (a.code && !this.legacyAttrByCode[a.code]) {
+          this.legacyAttrByCode[a.code] = a;
+        }
+      }
+      const resolved = this.computeResolvedPorteesForParent(singleParent);
+      if (!resolved.length) {
+        this.ui.showToast(
+          'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).',
+          true,
+        );
+        return;
+      }
+      const pAnalysis = analyzeParentheses(resolved);
+      if (!pAnalysis.balanced) {
+        this.ui.showToast(
+          pAnalysis.error || 'Parenthèses non équilibrées dans l\'expression de la portée.',
+          true,
+        );
+        return;
+      }
+      normalizedPortees = serializePorteesList(resolved);
+      normalizedAttrs = this.buildAttributsFromPortees(normalizedPortees);
+      porteesParentes = this.buildPorteesParentesFor(singleParent);
+    } else if (multiMode) {
       perParentPortees = {};
+      perParentPorteesParentes = {};
       const attrMap = new Map<string, DispositionAttribut>();
       for (const parent of this.selectedParents) {
         for (const a of parent.attributs || []) {
@@ -1794,6 +2016,8 @@ export class DispositionFormComponent implements OnChanges {
           return;
         }
         perParentPortees[String(parent.id_disposition)] = resolved;
+        perParentPorteesParentes[String(parent.id_disposition)] =
+          this.buildPorteesParentesFor(parent);
         for (const a of this.buildAttributsFromPortees(resolved)) {
           if (a.code && !attrMap.has(a.code)) {
             attrMap.set(a.code, a);
@@ -1834,8 +2058,10 @@ export class DispositionFormComponent implements OnChanges {
         : activeParentIds.length === 1
           ? activeParentIds[0]
           : null,
+      portees_parentes: porteesParentes,
       parent_ids: activeParentIds.length > 0 ? activeParentIds : undefined,
       per_parent_portees: perParentPortees,
+      per_parent_portees_parentes: perParentPorteesParentes,
     };
 
     this.saving.set(true);
