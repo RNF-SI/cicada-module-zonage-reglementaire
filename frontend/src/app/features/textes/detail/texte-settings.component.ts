@@ -250,7 +250,7 @@ export class TexteSettingsComponent {
       await this.api.deleteTexte(t.id_texte);
       await this.store.refreshAllData();
       this.ui.showToast(`Texte « ${t.nom_reglementation} » supprimé.`);
-      this.store.backToTextesList();
+      this.store.backToTextesList({ replaceHistory: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'La suppression du texte a échoué.';
       this.ui.showToast(msg, true);

@@ -1121,6 +1121,10 @@
       }
     </div>
   </div>
+} @else if (store.loading()) {
+  <div class="content-section" style="text-align:center; padding:48px;">
+    <p class="muted">Chargement…</p>
+  </div>
 } @else {
   <div class="content-section" style="text-align:center; padding:48px;">
     <p class="muted">Texte réglementaire introuvable.</p>

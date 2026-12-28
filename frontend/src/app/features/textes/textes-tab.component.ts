@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { Texte } from '../../core/models/zonages.models';
@@ -59,22 +59,56 @@ export class TextesTabComponent {
   readonly emptyMessage = computed<string>(() => 'Aucun texte réglementaire trouvé.');
 
   constructor() {
+    let lastResetSeq = this.store.formResetSeq();
+
     effect(() => {
       const trigger = this.store.createTrigger();
       if (trigger && trigger.tab === 'textes') {
-        this.openForm(null);
+        untracked(() => {
+          this.store.clearCreateTrigger();
+          this.openForm(null);
+        });
       }
     });
 
     effect(() => {
       const seq = this.store.formResetSeq();
-      if (seq > 0) {
-        this.closeForm();
+      if (seq !== lastResetSeq) {
+        lastResetSeq = seq;
+        untracked(() => this.closeFormLocal());
       }
+    });
+
+    effect(() => {
+      const restoreSeq = this.store.historyRestoreSeq();
+      if (restoreSeq === 0) return;
+      untracked(() => this.syncSubFormFromHistory());
     });
   }
 
-  openForm(texte: Texte | null): void {
+  private syncSubFormFromHistory(): void {
+    const sub = this.store.activeSubForm();
+    if (sub?.kind === 'texte-create') {
+      if (this.store.canWriteAny()) {
+        this.openForm(null, true);
+      } else {
+        this.closeFormLocal();
+      }
+      return;
+    }
+    if (sub?.kind === 'texte-edit') {
+      const texte = this.store.textesById()[sub.texteId] ?? null;
+      if (texte && texte.can_edit && !this.store.isTexteLocked(texte)) {
+        this.openForm(texte, true);
+      } else {
+        this.closeFormLocal();
+      }
+      return;
+    }
+    this.closeFormLocal();
+  }
+
+  openForm(texte: Texte | null, fromHistory = false): void {
     if (texte && !texte.can_edit) {
       this.ui.showToast("Vous n'avez pas les droits de modification sur ce texte.", true);
       return;
@@ -91,16 +125,26 @@ export class TextesTabComponent {
     this.store.setHeroFormMode(
       texte ? texte.nom_reglementation : 'Enregistrer un texte réglementaire',
     );
+    if (!fromHistory) {
+      this.store.pushSubFormHistory(
+        texte ? { kind: 'texte-edit', texteId: texte.id_texte } : { kind: 'texte-create' },
+      );
+    }
   }
 
-  closeForm(): void {
+  private closeFormLocal(): void {
     this.formOpen.set(false);
     this.editingTexte.set(null);
     this.store.setHeroFormMode(null);
   }
 
+  closeForm(): void {
+    this.closeFormLocal();
+    this.store.closeSubFormHistory();
+  }
+
   async onFormSaved(ev: { texte: Texte; openZones: boolean }): Promise<void> {
-    this.closeForm();
+    this.closeFormLocal();
     await this.store.refreshAllData();
     if (ev.openZones) {
       const shouldAutoCreate = !ev.texte.couvre_site_entier && (ev.texte.nb_zones || 0) === 0;
