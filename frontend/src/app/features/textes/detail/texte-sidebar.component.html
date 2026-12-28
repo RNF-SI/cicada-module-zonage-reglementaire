@@ -89,6 +89,18 @@
       }
     </div>
 
+    <!-- Tableau d'arborescence (identique à Plans de gestion) -->
+    <button
+      type="button"
+      class="menu-item"
+      data-testid="sidebar-texte-arborescence"
+      [class.active]="activeSection === 'arborescence'"
+      (click)="openArborescence()"
+    >
+      <i class="fi fi-rr-apps" aria-hidden="true"></i>
+      <span>Tableau d'arborescence</span>
+    </button>
+
     <!-- Exports (identique à Plans de gestion) -->
     <button
       type="button"

@@ -13,7 +13,10 @@
     >
       @if (store.texteDetailSection() !== 'exports' && store.texteDetailSection() !== 'settings') {
       <!-- Hero Section CICADA (style Plan de gestion) -->
-      <section class="hero-section hero-section--detail">
+      <section
+        class="hero-section hero-section--detail"
+        [class.hero-section--arborescence]="store.texteDetailSection() === 'arborescence'"
+      >
         <div class="hero-background">
           <div class="hero-pattern"></div>
         </div>
@@ -72,18 +75,24 @@
           <!-- En-tête du texte -->
           <div class="detail-hero-header">
             <div class="detail-hero-subtitle">
-              <i class="fi fi-rr-document" aria-hidden="true"></i>
-              <span>TEXTE RÉGLEMENTAIRE</span>
-              <span class="detail-hero-sep" aria-hidden="true">·</span>
-              <span>#{{ t.id_texte }}</span>
-              @if (t.type_texte) {
+              @if (store.texteDetailSection() === 'arborescence') {
+                <i class="fi fi-rr-apps" aria-hidden="true"></i>
+                <span>TABLEAU D'ARBORESCENCE</span>
+              } @else {
+                <i class="fi fi-rr-document" aria-hidden="true"></i>
+                <span>TEXTE RÉGLEMENTAIRE</span>
                 <span class="detail-hero-sep" aria-hidden="true">·</span>
-                <span>{{ t.type_texte }}</span>
+                <span>#{{ t.id_texte }}</span>
+                @if (t.type_texte) {
+                  <span class="detail-hero-sep" aria-hidden="true">·</span>
+                  <span>{{ t.type_texte }}</span>
+                }
               }
             </div>
 
             <h1 class="detail-hero-title">{{ t.nom_reglementation }}</h1>
 
+            @if (store.texteDetailSection() !== 'arborescence') {
             <div class="detail-hero-meta">
               @if (t.titre_texte) {
                 <div class="meta-row meta-row--official-title">
@@ -234,10 +243,12 @@
                 </div>
               </div>
             </div>
+            }
           </div>
         </div>
       </section>
 
+      @if (store.texteDetailSection() !== 'arborescence') {
       <!-- Bandeau de verrouillage / lecture seule / chaîne de saisie -->
       @if (isLocked() && t.can_edit) {
         <div class="lock-banner" role="status">
@@ -308,6 +319,7 @@
             <span class="pipeline-step__label">2. Dispositions ({{ texteDispositions().length }})</span>
           </button>
         </nav>
+      }
       }
       }
 
@@ -774,6 +786,31 @@
                 </button>
               </div>
 
+              <!-- Carte Tableau d'arborescence (identique à Plans de gestion) -->
+              <div class="side-card">
+                <div class="side-card__header">
+                  <div class="section-icon-badge section-icon-badge--pale-green" aria-hidden="true">
+                    <i class="fi fi-rr-apps"></i>
+                  </div>
+                  <h3>Tableau d'arborescence</h3>
+                </div>
+                <div class="side-card__divider"></div>
+
+                <p class="side-card-arbo-desc">
+                  Visualisez l'articulation entre zones, articles, dispositions et exceptions de ce texte.
+                </p>
+
+                <button
+                  type="button"
+                  class="btn-side-card-action"
+                  data-testid="btn-view-arborescence"
+                  (click)="store.switchTexteSection('arborescence')"
+                >
+                  <i class="fi fi-rr-apps" aria-hidden="true"></i>
+                  <span>Voir le tableau d'arborescence</span>
+                </button>
+              </div>
+
               <!-- Carte Suivi réglementaire (remaniée depuis Plans de gestion pour Zonages réglementaires) -->
               <div class="side-card">
                 <div class="side-card__header">
@@ -853,6 +890,15 @@
         <section class="detail-subview-section">
           <app-dispositions-tab [scopedTexteId]="t.id_texte" [locked]="isLocked()" />
         </section>
+      }
+
+      <!-- ================= SOUS-VUE : TABLEAU D'ARBORESCENCE ================= -->
+      @if (store.texteDetailSection() === 'arborescence') {
+        <app-texte-arborescence
+          [texte]="t"
+          [zones]="texteZones()"
+          [dispositions]="texteDispositions()"
+        />
       }
 
       <!-- ================= SOUS-VUE : PARAMÉTRAGE / ÉDITION TEXTE ================= -->
