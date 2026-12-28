@@ -41,11 +41,13 @@ from config import settings  # noqa: E402
 
 class ReferentielTests(unittest.TestCase):
     def test_zpf_activities_loaded_from_csv(self) -> None:
-        self.assertGreaterEqual(len(ACTIVITES_ZPF), 400)
+        self.assertEqual(len(ACTIVITES_ZPF), 420)
         self.assertIn('A', ACTIVITES_BY_CODE)
         self.assertIn('A.1.1.1', ACTIVITES_BY_CODE)
         self.assertEqual(ACTIVITES_BY_CODE['A.1.1.1']['niveau'], 3)
         self.assertEqual(ACTIVITES_BY_CODE['A.1.1.1']['parent'], 'A.1.1')
+        self.assertIn('hors pratique agricole', ACTIVITES_BY_CODE['A']['definition'])
+        self.assertIn('libre évolution', ACTIVITES_BY_CODE['J.2.1']['definition'])
 
     def test_payload_contains_all_sections(self) -> None:
         payload = get_referentiel_payload()
@@ -61,6 +63,53 @@ class ReferentielTests(unittest.TestCase):
         )
         self.assertIn('REGIME', payload['nomenclatures'])
         self.assertIn('THEME', payload['nomenclatures'])
+
+        theme_codes = [t['code'] for t in payload['nomenclatures']['THEME']]
+        self.assertEqual(len(theme_codes), 28)
+        for new_theme in (
+            "Détention, port et recel d'armes à feu et munitions",
+            'Activités industrielles',
+            'Activités commerciales',
+            "Gestion de l'aire protégée",
+        ):
+            self.assertIn(new_theme, theme_codes)
+            self.assertIn(new_theme, payload['matrice_theme_zpf'])
+        for theme, zpf_codes in payload['matrice_theme_zpf'].items():
+            self.assertIn(theme, theme_codes)
+            for zc in zpf_codes:
+                self.assertIn(zc, ACTIVITES_BY_CODE, f'Code ZPF inconnu dans matrice {theme}: {zc}')
+
+        attrs = payload['attributs_transversaux']
+        attr_codes = [a['code'] for a in attrs]
+        self.assertEqual(len(attr_codes), len(set(attr_codes)), 'Codes doublons dans attributs_transversaux')
+        attrs_by_code = {a['code']: a for a in attrs}
+        for i in range(1, 9):
+            self.assertIn(f'ANI.{i}', attrs_by_code)
+            self.assertEqual(attrs_by_code[f'ANI.{i}']['attribut'], 'Animaux')
+            self.assertEqual(attrs_by_code[f'ANI.{i}']['niveau'], 1)
+        for i in range(1, 5):
+            code = f'ATCHIEN.{i}'
+            self.assertIn(code, attrs_by_code)
+            self.assertEqual(attrs_by_code[code]['attribut'], 'Animaux')
+            self.assertEqual(attrs_by_code[code]['niveau'], 2)
+            self.assertEqual(attrs_by_code[code]['parent_code'], 'ANI.8')
+            self.assertEqual(attrs_by_code[code]['parent_valeur'], 'Chien')
+        self.assertEqual(
+            attrs_by_code['ATCHIEN.4']['valeur'],
+            'Accompagnant des personnes non voyantes',
+        )
+
+        pratiques = payload['pratiques_associees']
+        prat_codes = [p['code'] for p in pratiques]
+        self.assertEqual(len(prat_codes), len(set(prat_codes)), 'Codes doublons dans pratiques_associees')
+        self.assertTrue(
+            any(p['branche'] == 'A.1' and p['attribut'] == 'Cheptel' and p['valeur'] == 'Équins' for p in pratiques)
+        )
+        self.assertEqual(
+            len(set(attr_codes) & set(prat_codes)),
+            0,
+            'Collision de code entre attributs_transversaux et pratiques_associees',
+        )
 
     def test_cicada_referentiels_catalog_and_csv_exports(self) -> None:
         refs = list_cicada_referentiels()
@@ -161,6 +210,8 @@ class LayoutAndSqlTests(unittest.TestCase):
             src / 'app' / 'shared' / 'components' / 'toast' / 'toast.component.html',
             src / 'app' / 'shared' / 'components' / 'tag-badge' / 'tag-badge.component.ts',
             src / 'app' / 'shared' / 'components' / 'tag-badge' / 'tag-badge.component.html',
+            src / 'app' / 'shared' / 'components' / 'disposition-logic' / 'portees-display.component.ts',
+            src / 'app' / 'shared' / 'components' / 'disposition-logic' / 'attributs-display.component.ts',
             src / 'app' / 'features' / 'access' / 'role-request-modal.component.ts',
             src / 'app' / 'features' / 'access' / 'role-request-modal.component.html',
             src / 'app' / 'features' / 'access' / 'texte-access-sections.component.ts',
@@ -177,6 +228,12 @@ class LayoutAndSqlTests(unittest.TestCase):
             src / 'app' / 'features' / 'textes' / 'detail' / 'texte-detail.component.html',
             src / 'app' / 'features' / 'textes' / 'detail' / 'texte-sidebar.component.ts',
             src / 'app' / 'features' / 'textes' / 'detail' / 'texte-sidebar.component.html',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-exports.component.ts',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-exports.component.html',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-settings.component.ts',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-settings.component.html',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-import-grid.component.ts',
+            src / 'app' / 'features' / 'textes' / 'detail' / 'texte-import-grid.component.html',
             src / 'app' / 'features' / 'zones' / 'zones-tab.component.ts',
             src / 'app' / 'features' / 'zones' / 'zones-tab.component.html',
             src / 'app' / 'features' / 'zones' / 'zone-modal.component.ts',
@@ -536,19 +593,77 @@ class _FakeConn:
                 'id_texte': int(params[0]),
                 'type_portee': params[1],
                 'code_portee': params[2],
-                'regime': params[3],
-                'attributs': params[4],
-                'condition_temporelle': params[5],
-                'condition_quantitative': params[6],
-                'condition_autre': params[7],
-                'article': params[8],
-                'verbatim': params[9],
-                'id_disposition_parente': params[10],
+                'portees': params[3],
+                'regime': params[4],
+                'attributs': params[5],
+                'condition_temporelle': params[6],
+                'condition_quantitative': params[7],
+                'condition_autre': params[8],
+                'article': params[9],
+                'alinea': params[10],
+                'verbatim': params[11],
+                'id_disposition_parente': params[12],
+                'id_groupe_exception': params[13] if len(params) > 13 else None,
                 'created_at': '2026-12-10T12:00:00Z',
                 'updated_at': '2026-12-10T12:00:00Z',
             }
             disps_map[new_did] = row
             return _FakeCursor([dict(row)])
+        if norm.startswith('SELECT id_texte FROM t_disposition WHERE id_disposition = %s'):
+            did = int(params[0])
+            disps_map = self.state.setdefault('dispositions', {})
+            d = disps_map.get(did)
+            return _FakeCursor([{'id_texte': d['id_texte']}] if d else [])
+        if norm.startswith('UPDATE t_disposition SET'):
+            disps_map = self.state.setdefault('dispositions', {})
+            did = int(params[-1])
+            d = disps_map.get(did)
+            if not d:
+                return _FakeCursor([])
+            d['type_portee'] = params[0]
+            d['code_portee'] = params[1]
+            d['portees'] = params[2]
+            d['regime'] = params[3]
+            d['attributs'] = params[4]
+            d['condition_temporelle'] = params[5]
+            d['condition_quantitative'] = params[6]
+            d['condition_autre'] = params[7]
+            d['article'] = params[8]
+            d['alinea'] = params[9]
+            d['verbatim'] = params[10]
+            d['id_disposition_parente'] = params[11]
+            d['updated_at'] = '2026-12-11T12:00:00Z'
+            return _FakeCursor([dict(d)])
+        if norm.startswith('DELETE FROM cor_disposition_zone WHERE id_disposition = %s'):
+            did = int(params[0])
+            self.state.setdefault('disp_zones', {}).pop(did, None)
+            return _FakeCursor([])
+        if norm.startswith('DELETE FROM t_disposition WHERE id_texte = %s'):
+            tid = int(params[0])
+            disps_map = self.state.setdefault('dispositions', {})
+            d_zones = self.state.setdefault('disp_zones', {})
+            to_del = [did for did, d in disps_map.items() if int(d['id_texte']) == tid]
+            for did in to_del:
+                disps_map.pop(did, None)
+                d_zones.pop(did, None)
+            return _FakeCursor([])
+        if norm.startswith('SELECT id_zone FROM cor_texte_zone WHERE id_texte = %s'):
+            tid = int(params[0])
+            t_zones = self.state.setdefault('texte_zones', {})
+            return _FakeCursor([{'id_zone': zid} for zid in t_zones.get(tid, [])])
+        if norm.startswith('DELETE FROM cor_texte_zone WHERE id_texte = %s'):
+            tid = int(params[0])
+            self.state.setdefault('texte_zones', {}).pop(tid, None)
+            return _FakeCursor([])
+        if norm.startswith('SELECT 1 FROM cor_texte_zone WHERE id_zone = %s LIMIT 1'):
+            zid = int(params[0])
+            t_zones = self.state.setdefault('texte_zones', {})
+            found = any(zid in zids for zids in t_zones.values())
+            return _FakeCursor([{'ok': 1}] if found else [])
+        if norm.startswith('DELETE FROM t_zone WHERE id_zone = %s'):
+            zid = int(params[0])
+            self.state.setdefault('zones', {}).pop(zid, None)
+            return _FakeCursor([])
         if norm.startswith('INSERT INTO cor_disposition_zone'):
             did, zid = int(params[0]), int(params[1])
             d_zones = self.state.setdefault('disp_zones', {})
@@ -1363,9 +1478,10 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 '/api/dispositions',
                 body={
                     'id_texte': tid_nozone,
-                    'type_portee': 'Texte',
-                    'code_portee': '',
+                    'type_portee': 'Thème',
+                    'code_portee': 'Feu',
                     'regime': 'Interdit strict',
+                    'verbatim': 'Disposition générale interdite.',
                 },
                 headers=site_ref_hdrs,
             )
@@ -1386,9 +1502,10 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 '/api/dispositions',
                 body={
                     'id_texte': tid,
-                    'type_portee': 'Texte',
-                    'code_portee': '',
+                    'type_portee': 'Thème',
+                    'code_portee': 'Feu',
                     'regime': 'Interdit strict',
+                    'verbatim': 'Interdiction générale sur la zone.',
                     'zone_ids': [zid],
                 },
                 headers=site_ref_hdrs,
@@ -1440,9 +1557,10 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 '/api/dispositions',
                 body={
                     'id_texte': tid,
-                    'type_portee': 'Texte',
-                    'code_portee': '',
+                    'type_portee': 'Qualificatif',
+                    'code_portee': 'ATFEU.1',
                     'regime': 'Interdit strict',
+                    'verbatim': 'Tentative sur texte verrouillé.',
                 },
                 headers=site_ref_hdrs,
             )
@@ -1634,7 +1752,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             patch.object(settings, 'CICADA_CORE_API_URL', ''),
             patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
         ):
-            # 1. Sélection combinée Activité + Thème transversal + Texte général (avec déduplication)
+            # 1. Sélection combinée multi-portées (Activité + Thème + Qualificatif) avec connecteurs ET/OU et déduplication
             code, res = self._req(
                 'POST',
                 '/api/dispositions',
@@ -1644,32 +1762,95 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'regime': 'Interdit strict',
                     'zone_ids': [11, 12],
                     'article': 'Art. 4',
+                    'verbatim': 'Les activités A.1 ou A.5 et le feu en milieu aquatique ou marin motorisé sont interdits.',
                     'portees': [
-                        {'type_portee': 'Activité', 'code_portee': 'A.1'},
-                        {'type_portee': 'Activité', 'code_portee': 'A.5'},
-                        {'type_portee': 'Activité', 'code_portee': 'A.1'},
-                        {'type_portee': 'Thème', 'code_portee': 'Feu'},
-                        {'type_portee': 'Texte', 'code_portee': 'ignored'},
-                        {'type_portee': 'Texte', 'code_portee': ''},
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'ET'},
+                        {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU'},
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'ET'},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET'},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'ET'},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.3', 'connecteur': 'OU'},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'ET'},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMOD.1', 'connecteur': 'ET'},
                     ],
                 },
             )
             self.assertEqual(code, 201)
-            self.assertEqual(res['count'], 4)
-            created_pairs = [(d['type_portee'], d['code_portee']) for d in res['created']]
+            self.assertEqual(res['count'], 1)
+            disp = res['created'][0]
+            self.assertEqual(disp['type_portee'], 'Activité')
+            self.assertEqual(disp['code_portee'], 'A.1')
             self.assertEqual(
-                created_pairs,
+                disp['portees'],
                 [
-                    ('Activité', 'A.1'),
-                    ('Activité', 'A.5'),
-                    ('Thème', 'Feu'),
-                    ('Texte', ''),
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU'},
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET'},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'ET'},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.3', 'connecteur': 'OU'},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMOD.1', 'connecteur': 'ET'},
                 ],
             )
-            self.assertTrue(all(d['zone_ids'] == [11, 12] for d in res['created']))
+            self.assertEqual(
+                [(a['code'], a['attribut'], a['valeur'], a['connecteur']) for a in disp['attributs']],
+                [
+                    ('ATMIL.2', 'Milieu', 'Aquatique', None),
+                    ('ATMIL.3', 'Milieu', 'Marin', 'OU'),
+                    ('ATMOD.1', 'Mode', 'Motorisé', 'ET'),
+                ],
+            )
+            self.assertEqual(disp['zone_ids'], [11, 12])
 
-            # 2. Réplication multi-parents × multi-portées (2 parents × 2 portées = 4 dispositions)
-            parent_ids = [res['created'][0]['id_disposition'], res['created'][2]['id_disposition']]
+            # 2. Modification (PUT) avec multi-portées et bascule des connecteurs ET/OU
+            code, updated = self._req(
+                'PUT',
+                f"/api/dispositions/{disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Autorisé sous conditions',
+                    'zone_ids': [11],
+                    'article': 'Art. 4 bis',
+                    'verbatim': 'Le feu et le bivouac sont autorisés sous conditions.',
+                    'portees': [
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': None},
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': 'ET'},
+                    ],
+                    'attributs': [
+                        {'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'type': 'transversal', 'connecteur': None},
+                        {'attribut': 'Cadre', 'code': 'ATCAD.3', 'valeur': 'Encadré par un professionnel', 'type': 'transversal', 'connecteur': 'OU'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['type_portee'], 'Thème')
+            self.assertEqual(updated['code_portee'], 'Feu')
+            self.assertEqual(
+                updated['portees'],
+                [
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': None},
+                    {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': 'ET'},
+                ],
+            )
+            self.assertEqual(
+                [(a['code'], a['connecteur']) for a in updated['attributs']],
+                [('ATCAD.1', None), ('ATCAD.3', 'OU')],
+            )
+
+            # 3. Réplication multi-parents (2 parents -> 2 exceptions portant chacune les multi-portées ET/OU)
+            code, parent2_res = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'type_portee': 'Thème',
+                    'code_portee': 'Navigation motorisée',
+                    'regime': 'Interdit strict',
+                    'verbatim': 'La navigation motorisée est interdite.',
+                },
+            )
+            self.assertEqual(code, 201)
+            parent_ids = [disp['id_disposition'], parent2_res['created'][0]['id_disposition']]
             code, res_exc = self._req(
                 'POST',
                 '/api/dispositions',
@@ -1677,31 +1858,197 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body={
                     'id_texte': 1,
                     'regime': 'Autorisé sous conditions',
+                    'verbatim': 'Sauf pour les activités encadrées sans déchets.',
                     'parent_ids': parent_ids,
                     'portees': [
-                        {'type_portee': 'Activité', 'code_portee': 'L.1.1'},
-                        {'type_portee': 'Thème', 'code_portee': 'Pollution / déchets'},
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.1', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Pollution / déchets', 'connecteur': 'ET'},
+                    ],
+                    'attributs': [
+                        {'attribut': 'Chien', 'code': 'ATCHIEN.1', 'valeur': 'Avec laisse', 'type': 'transversal'},
+                        {'attribut': 'Cadre', 'code': 'ATCAD.2', 'valeur': 'Autonome', 'type': 'transversal', 'connecteur': 'OU'},
                     ],
                 },
             )
             self.assertEqual(code, 201)
-            self.assertEqual(res_exc['count'], 4)
+            self.assertEqual(res_exc['count'], 2)
             self.assertEqual(
-                [(d['id_disposition_parente'], d['type_portee'], d['code_portee']) for d in res_exc['created']],
-                [
-                    (parent_ids[0], 'Activité', 'L.1.1'),
-                    (parent_ids[0], 'Thème', 'Pollution / déchets'),
-                    (parent_ids[1], 'Activité', 'L.1.1'),
-                    (parent_ids[1], 'Thème', 'Pollution / déchets'),
-                ],
+                [d['id_disposition_parente'] for d in res_exc['created']],
+                parent_ids,
+            )
+            for exc in res_exc['created']:
+                self.assertEqual(
+                    exc['portees'],
+                    [
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.1', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Pollution / déchets', 'connecteur': 'ET'},
+                    ],
+                )
+                self.assertEqual(
+                    [(a['code'], a['connecteur']) for a in exc['attributs']],
+                    [('ATCHIEN.1', None), ('ATCAD.2', 'OU')],
+                )
+            self.assertTrue(res_exc['created'][0]['id_groupe_exception'])
+            self.assertEqual(
+                res_exc['created'][0]['id_groupe_exception'],
+                res_exc['created'][1]['id_groupe_exception'],
             )
 
-            # 3. Validation : portees vide ou type_portee inconnu -> 400
+            # 3b. Exceptions multi-parents avec portées spécifiques par parent (per_parent_portees)
+            # Parent 1 (disp) : Feu ET L.1.11.4 -> on ne cible que L.1.11.4 + ATFIN.1
+            # Parent 2 (parent2) : Navigation motorisée -> reprise intégrale + ATFIN.1
+            p1_id, p2_id = parent_ids[0], parent_ids[1]
+            code, res_targeted = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé conformément au droit commun',
+                    'article': 'Article 18',
+                    'verbatim': 'Dérogation pour missions scientifiques.',
+                    'parent_ids': [p1_id, p2_id],
+                    'portees': [],
+                    'per_parent_portees': {
+                        str(p1_id): [
+                            {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': None},
+                            {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                        ],
+                        str(p2_id): [
+                            {'type_portee': 'Thème', 'code_portee': 'Navigation motorisée', 'connecteur': None},
+                            {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                        ],
+                    },
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(res_targeted['count'], 2)
+            exc_p1, exc_p2 = res_targeted['created']
+            self.assertEqual(exc_p1['id_disposition_parente'], p1_id)
+            self.assertEqual(exc_p2['id_disposition_parente'], p2_id)
+            self.assertTrue(exc_p1['id_groupe_exception'])
+            self.assertEqual(exc_p1['id_groupe_exception'], exc_p2['id_groupe_exception'])
+            self.assertEqual(
+                exc_p1['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'L.1.11.4', 'connecteur': None},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                ],
+            )
+            self.assertEqual(
+                exc_p2['portees'],
+                [
+                    {'type_portee': 'Thème', 'code_portee': 'Navigation motorisée', 'connecteur': None},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                ],
+            )
+            self.assertEqual([a['code'] for a in exc_p1['attributs']], ['ATCHIEN.1'])
+            self.assertEqual([a['code'] for a in exc_p2['attributs']], ['ATCHIEN.1'])
+
+            # 4. Validation : verbatim manquant/vide, portees vide, type_portee inconnu, ou connecteur invalide -> 400
+            code, err_no_verbatim = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
+                },
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('verbatim', err_no_verbatim['detail'].lower())
+
+            code, err_blank_verbatim = self._req(
+                'PUT',
+                f"/api/dispositions/{disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Interdit strict',
+                    'verbatim': '   ',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
+                },
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('verbatim', err_blank_verbatim['detail'].lower())
+
+            code, err_empty = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={'id_texte': 1, 'regime': 'Interdit strict', 'verbatim': 'Test', 'portees': []},
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('qualificatif', err_empty['detail'].lower())
+
+            # 4b. Disposition sans portée mais avec au moins un attribut -> 201
+            code, res_attr_only = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Réglementé',
+                    'verbatim': 'Les chiens doivent être tenus en laisse.',
+                    'type_portee': '',
+                    'code_portee': '',
+                    'portees': [],
+                    'attributs': [
+                        {'attribut': 'Chien', 'code': 'ATCHIEN.1', 'valeur': 'Tenu en laisse', 'type': 'transversal'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            attr_disp = res_attr_only['created'][0]
+            self.assertEqual(attr_disp['type_portee'], '')
+            self.assertEqual(attr_disp['code_portee'], '')
+            self.assertEqual(attr_disp['portees'], [])
+            self.assertEqual(len(attr_disp['attributs']), 1)
+            self.assertEqual(attr_disp['attributs'][0]['code'], 'ATCHIEN.1')
+
+            # Mise à jour vers portée vide + attributs vides -> 400
+            code, _ = self._req(
+                'PUT',
+                f"/api/dispositions/{attr_disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Réglementé',
+                    'verbatim': 'Les chiens doivent être tenus en laisse.',
+                    'portees': [],
+                    'attributs': [],
+                },
+            )
+            self.assertEqual(code, 400)
+
+            # Mise à jour sans portée avec un autre attribut -> 200
+            code, updated_attr_only = self._req(
+                'PUT',
+                f"/api/dispositions/{attr_disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Réglementé',
+                    'verbatim': 'Dispositif réservé au cadre professionnel.',
+                    'portees': [],
+                    'attributs': [
+                        {'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'type': 'transversal'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated_attr_only['type_portee'], '')
+            self.assertEqual(updated_attr_only['portees'], [])
+            self.assertEqual(updated_attr_only['attributs'][0]['code'], 'ATCAD.1')
+
             code, _ = self._req(
                 'POST',
                 '/api/dispositions',
                 headers=admin_hdrs,
-                body={'id_texte': 1, 'regime': 'Interdit strict', 'portees': []},
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'verbatim': 'Test',
+                    'portees': [{'type_portee': 'Inconnu', 'code_portee': 'X'}],
+                },
             )
             self.assertEqual(code, 400)
 
@@ -1712,13 +2059,34 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body={
                     'id_texte': 1,
                     'regime': 'Interdit strict',
-                    'portees': [{'type_portee': 'Inconnu', 'code_portee': 'X'}],
+                    'verbatim': 'Test',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1'},
+                        {'type_portee': 'Activité', 'code_portee': 'A.2', 'connecteur': 'XOR'},
+                    ],
                 },
             )
             self.assertEqual(code, 400)
 
-            # 4. Rétrocompatibilité format historique (Texte avec codes_portee=[''] et Activité multi-codes)
-            code, res_texte = self._req(
+            code, _ = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'verbatim': 'Test',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
+                    'attributs': [
+                        {'attribut': 'Feu', 'code': 'ATFEU.1', 'valeur': 'Avec'},
+                        {'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'connecteur': 'NI'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 400)
+
+            # 5. Suppression de « Texte général » (rejeté -> 400) et support Qualificatif seul + format historique Activité multi-codes
+            code, err_texte = self._req(
                 'POST',
                 '/api/dispositions',
                 headers=admin_hdrs,
@@ -1728,12 +2096,42 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'code_portee': '',
                     'codes_portee': [''],
                     'regime': 'Réglementé',
+                    'verbatim': 'Disposition générale réglementée.',
+                },
+            )
+            self.assertEqual(code, 400)
+            self.assertIn('invalide', err_texte['detail'].lower())
+
+            code, res_qualif = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Réglementé',
+                    'verbatim': 'Chiens tenus en laisse ou absents uniquement.',
+                    'portees': [
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': None},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.3', 'connecteur': 'OU'},
+                    ],
                 },
             )
             self.assertEqual(code, 201)
-            self.assertEqual(res_texte['count'], 1)
-            self.assertEqual(res_texte['created'][0]['type_portee'], 'Texte')
-            self.assertEqual(res_texte['created'][0]['code_portee'], '')
+            self.assertEqual(res_qualif['count'], 1)
+            q_disp = res_qualif['created'][0]
+            self.assertEqual(q_disp['type_portee'], 'Qualificatif')
+            self.assertEqual(q_disp['code_portee'], 'ATCHIEN.1')
+            self.assertEqual(
+                q_disp['portees'],
+                [
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': None},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.3', 'connecteur': 'OU'},
+                ],
+            )
+            self.assertEqual(
+                [(a['code'], a['attribut'], a['connecteur']) for a in q_disp['attributs']],
+                [('ATCHIEN.1', 'Animaux — Chien', None), ('ATCHIEN.3', 'Animaux — Chien', 'OU')],
+            )
 
             code, res_legacy = self._req(
                 'POST',
@@ -1745,13 +2143,17 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                     'code_portee': 'A.1',
                     'codes_portee': ['A.1', 'A.2'],
                     'regime': 'Interdit strict',
+                    'verbatim': 'Les activités A.1 et A.2 sont interdites.',
                 },
             )
             self.assertEqual(code, 201)
-            self.assertEqual(res_legacy['count'], 2)
+            self.assertEqual(res_legacy['count'], 1)
             self.assertEqual(
-                [(d['type_portee'], d['code_portee']) for d in res_legacy['created']],
-                [('Activité', 'A.1'), ('Activité', 'A.2')],
+                res_legacy['created'][0]['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None},
+                    {'type_portee': 'Activité', 'code_portee': 'A.2', 'connecteur': 'OU'},
+                ],
             )
 
     def test_zone_scoped_exports_all_formats(self) -> None:
@@ -1809,8 +2211,15 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 headers=admin_hdrs,
                 body={
                     'id_texte': 1,
-                    'type_portee': 'Activité',
-                    'code_portee': 'A.1',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET'},
+                    ],
+                    'attributs': [
+                        {'attribut': 'Milieu', 'code': 'ATMIL.2', 'valeur': 'Aquatique', 'type': 'transversal', 'connecteur': None},
+                        {'attribut': 'Milieu', 'code': 'ATMIL.3', 'valeur': 'Marin', 'type': 'transversal', 'connecteur': 'OU'},
+                        {'attribut': 'Mode', 'code': 'ATMOD.1', 'valeur': 'Motorisé', 'type': 'transversal', 'connecteur': 'ET'},
+                    ],
                     'regime': 'Interdit strict',
                     'article': 'Art. 4',
                     'verbatim': 'Interdiction stricte en cœur nord',
@@ -1864,10 +2273,13 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertIn('Zone Cœur Nord', csv_txt)
             self.assertNotIn('Zone Tampon Sud', csv_txt)
 
-            # 4. CSV des dispositions filtré sur z2 (aucune disposition) vs z1 (1 disposition)
+            # 4. CSV des dispositions filtré sur z2 (aucune disposition) vs z1 (1 disposition avec connecteurs ET/OU)
             status, _, _, raw_z1_csv = _raw_get(f'/api/export/csv?id_texte=1&id_zone={z1_id}')
             self.assertEqual(status, 200)
-            self.assertIn('Interdiction stricte en cœur nord', raw_z1_csv.decode('utf-8-sig'))
+            z1_csv_txt = raw_z1_csv.decode('utf-8-sig')
+            self.assertIn('Interdiction stricte en cœur nord', z1_csv_txt)
+            self.assertIn('A.1 ET Feu', z1_csv_txt)
+            self.assertIn('Milieu: Aquatique (ATMIL.2) OU Milieu: Marin (ATMIL.3) ET Mode: Motorisé (ATMOD.1)', z1_csv_txt)
             status, _, _, raw_z2_csv = _raw_get(f'/api/export/csv?id_texte=1&id_zone={z2_id}')
             self.assertEqual(status, 200)
             self.assertNotIn('Interdiction stricte en cœur nord', raw_z2_csv.decode('utf-8-sig'))
@@ -1888,13 +2300,763 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 doc_xml = zf.read('word/document.xml').decode('utf-8')
             self.assertIn('Zone Cœur Nord', doc_xml)
             self.assertIn('Interdiction stricte en cœur nord', doc_xml)
+            self.assertIn('ET Feu', doc_xml)
+            self.assertIn('Milieu : Aquatique OU Milieu : Marin ET Mode : Motorisé', doc_xml)
             self.assertNotIn('Zone Tampon Sud', doc_xml)
 
             # 6. JSON standard ZPF filtré sur z1
             code, exported = self._req('GET', f'/api/export/json?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
             self.assertEqual(code, 200)
+            self.assertEqual(
+                set(exported['tables'].keys()),
+                {'1_Texte', '2_Zone', '3_Cor_Zone_Texte', '4_Dispositions', '5_Cor_Zone_Disposition'},
+            )
             self.assertEqual([z['id_zone'] for z in exported['tables']['2_Zone']], [z1_id])
-            self.assertEqual(len(exported['tables']['4_Disposition']), 1)
+            self.assertEqual(len(exported['tables']['4_Dispositions']), 1)
+            self.assertEqual(len(exported['tables']['4_Dispositions'][0]['portees']), 2)
+            self.assertEqual(exported['tables']['4_Dispositions'][0]['portees'][1]['connecteur'], 'ET')
+            self.assertEqual(
+                [a['connecteur'] for a in exported['tables']['4_Dispositions'][0]['attributs']],
+                [None, 'OU', 'ET'],
+            )
+
+    def test_dispositions_portees_parentheses_validation_and_exports(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '42',
+            'X-Cicada-User-Name': 'Lecteur Simple',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            code, z1 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Parenthèses',
+                    'description': 'Test parenthèses',
+                    'geom': json.dumps({
+                        'type': 'Polygon',
+                        'coordinates': [[[4.5, 43.5], [4.6, 43.5], [4.6, 43.6], [4.5, 43.6], [4.5, 43.5]]],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z1_id = int(z1['id_zone'])
+
+            # 1. Création avec parenthèses imbriquées : ((A.1 OU A.5) ET Feu) OU ATMIL.2
+            code, res = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'zone_ids': [z1_id],
+                    'article': 'Art. 9',
+                    'verbatim': 'Expression parenthésée de test.',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None, 'open_parens': 2},
+                        {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU', 'close_parens': 1},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'close_parens': 1},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'OU', 'open_parens': 0, 'close_parens': 0},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            disp = res['created'][0]
+            self.assertEqual(
+                disp['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': None, 'open_parens': 2},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'OU', 'close_parens': 1},
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'close_parens': 1},
+                    {'type_portee': 'Qualificatif', 'code_portee': 'ATMIL.2', 'connecteur': 'OU'},
+                ],
+            )
+
+            # 2. Réorganisation des portées, connecteurs et déplacement des parenthèses via PUT : A.5 ET (Feu OU A.1)
+            code, updated = self._req(
+                'PUT',
+                f"/api/dispositions/{disp['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Interdit strict',
+                    'zone_ids': [z1_id],
+                    'article': 'Art. 9',
+                    'verbatim': 'Expression réorganisée.',
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'open_parens': 1},
+                        {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'OU', 'close_parens': 1},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['type_portee'], 'Activité')
+            self.assertEqual(updated['code_portee'], 'A.5')
+            self.assertEqual(
+                updated['portees'],
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': None},
+                    {'type_portee': 'Thème', 'code_portee': 'Feu', 'connecteur': 'ET', 'open_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'connecteur': 'OU', 'close_parens': 1},
+                ],
+            )
+
+            # 3. Exports CSV, JSON, GeoJSON et DOCX avec parenthèses
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/csv?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            csv_txt = resp.read().decode('utf-8-sig')
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn('A.5 ET (Feu OU A.1)', csv_txt)
+
+            code, geojson = self._req('GET', f'/api/export/geojson?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            geo_disp = geojson['features'][0]['properties']['dispositions'][0]
+            self.assertEqual(geo_disp['portees'][1]['open_parens'], 1)
+            self.assertEqual(geo_disp['portees'][2]['close_parens'], 1)
+            self.assertIn('ET (Feu OU ', geo_disp['libelle_portee'])
+            self.assertTrue(geo_disp['libelle_portee'].endswith(')'))
+
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/docx?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            docx_raw = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            with zipfile.ZipFile(io.BytesIO(docx_raw), 'r') as zf:
+                doc_xml = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('ET (Feu OU ', doc_xml)
+
+            # 4. Rejets 400 : parenthèses non équilibrées ou invalides
+            invalid_cases = [
+                # Parenthèse ouvrante non refermée
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'ET'},
+                ],
+                # Parenthèse fermante avant ouvrante
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'close_parens': 1},
+                    {'type_portee': 'Activité', 'code_portee': 'A.5', 'connecteur': 'ET', 'open_parens': 1},
+                ],
+                # Valeur négative
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': -1},
+                ],
+                # Valeur booléenne
+                [
+                    {'type_portee': 'Activité', 'code_portee': 'A.1', 'open_parens': True},
+                ],
+            ]
+            for bad_portees in invalid_cases:
+                code, err = self._req(
+                    'POST',
+                    '/api/dispositions',
+                    headers=admin_hdrs,
+                    body={
+                        'id_texte': 1,
+                        'regime': 'Interdit strict',
+                        'verbatim': 'Test invalide',
+                        'portees': bad_portees,
+                    },
+                )
+                self.assertEqual(code, 400, f'Attendu 400 pour {bad_portees}, reçu {code}: {err}')
+                self.assertIn('parenth', err['detail'].lower())
+
+    def test_dispositions_article_and_alinea_crud_and_exports(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '42',
+            'X-Cicada-User-Name': 'Lecteur Simple',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            code, z1 = self._req(
+                'POST',
+                '/api/zones',
+                headers=admin_hdrs,
+                body={
+                    'nom_zone': 'Zone Articles',
+                    'description': 'Test article et alinéa',
+                    'geom': json.dumps({
+                        'type': 'Polygon',
+                        'coordinates': [[[4.5, 43.5], [4.6, 43.5], [4.6, 43.6], [4.5, 43.6], [4.5, 43.5]]],
+                    }),
+                    'texte_ids': [1],
+                },
+            )
+            self.assertEqual(code, 201)
+            z1_id = int(z1['id_zone'])
+
+            # 1. Création de deux dispositions partageant le même article et alinéa, plus une troisième sur un autre article/alinéa
+            code, r1 = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'zone_ids': [z1_id],
+                    'article': 'Article 1',
+                    'alinea': 'Alinéa 1',
+                    'verbatim': 'Première règle de l’article 1 alinéa 1.',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.1'}],
+                },
+            )
+            self.assertEqual(code, 201)
+            d1 = r1['created'][0]
+            self.assertEqual(d1['article'], 'Article 1')
+            self.assertEqual(d1['alinea'], 'Alinéa 1')
+
+            code, r2 = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé sous conditions',
+                    'zone_ids': [z1_id],
+                    'article': 'Article 1',
+                    'alinea': 'Alinéa 1',
+                    'verbatim': 'Seconde règle sur le même article et le même alinéa.',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.5'}],
+                },
+            )
+            self.assertEqual(code, 201)
+            d2 = r2['created'][0]
+            self.assertEqual(d2['article'], 'Article 1')
+            self.assertEqual(d2['alinea'], 'Alinéa 1')
+
+            # 2. Modification vers un autre article / alinéa numérique court
+            code, updated = self._req(
+                'PUT',
+                f"/api/dispositions/{d2['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Autorisé sous conditions',
+                    'zone_ids': [z1_id],
+                    'article': '2',
+                    'alinea': '2',
+                    'verbatim': 'Seconde règle déplacée sur article 2 alinéa 2.',
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'A.5'}],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated['article'], '2')
+            self.assertEqual(updated['alinea'], '2')
+
+            # 3. Exports CSV, JSON, GeoJSON, KML et DOCX
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/csv?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            csv_txt = resp.read().decode('utf-8-sig')
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn(';ARTICLE;ALINEA;', csv_txt)
+            self.assertIn(';Article 1;Alinéa 1;', csv_txt)
+            self.assertIn(';2;2;', csv_txt)
+
+            code, export_json = self._req('GET', '/api/export/json?id_texte=1', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            exported_disps = export_json['tables']['4_Dispositions']
+            self.assertEqual(
+                [(d['article'], d['alinea']) for d in exported_disps],
+                [('Article 1', 'Alinéa 1'), ('2', '2')],
+            )
+
+            code, geojson = self._req('GET', f'/api/export/geojson?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            geo_disps = geojson['features'][0]['properties']['dispositions']
+            self.assertEqual(
+                [(d['article'], d['alinea']) for d in geo_disps],
+                [('Article 1', 'Alinéa 1'), ('2', '2')],
+            )
+
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/kml?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            kml_txt = resp.read().decode('utf-8')
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            self.assertIn('Article 1, Alinéa 1', kml_txt)
+            self.assertIn('Article 2, Alinéa 2', kml_txt)
+
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request('GET', f'/api/export/docx?id_texte=1&id_zone={z1_id}', headers=viewer_hdrs)
+            resp = conn.getresponse()
+            docx_raw = resp.read()
+            conn.close()
+            self.assertEqual(resp.status, 200)
+            with zipfile.ZipFile(io.BytesIO(docx_raw), 'r') as zf:
+                doc_xml = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('Article / Alinéa', doc_xml)
+            self.assertIn('Article 1', doc_xml)
+            self.assertIn('Alinéa 1', doc_xml)
+            self.assertIn('Article 2', doc_xml)
+            self.assertIn('Alinéa 2', doc_xml)
+
+    def test_raw_xlsx_export_and_reimport_roundtrip(self) -> None:
+        from apps.zonages import xlsx_io
+
+        state = _sample_state()
+        state['texte_zones'] = {1: [], 2: []}
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '20',
+            'X-Cicada-User-Name': 'Lecteur',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+
+        def _raw_req(
+            method: str,
+            path: str,
+            headers: dict[str, str],
+            body: bytes | None = None,
+        ) -> tuple[int, str, str, bytes]:
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            ctype = resp.getheader('Content-Type') or ''
+            cdisp = resp.getheader('Content-Disposition') or ''
+            conn.close()
+            return resp.status, ctype, cdisp, raw
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(state)),
+        ):
+            # 1. Créer 2 zones + 1 règle + 1 exception sur texte 1
+            poly = {
+                'type': 'Polygon',
+                'coordinates': [[[4.52, 43.51], [4.56, 43.51], [4.56, 43.54], [4.52, 43.51]]],
+            }
+            c, z1 = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone Cœur',
+                'description': 'Secteur protégé',
+                'geom': json.dumps(poly),
+                'texte_ids': [1],
+            })
+            self.assertEqual(c, 201)
+            c, z2 = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone Tampon',
+                'description': 'Zone périphérique',
+                'geom': '',
+                'texte_ids': [1],
+            })
+            self.assertEqual(c, 201)
+
+            c, d_root = self._req('POST', '/api/dispositions', headers=admin_hdrs, body={
+                'id_texte': 1,
+                'portees': [
+                    {'type_portee': 'Activité', 'code_portee': 'L.1.11.1', 'connecteur': None},
+                    {'type_portee': 'Activité', 'code_portee': 'L.1.11.2', 'connecteur': 'OU'},
+                ],
+                'regime': 'Interdit strict',
+                'attributs': [{'attribut': 'Feu', 'code': 'ATFEU.1', 'valeur': 'Avec', 'type': 'transversal', 'connecteur': None}],
+                'zone_ids': [z1['id_zone'], z2['id_zone']],
+                'article': 'Art. 3',
+                'alinea': 'Al. 1',
+                'condition_temporelle': "Toute l'année",
+                'verbatim': 'Le bivouac et le camping sont strictement interdits.',
+            })
+            self.assertEqual(c, 201)
+            root_id = d_root['created'][0]['id_disposition']
+
+            c, d_exc = self._req('POST', '/api/dispositions', headers=admin_hdrs, body={
+                'id_texte': 1,
+                'portees': [{'type_portee': 'Activité', 'code_portee': 'L.1.11.1', 'connecteur': None}],
+                'regime': 'Autorisé sous conditions',
+                'attributs': [{'attribut': 'Cadre', 'code': 'ATCAD.1', 'valeur': 'Professionnel', 'type': 'transversal', 'connecteur': None}],
+                'zone_ids': [z1['id_zone']],
+                'article': 'Art. 3',
+                'alinea': 'Al. 2',
+                'id_disposition_parente': root_id,
+                'verbatim': 'Par dérogation, le bivouac scientifique peut être autorisé.',
+            })
+            self.assertEqual(c, 201)
+
+            # 2. Export données brutes Excel (.xlsx)
+            status, ctype, cdisp, xlsx_raw = _raw_req('GET', '/api/export/xlsx?id_texte=1', viewer_hdrs)
+            self.assertEqual(status, 200)
+            self.assertIn('spreadsheetml.sheet', ctype)
+            self.assertIn('zonage_texte_1_donnees_brutes.xlsx', cdisp)
+
+            sheets = dict(xlsx_io.read_xlsx_sheets(xlsx_raw))
+            self.assertEqual(
+                list(sheets.keys()),
+                ['Lisez-moi', 'Textes', 'Zones', 'Dispositions', 'Listes'],
+            )
+            self.assertEqual(len(sheets['Textes']), 2)
+            self.assertEqual(len(sheets['Zones']), 3)  # header + 2 zones
+            self.assertEqual(len(sheets['Dispositions']), 3)  # header + 2 disps
+
+            # 3. Réimporter ce classeur Excel sur texte 2 SANS zones -> erreur claire (ne crée pas de zones)
+            status, _, _, missing_z_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=export.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 200)
+            missing_report = json.loads(missing_z_raw.decode('utf-8'))
+            self.assertFalse(missing_report['can_import'])
+            self.assertTrue(any(i['column'] == 'zones' for i in missing_report['issues']))
+
+            # Créer d'abord les zones (avec polygones) sur le texte 2 via l'onglet Zones géographiques
+            c, z2_a = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone Cœur',
+                'description': 'Polygone importé dans Zones géographiques',
+                'geom': json.dumps(poly),
+                'texte_ids': [2],
+            })
+            self.assertEqual(c, 201)
+            c, z2_b = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone Tampon',
+                'description': 'Polygone tampon',
+                'geom': json.dumps(poly),
+                'texte_ids': [2],
+            })
+            self.assertEqual(c, 201)
+            zones_before = {z2_a['id_zone'], z2_b['id_zone']}
+
+            # Réimporter le classeur Excel dans le texte 2 (les dispositions sont créées, AUCUNE zone créée)
+            status, _, _, val_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=export.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 200)
+            report = json.loads(val_raw.decode('utf-8'))
+            self.assertTrue(report['can_import'], report)
+            self.assertEqual(report['detected_format'], 'xlsx')
+            self.assertEqual(report['summary'], {'dispositions': 2, 'exceptions': 1})
+
+            status, _, _, exec_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/execute?filename=export.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 201)
+            exec_res = json.loads(exec_raw.decode('utf-8'))
+            self.assertEqual(exec_res['summary'], {'dispositions': 2, 'exceptions': 1})
+
+            # Vérifier que les zones du texte 2 n'ont pas été dupliquées ni modifiées
+            c, z_t2 = self._req('GET', '/api/zones?id_texte=2', headers=viewer_hdrs)
+            self.assertEqual(c, 200)
+            self.assertEqual({z['id_zone'] for z in z_t2['items']}, zones_before)
+            c, d_t2 = self._req('GET', '/api/dispositions?id_texte=2', headers=viewer_hdrs)
+            self.assertEqual(c, 200)
+            self.assertEqual(len(d_t2['items']), 2)
+            imported_exc = [d for d in d_t2['items'] if d['id_disposition_parente'] is not None]
+            self.assertEqual(len(imported_exc), 1)
+            self.assertEqual(imported_exc[0]['regime'], 'Autorisé sous conditions')
+            self.assertEqual(imported_exc[0]['zone_ids'], [z2_a['id_zone']])
+
+            # 4. Mode `create` refusé sur texte 2 désormais doté de dispositions ; mode `replace` remplace
+            #    uniquement les dispositions sans jamais supprimer ni recréer les zones
+            status, _, _, err_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=export.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 200)
+            self.assertFalse(json.loads(err_raw.decode('utf-8'))['can_import'])
+
+            status, _, _, rep_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/execute?filename=export.xlsx&mode=replace',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xlsx_raw,
+            )
+            self.assertEqual(status, 201)
+            c, z_t2_after = self._req('GET', '/api/zones?id_texte=2', headers=viewer_hdrs)
+            self.assertEqual({z['id_zone'] for z in z_t2_after['items']}, zones_before)
+            c, d_t2_after = self._req('GET', '/api/dispositions?id_texte=2', headers=viewer_hdrs)
+            self.assertEqual(len(d_t2_after['items']), 2)
+
+    def test_import_xls_csv_templates_grid_and_security(self) -> None:
+        import struct
+
+        state = _sample_state()
+        state['texte_zones'] = {1: [], 2: []}
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Name': 'Admin',
+            'X-Cicada-Role-Level': 'super_admin',
+        }
+        viewer_hdrs = {
+            'X-Cicada-User-Id': '20',
+            'X-Cicada-User-Name': 'Lecteur',
+            'X-Cicada-Role-Level': 'utilisateur',
+        }
+
+        def _raw_req(
+            method: str,
+            path: str,
+            headers: dict[str, str],
+            body: bytes | None = None,
+        ) -> tuple[int, str, str, bytes]:
+            conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            ctype = resp.getheader('Content-Type') or ''
+            cdisp = resp.getheader('Content-Disposition') or ''
+            conn.close()
+            return resp.status, ctype, cdisp, raw
+
+        def _make_minimal_biff8_xls() -> bytes:
+            """Construit un véritable fichier binaire OLE2 + BIFF8 (.xls) avec 1 onglet Dispositions."""
+            def _rec(rid: int, payload: bytes) -> bytes:
+                return struct.pack('<HH', rid, len(payload)) + payload
+
+            def _biff_label(r: int, c: int, txt: str) -> bytes:
+                enc = txt.encode('utf-16-le')
+                return _rec(0x0204, struct.pack('<HHHHB', r, c, 0, len(txt), 1) + enc)
+
+            sheet_stream = b''.join([
+                _rec(0x0809, struct.pack('<HHHHHHHH', 0x0600, 0x0010, 0, 0, 0, 0, 0, 0)),
+                _biff_label(0, 0, 'Code'),
+                _biff_label(0, 1, 'Type de portée'),
+                _biff_label(0, 2, 'Code(s) portée'),
+                _biff_label(0, 3, 'Régime'),
+                _biff_label(0, 4, 'Verbatim'),
+                _biff_label(1, 0, 'D1'),
+                _biff_label(1, 1, 'Thème'),
+                _biff_label(1, 2, 'Feu'),
+                _biff_label(1, 3, 'Interdit strict'),
+                _biff_label(1, 4, 'Tout feu est interdit (import BIFF8 .xls).'),
+                _rec(0x000A, b''),
+            ])
+
+            bof_global = _rec(0x0809, struct.pack('<HHHHHHHH', 0x0600, 0x0005, 0, 0, 0, 0, 0, 0))
+            name_bytes = 'Dispositions'.encode('latin-1')
+            # Placeholder BOUNDSHEET pour calculer l'offset exact
+            bs_len = 4 + 4 + 1 + 1 + 1 + 1 + len(name_bytes)
+            eof_global = _rec(0x000A, b'')
+            sheet_off = len(bof_global) + bs_len + len(eof_global)
+            boundsheet = _rec(
+                0x0085,
+                struct.pack('<IBBBB', sheet_off, 0, 0, len(name_bytes), 0) + name_bytes,
+            )
+            wb_stream = bof_global + boundsheet + eof_global + sheet_stream
+            # Compléter au-delà du mini-stream cutoff (4096 octets) pour un secteur FAT simple
+            wb_padded = wb_stream.ljust(4096, b'\x00')
+            wb_sectors = len(wb_padded) // 512  # 8 secteurs : 2..9
+
+            # Secteur 0 = FAT, Secteur 1 = Directory, Secteurs 2..9 = Workbook
+            fat_entries = [-1] * 128
+            fat_entries[0] = -3  # FATSECT
+            fat_entries[1] = -2  # ENDOFCHAIN (Directory)
+            for s in range(2, 2 + wb_sectors - 1):
+                fat_entries[s] = s + 1
+            fat_entries[2 + wb_sectors - 1] = -2
+            fat_sector = struct.pack('<128i', *fat_entries)
+
+            def _dir_entry(name: str, obj_type: int, start_sec: int, size: int, child: int = -1) -> bytes:
+                raw_name = (name + '\x00').encode('utf-16-le')
+                buf = bytearray(128)
+                buf[:len(raw_name)] = raw_name
+                struct.pack_into('<H', buf, 64, len(raw_name))
+                buf[66] = obj_type
+                buf[67] = 1  # black
+                struct.pack_into('<iii', buf, 68, -1, -1, child)
+                struct.pack_into('<iI', buf, 116, start_sec, size)
+                return bytes(buf)
+
+            dir_sector = (
+                _dir_entry('Root Entry', 5, -2, 0, child=1)
+                + _dir_entry('Workbook', 2, 2, len(wb_stream))
+                + b'\x00' * 256
+            )
+
+            header = bytearray(512)
+            header[:8] = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
+            struct.pack_into('<HH', header, 24, 0x003E, 0x0003)
+            struct.pack_into('<HHH', header, 28, 0xFFFE, 9, 6)
+            struct.pack_into('<Ii', header, 44, 1, 1)  # 1 FAT sector, dir starts at sec 1
+            struct.pack_into('<Iii', header, 56, 4096, -2, 0)
+            struct.pack_into('<iI', header, 68, -2, 0)
+            # DIFAT[0] = sector 0, rest = FREESECT (-1)
+            struct.pack_into('<i', header, 76, 0)
+            for i in range(1, 109):
+                struct.pack_into('<i', header, 76 + i * 4, -1)
+
+            return bytes(header) + fat_sector + dir_sector + wb_padded
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(state)),
+        ):
+            # 1. Schéma, modèles (.xlsx & .csv) et exemple (uniquement dispositions, sans création de zones)
+            code, schema = self._req('GET', '/api/import/schema', headers=viewer_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual([s['key'] for s in schema['sheets']], ['dispositions'])
+
+            # Créer une zone existante sur le texte 1 (avec polygone)
+            c, z_existing = self._req('POST', '/api/zones', headers=admin_hdrs, body={
+                'nom_zone': 'Zone de quiétude — Cœur nord',
+                'description': 'Zone existante avec polygone',
+                'geom': json.dumps({
+                    'type': 'Polygon',
+                    'coordinates': [[[4.52, 43.51], [4.56, 43.51], [4.56, 43.54], [4.52, 43.51]]],
+                }),
+                'texte_ids': [1],
+            })
+            self.assertEqual(c, 201)
+
+            st, ct, cd, tpl_xlsx = _raw_req('GET', '/api/import/template?format=xlsx&id_texte=1', viewer_hdrs)
+            self.assertEqual(st, 200)
+            self.assertIn('spreadsheetml.sheet', ct)
+            self.assertIn('modele_import_dispositions.xlsx', cd)
+            self.assertTrue(tpl_xlsx.startswith(b'PK\x03\x04'))
+
+            st, ct, cd, tpl_csv = _raw_req('GET', '/api/import/template?format=csv', viewer_hdrs)
+            self.assertEqual(st, 200)
+            self.assertIn('text/csv', ct)
+            self.assertIn('(exemple) D1', tpl_csv.decode('utf-8-sig'))
+
+            st, _, cd, ex_xlsx = _raw_req('GET', '/api/import/example', viewer_hdrs)
+            self.assertEqual(st, 200)
+            self.assertIn('exemple_zonages_reglementaires.xlsx', cd)
+
+            # Un CSV contenant uniquement des zones doit être refusé (l'import ne crée pas de zones)
+            zones_only_csv = 'Code;Nom de la zone;Description\nZ1;Zone sans polygone;Test\n'.encode('utf-8')
+            st, _, _, z_err_raw = _raw_req(
+                'POST',
+                '/api/textes/1/import/validate?filename=zones.csv&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=zones_only_csv,
+            )
+            self.assertEqual(st, 400)
+            self.assertIn('Zones géographiques', json.loads(z_err_raw.decode('utf-8'))['detail'])
+
+            # 2. Import de l'exemple complet dans le texte 1 (ne crée aucune zone)
+            st, _, _, ex_res = _raw_req(
+                'POST',
+                '/api/textes/1/import/execute?filename=exemple.xlsx&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=ex_xlsx,
+            )
+            self.assertEqual(st, 201)
+            self.assertEqual(json.loads(ex_res.decode('utf-8'))['summary'], {'dispositions': 4, 'exceptions': 1})
+            c, z_t1 = self._req('GET', '/api/zones?id_texte=1', headers=viewer_hdrs)
+            self.assertEqual([z['id_zone'] for z in z_t1['items']], [z_existing['id_zone']])
+
+            # 3. Import d'un CSV en mode `add` référençant la zone existante par son nom
+            csv_bytes = (
+                '\ufeffCode;Article;Type de portée;Code(s) portée;Régime;Zones;Verbatim\n'
+                'D10;Art. 12;Activité;L.1.11.1;Interdit strict;Zone de quiétude — Cœur nord;Bivouac interdit (CSV).\n'
+            ).encode('utf-8')
+            st, _, _, csv_res = _raw_req(
+                'POST',
+                '/api/textes/1/import/execute?filename=ajout.csv&mode=add',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=csv_bytes,
+            )
+            self.assertEqual(st, 201)
+            csv_payload = json.loads(csv_res.decode('utf-8'))
+            self.assertEqual(csv_payload['detected_format'], 'csv')
+            self.assertEqual(csv_payload['summary'], {'dispositions': 1, 'exceptions': 0})
+
+            # 4. Import d'un vrai fichier binaire BIFF8 (.xls) sur le texte 2
+            xls_raw = _make_minimal_biff8_xls()
+            st, _, _, xls_res = _raw_req(
+                'POST',
+                '/api/textes/2/import/execute?filename=regles.xls&mode=create',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=xls_raw,
+            )
+            self.assertEqual(st, 201)
+            xls_payload = json.loads(xls_res.decode('utf-8'))
+            self.assertEqual(xls_payload['detected_format'], 'xls')
+            self.assertEqual(xls_payload['summary'], {'dispositions': 1, 'exceptions': 0})
+
+            # 5. Import d'un CSV avec erreurs -> dry-run échoue -> correction via validate-data & execute-data
+            bad_csv = (
+                'Code;Type de portée;Code(s) portée;Régime;Verbatim\n'
+                'D20;Activité;CODE_INCONNU;RegimeBidon;\n'
+            ).encode('utf-8')
+            st, _, _, bad_val_raw = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=bad.csv&mode=add',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=bad_csv,
+            )
+            self.assertEqual(st, 200)
+            bad_report = json.loads(bad_val_raw.decode('utf-8'))
+            self.assertFalse(bad_report['can_import'])
+            self.assertGreaterEqual(bad_report['n_errors'], 3)
+
+            fixed_data = bad_report['data']
+            fixed_data['dispositions'][0]['code_portee'] = 'L.1.11.1'
+            fixed_data['dispositions'][0]['regime'] = 'Réglementé'
+            fixed_data['dispositions'][0]['verbatim'] = 'Corrigé dans la grille interactive.'
+
+            c, ok_val = self._req(
+                'POST',
+                '/api/textes/2/import/validate-data',
+                headers=admin_hdrs,
+                body={'data': fixed_data, 'mode': 'add'},
+            )
+            self.assertEqual(c, 200)
+            self.assertTrue(ok_val['can_import'], ok_val)
+
+            c, ok_exec = self._req(
+                'POST',
+                '/api/textes/2/import/execute-data',
+                headers=admin_hdrs,
+                body={'data': fixed_data, 'mode': 'add'},
+            )
+            self.assertEqual(c, 201)
+            self.assertEqual(ok_exec['summary']['dispositions'], 1)
+
+            # 6. Sécurité : lecteur -> 403 ; texte validé/verrouillé -> 409
+            st, _, _, _ = _raw_req(
+                'POST',
+                '/api/textes/2/import/validate?filename=ajout.csv&mode=add',
+                {**viewer_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=csv_bytes,
+            )
+            self.assertEqual(st, 403)
+
+            c, _ = self._req('POST', '/api/textes/1/validate', headers=admin_hdrs, body={})
+            self.assertEqual(c, 200)
+            st, _, _, _ = _raw_req(
+                'POST',
+                '/api/textes/1/import/validate?filename=ajout.csv&mode=add',
+                {**admin_hdrs, 'Content-Type': 'application/octet-stream'},
+                body=csv_bytes,
+            )
+            self.assertEqual(st, 409)
 
 
 if __name__ == '__main__':

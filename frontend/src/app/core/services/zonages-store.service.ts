@@ -6,11 +6,15 @@ import {
   CicadaPlan,
   CicadaSite,
   Disposition,
+  DispositionAttribut,
+  DispositionPorteeSelection,
   IntegrationStatusFilter,
+  LogicalConnector,
   ModuleAccess,
   ModuleContext,
   ModuleViewMode,
   PendingRoleRequestItem,
+  QualificatifRef,
   ReferentielPayload,
   RequestableOrganismeItem,
   RequestableSiteItem,
@@ -24,6 +28,7 @@ import {
 import { ApiService } from './api.service';
 import { UiService } from './ui.service';
 import { getCicadaHostOrigin, setCicadaHostOrigin } from '../utils/cicada-host';
+import { normalizeParenCount } from '../../shared/portees-logic';
 
 export const ZONE_COLORS = ['#025359', '#B74D5D', '#04854B', '#C97B2B', '#4E6B8A', '#8A4F7D'] as const;
 
@@ -167,6 +172,19 @@ export class ZonagesStoreService {
     const map: Record<string, ActiviteZpf> = {};
     for (const a of ref.activites_zpf) {
       map[a.code] = a;
+    }
+    return map;
+  });
+
+  readonly qualificatifsByCode = computed<Record<string, QualificatifRef>>(() => {
+    const ref = this.referentiel();
+    if (!ref) return {};
+    const map: Record<string, QualificatifRef> = {};
+    for (const a of ref.attributs_transversaux || []) {
+      map[a.code] = { ...a, type: 'transversal' };
+    }
+    for (const p of ref.pratiques_associees || []) {
+      map[p.code] = { ...p, type: 'pratique' };
     }
     return map;
   });
@@ -525,7 +543,7 @@ export class ZonagesStoreService {
     const ok = await this.ui.confirm({
       title: "Valider l'intégration du texte",
       message,
-      confirmLabel: "Valider l'intégration",
+      confirmLabel: "Valider l'intégration du texte",
       danger: false,
     });
     if (!ok) return false;
@@ -613,17 +631,145 @@ export class ZonagesStoreService {
     this.openRoleRequestModal();
   }
 
-  porteeLabel(typePortee: TypePortee | string, codePortee: string): string {
+  porteeLabel(
+    typePortee: TypePortee | string,
+    codePortee: string,
+    attributs?: DispositionAttribut[],
+  ): string {
     if (typePortee === 'Texte') return 'Texte général';
     if (typePortee === 'Activité') {
       const act = this.zpfByCode()[codePortee];
       return act ? act.libelle : codePortee;
     }
+    if (typePortee === 'Qualificatif') {
+      const q = this.qualificatifsByCode()[codePortee];
+      if (q) {
+        const attrLabel = q.parent_valeur ? `${q.attribut} — ${q.parent_valeur}` : q.attribut;
+        return attrLabel ? `${attrLabel} : ${q.valeur}` : q.valeur;
+      }
+      const attr = (attributs || []).find((a) => a.code === codePortee);
+      if (attr) {
+        return attr.attribut ? `${attr.attribut} : ${attr.valeur}` : attr.valeur;
+      }
+      return codePortee;
+    }
     return codePortee;
+  }
+
+  effectiveConnector(
+    conn: LogicalConnector | string | null | undefined,
+    fallback: LogicalConnector = 'OU',
+  ): LogicalConnector {
+    const up = (conn || '').toUpperCase();
+    if (up === 'ET' || up === 'OU') return up;
+    return fallback;
+  }
+
+  dispositionPortees(
+    d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'>,
+  ): DispositionPorteeSelection[] {
+    if (Array.isArray(d.portees) && d.portees.length > 0) {
+      return d.portees.map((p, idx) => {
+        const openP = normalizeParenCount(p.open_parens);
+        const closeP = normalizeParenCount(p.close_parens);
+        const item: DispositionPorteeSelection = {
+          type_portee: p.type_portee,
+          code_portee: (p.type_portee as string) === 'Texte' ? '' : p.code_portee,
+          connecteur:
+            idx === 0
+              ? null
+              : this.effectiveConnector(
+                  p.connecteur,
+                  p.type_portee === 'Qualificatif' ? 'ET' : 'OU',
+                ),
+        };
+        if (openP > 0) item.open_parens = openP;
+        if (closeP > 0) item.close_parens = closeP;
+        return item;
+      });
+    }
+    if (!d.type_portee) return [];
+    return [
+      {
+        type_portee: d.type_portee,
+        code_portee: (d.type_portee as string) === 'Texte' ? '' : d.code_portee,
+        connecteur: null,
+      },
+    ];
+  }
+
+  unlistedAttributs(
+    d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+      attributs?: DispositionAttribut[];
+    },
+  ): DispositionAttribut[] {
+    const attrs = d.attributs || [];
+    if (!attrs.length) return [];
+    const listedCodes = new Set(
+      this.dispositionPortees(d)
+        .filter((p) => p.type_portee === 'Qualificatif')
+        .map((p) => p.code_portee),
+    );
+    if (!listedCodes.size) return attrs;
+    return attrs.filter((a) => !listedCodes.has(a.code));
+  }
+
+  dispositionPorteeSummary(
+    d: Pick<Disposition, 'type_portee' | 'code_portee' | 'portees'> & {
+      attributs?: DispositionAttribut[];
+    },
+  ): string {
+    const portees = this.dispositionPortees(d);
+    if (!portees.length) {
+      const attrs = d.attributs || [];
+      if (attrs.length > 0) {
+        return attrs
+          .map((a, idx) => {
+            const lbl = a.attribut ? `${a.attribut} : ${a.valeur}` : a.valeur;
+            if (idx === 0) return lbl;
+            return `${this.effectiveConnector(a.connecteur, 'ET')} ${lbl}`;
+          })
+          .join(' ');
+      }
+      return this.porteeLabel(d.type_portee, d.code_portee, d.attributs) || 'Sans portée';
+    }
+    return portees
+      .map((p, idx) => {
+        const openStr = '('.repeat(normalizeParenCount(p.open_parens));
+        const closeStr = ')'.repeat(normalizeParenCount(p.close_parens));
+        const lbl = `${openStr}${this.porteeLabel(p.type_portee, p.code_portee, d.attributs)}${closeStr}`;
+        if (idx === 0) return lbl;
+        const fallback: LogicalConnector = p.type_portee === 'Qualificatif' ? 'ET' : 'OU';
+        return `${this.effectiveConnector(p.connecteur, fallback)} ${lbl}`;
+      })
+      .join(' ');
   }
 
   regimeVariant(regime: string): TagVariant {
     return this.regimeVariants()[regime] || 'neutral';
+  }
+
+  formatArticle(article: string | null | undefined): string {
+    const raw = (article || '').trim();
+    if (!raw) return '';
+    if (/^art(\.|icle)?\b/i.test(raw)) return raw;
+    return `Article ${raw}`;
+  }
+
+  formatAlinea(alinea: string | null | undefined): string {
+    const raw = (alinea || '').trim();
+    if (!raw) return '';
+    if (/^al(\.|in[eé]a)?\b/i.test(raw)) return raw;
+    return `Alinéa ${raw}`;
+  }
+
+  formatArticleAlinea(
+    d: Pick<Disposition, 'article' | 'alinea'> | null | undefined,
+  ): string {
+    const art = this.formatArticle(d?.article);
+    const ali = this.formatAlinea(d?.alinea);
+    if (art && ali) return `${art}, ${ali}`;
+    return art || ali;
   }
 
   navigateHome(): void {

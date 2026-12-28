@@ -161,11 +161,11 @@
                 <i class="fi fi-rr-angle-small-down" aria-hidden="true"></i>
               </button>
               <div class="dropdown-menu" role="menu">
-                <a class="dropdown-item" href="./api/export/json" download role="menuitem">
-                  <i class="fi fi-rr-file-code" aria-hidden="true"></i>
+                <a class="dropdown-item" href="./api/export/xlsx" download role="menuitem">
+                  <i class="fi fi-rr-file-spreadsheet" aria-hidden="true"></i>
                   <span>
-                    <strong>Standard JSON</strong>
-                    <small>Export complet conforme ZPF</small>
+                    <strong>Données brutes (Excel)</strong>
+                    <small>Classeur complet réimportable (.xlsx)</small>
                   </span>
                 </a>
                 <a class="dropdown-item" href="./api/export/csv" download role="menuitem">
@@ -184,25 +184,6 @@
                 </a>
               </div>
             </div>
-
-            @if (store.access().is_super_admin && store.isEmbeddedInCicada()) {
-              <button
-                type="button"
-                class="btn-pill-ghost"
-                title="Administration des modules"
-                (click)="store.navigateAdminModules()"
-              >
-                <i class="fi fi-rr-settings" aria-hidden="true"></i>
-                <span>Gérer les modules</span>
-              </button>
-            }
-
-            @if (store.access().is_super_admin) {
-              <button type="button" class="btn-pill-ghost" (click)="resetDemo()">
-                <i class="fi fi-rr-refresh" aria-hidden="true"></i>
-                <span>Réinitialiser démo</span>
-              </button>
-            }
           </div>
         </div>
       }
@@ -210,33 +191,6 @@
       <app-textes-tab />
     }
   }
-
-  <!-- Pied de page discret (métadonnées session & pont CICADA) -->
-  <footer class="module-footer">
-    <div class="module-footer__left">
-      <span class="muted">
-        Session : <strong>{{ store.context()?.user_name || 'Chargement…' }}</strong>
-      </span>
-      @if (store.context()) {
-        @if (store.cicadaBridgeAvailable()) {
-          <span class="tag tag--success">
-            Noyau CICADA connecté · {{ store.cicadaSites().length }} site(s) · {{ store.cicadaPlans().length }} plan(s)
-          </span>
-        } @else {
-          <span class="tag tag--info">Base module autonome</span>
-        }
-      } @else {
-        <span class="tag tag--info">Connexion CICADA…</span>
-      }
-    </div>
-    <div class="muted module-footer__meta">
-      @if (store.context(); as ctx) {
-        {{ ctx.stats.nb_exceptions }} exception(s) · PostgreSQL / PostGIS · Standard ZPF
-      } @else {
-        Module Zonages réglementaires · Standard ZPF
-      }
-    </div>
-  </footer>
 </main>
 
 <app-role-request-modal />

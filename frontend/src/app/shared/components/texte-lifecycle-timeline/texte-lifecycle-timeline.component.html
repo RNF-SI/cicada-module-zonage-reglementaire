@@ -1,0 +1,182 @@
+<div class="texte-lifecycle-timeline">
+  <!-- Section 1 : Filiation réglementaire (chaîne de textes liés via id_texte_modifie) -->
+  @if (filiationChain().length > 0) {
+    <div class="lifecycle-section" [class.lifecycle-section--expanded]="filiationExpanded()">
+      <button
+        type="button"
+        class="lifecycle-section__header"
+        [attr.aria-expanded]="filiationExpanded()"
+        (click)="toggleFiliation()"
+      >
+        <span class="lifecycle-section__label">Filiation réglementaire</span>
+        <span class="lifecycle-section__count">
+          {{ filiationChain().length }} {{ filiationChain().length > 1 ? 'textes' : 'texte' }}
+        </span>
+        <i
+          class="fi lifecycle-section__chevron"
+          [class.fi-rr-angle-small-up]="filiationExpanded()"
+          [class.fi-rr-angle-small-down]="!filiationExpanded()"
+          aria-hidden="true"
+        ></i>
+      </button>
+
+      @if (filiationExpanded()) {
+        <div class="lifecycle-list">
+          @for (item of filiationChain(); track item.texte.id_texte) {
+            <div class="lifecycle-row">
+              <span class="lifecycle-rail" aria-hidden="true">
+                <span class="lifecycle-rail-dot" [class.lifecycle-rail-dot--current]="item.isCurrent">
+                  @if (item.isCurrent) {
+                    <i class="fi fi-rr-eye"></i>
+                  }
+                </span>
+              </span>
+
+              <div class="lifecycle-card" [class.lifecycle-card--current]="item.isCurrent">
+                <div class="lifecycle-card__body">
+                  <div class="lifecycle-card__heading">
+                    <span class="lifecycle-card__id">#{{ item.texte.id_texte }}</span>
+                    <span class="lifecycle-card__dot" aria-hidden="true">·</span>
+                    <span class="lifecycle-card__type">
+                      {{ item.texte.type_texte || 'Texte réglementaire' }}
+                      @if (item.yearLabel) {
+                        <span class="lifecycle-card__year">({{ item.yearLabel }})</span>
+                      }
+                    </span>
+                  </div>
+
+                  <div class="lifecycle-card__title" [title]="item.texte.nom_reglementation">
+                    {{ item.texte.nom_reglementation }}
+                  </div>
+
+                  @if (item.relationLabel) {
+                    <div class="lifecycle-card__relation">
+                      <i
+                        class="fi"
+                        [class.fi-rr-flag]="item.isInitial"
+                        [class.fi-rr-code-branch]="!item.isInitial"
+                        aria-hidden="true"
+                      ></i>
+                      <span>{{ item.relationLabel }}</span>
+                    </div>
+                  }
+
+                  <div class="lifecycle-card__tags">
+                    @let stCfg = ui.statutConfig(item.texte.statut_texte);
+                    <app-tag-badge
+                      [variant]="stCfg.variant"
+                      [icon]="stCfg.icon"
+                      [label]="stCfg.label"
+                    />
+                    @if (item.isLocked) {
+                      <app-tag-badge
+                        variant="success"
+                        icon="fi-rr-check-circle"
+                        label="Validé"
+                        [title]="'Validé le ' + ui.formatDate(item.texte.date_validation)"
+                      />
+                    } @else {
+                      <app-tag-badge
+                        variant="warning"
+                        icon="fi-rr-clock"
+                        label="En cours"
+                        title="En cours d'intégration"
+                      />
+                    }
+                    @if (item.isExpired) {
+                      <app-tag-badge
+                        variant="danger"
+                        icon="fi-rr-clock"
+                        label="Expiré"
+                        [title]="'Échéance dépassée : ' + ui.formatDate(item.texte.date_fin)"
+                      />
+                    } @else if (!item.texte.permanent_temporaire) {
+                      <app-tag-badge
+                        variant="neutral"
+                        label="Temporaire"
+                        [title]="item.texte.date_fin ? 'Valide jusqu\'au ' + ui.formatDate(item.texte.date_fin) : 'Texte temporaire'"
+                      />
+                    } @else {
+                      <app-tag-badge variant="neutral" label="Permanent" />
+                    }
+                  </div>
+
+                  <div class="lifecycle-card__footer">
+                    @if (item.isCurrent) {
+                      <span class="lifecycle-current-hint">Vous visualisez ce texte</span>
+                    } @else {
+                      <button
+                        type="button"
+                        class="lifecycle-goto"
+                        [attr.aria-label]="'Accéder au texte #' + item.texte.id_texte + ' — ' + item.texte.nom_reglementation"
+                        title="Consulter ce texte"
+                        (click)="onSelectTexte(item.texte.id_texte)"
+                      >
+                        <span>Consulter</span>
+                        <i class="fi fi-rr-arrow-small-right" aria-hidden="true"></i>
+                      </button>
+                    }
+                  </div>
+                </div>
+              </div>
+            </div>
+          }
+        </div>
+      }
+
+      <span class="lifecycle-separator" aria-hidden="true"></span>
+    </div>
+  }
+
+  <!-- Section 2 : Jalons juridiques & intégration du texte consulté -->
+  @if (milestones().length > 0) {
+    <div class="lifecycle-section" [class.lifecycle-section--expanded]="milestonesExpanded()">
+      <button
+        type="button"
+        class="lifecycle-section__header"
+        [attr.aria-expanded]="milestonesExpanded()"
+        (click)="toggleMilestones()"
+      >
+        <span class="lifecycle-section__label">Jalons du texte</span>
+        <span class="lifecycle-section__count">
+          {{ completedMilestonesCount() }}/{{ milestones().length }} étapes
+        </span>
+        <i
+          class="fi lifecycle-section__chevron"
+          [class.fi-rr-angle-small-up]="milestonesExpanded()"
+          [class.fi-rr-angle-small-down]="!milestonesExpanded()"
+          aria-hidden="true"
+        ></i>
+      </button>
+
+      @if (milestonesExpanded()) {
+        <div class="lifecycle-milestones">
+          @for (m of milestones(); track m.key) {
+            <div class="milestone-row">
+              <span class="milestone-rail" aria-hidden="true">
+                <span class="milestone-dot" [class]="'milestone-dot milestone-dot--' + m.state">
+                  @if (m.icon) {
+                    <i class="fi" [class]="'fi ' + m.icon"></i>
+                  }
+                </span>
+              </span>
+
+              <div class="milestone-body" [class.milestone-body--missing]="m.state === 'missing'">
+                <div class="milestone-head">
+                  <span class="milestone-label">{{ m.label }}</span>
+                  @if (m.badgeLabel && m.badgeVariant) {
+                    <app-tag-badge [variant]="m.badgeVariant" [label]="m.badgeLabel" />
+                  }
+                </div>
+                <div class="milestone-value">{{ m.value }}</div>
+                @if (m.detail) {
+                  <div class="milestone-detail">{{ m.detail }}</div>
+                }
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  }
+</div>

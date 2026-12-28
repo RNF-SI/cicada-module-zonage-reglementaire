@@ -541,27 +541,9 @@ export class ZonesTabComponent implements OnDestroy {
     this.prefillSite.set(null);
   }
 
-  async onZoneSaved(ev: ZoneSavedEvent): Promise<void> {
+  async onZoneSaved(_ev: ZoneSavedEvent): Promise<void> {
     this.closeZoneModal();
     await this.store.refreshAllData();
-    const scopedTid = this.scopedTexteIdSig();
-    if (scopedTid !== null) {
-      const nbZones = this.filteredZones().length;
-      const goToDisps = await this.ui.confirm({
-        title: ev.isEdit ? 'Zone mise à jour — Étape suivante' : 'Zone enregistrée — Étape suivante',
-        message:
-          `La zone « ${ev.zone.nom_zone} » a été enregistrée (${nbZones} zone${nbZones > 1 ? 's' : ''} au total pour ce texte). ` +
-          `Souhaitez-vous valider les zones et passer à la saisie des dispositions ?`,
-        confirmLabel: 'Valider les zones et passer aux dispositions',
-        cancelLabel: 'Rester sur les zones',
-        danger: false,
-      });
-      if (goToDisps) {
-        this.store.openTexteDetail(scopedTid, 'dispositions', {
-          autoCreateDispZoneId: ev.zone.id_zone,
-        });
-      }
-    }
   }
 
   async coverAssociatedSites(): Promise<void> {
@@ -605,22 +587,7 @@ export class ZonesTabComponent implements OnDestroy {
     }
   }
 
-  async validateZonesAndContinue(texte: Texte): Promise<void> {
-    const nbZones = this.filteredZones().length;
-    const warning =
-      nbZones === 0
-        ? " Attention : aucune zone géographique n'est encore définie pour ce texte."
-        : ` (${nbZones} zone${nbZones > 1 ? 's' : ''} géographique${nbZones > 1 ? 's' : ''} définie${nbZones > 1 ? 's' : ''}).`;
-
-    const ok = await this.ui.confirm({
-      title: 'Valider les zones géographiques',
-      message:
-        `Confirmez-vous la validation des zones du texte « ${texte.nom_reglementation} »${warning} pour passer à l'étape suivante (saisie des dispositions) ?`,
-      confirmLabel: 'Valider et passer aux dispositions',
-      cancelLabel: 'Rester sur les zones',
-      danger: false,
-    });
-    if (!ok) return;
+  goToDispositions(texte: Texte): void {
     this.store.openDispositionsForTexte(texte.id_texte);
   }
 

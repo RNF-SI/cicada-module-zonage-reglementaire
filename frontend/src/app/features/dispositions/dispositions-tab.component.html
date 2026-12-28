@@ -33,12 +33,11 @@
           </button>
           <button
             type="button"
-            class="btn btn-terra btn-sm"
-            (click)="validateDispositionsAndContinue()"
+            class="btn btn-secondary btn-sm"
+            (click)="store.switchTexteSection('overview')"
           >
-            <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-            <span>Valider les dispositions et voir la synthèse</span>
-            <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
+            <i class="fi fi-rr-comment-info" aria-hidden="true"></i>
+            <span>Vue d'ensemble</span>
           </button>
         } @else {
           <button
@@ -72,7 +71,7 @@
               @if (focusedParent(); as p) {
                 Exception sélectionnée
                 <span class="disp-focus-banner__sep">·</span>
-                <span class="muted">rattachée à : {{ store.porteeLabel(p.type_portee, p.code_portee) }}</span>
+                <span class="muted">rattachée à : {{ store.dispositionPorteeSummary(p) }}</span>
               } @else {
                 Disposition sélectionnée
               }
@@ -110,7 +109,10 @@
               <span class="tag tag--primary">Règle principale</span>
             }
             @if (focused.article) {
-              <span class="tag tag--primary">{{ focused.article }}</span>
+              <span class="tag tag--primary">{{ store.formatArticle(focused.article) }}</span>
+            }
+            @if (focused.alinea) {
+              <span class="tag tag--alinea">{{ store.formatAlinea(focused.alinea) }}</span>
             }
             <app-tag-badge [variant]="store.regimeVariant(focused.regime)" [label]="focused.regime" />
           </div>
@@ -149,7 +151,7 @@
         </div>
 
         <h3 class="disp-focus-card__title">
-          {{ store.porteeLabel(focused.type_portee, focused.code_portee) }}
+          <app-portees-display [disposition]="focused" />
         </h3>
 
         @if (focused.verbatim) {
@@ -167,11 +169,10 @@
           </div>
         }
 
-        @if (focused.attributs.length > 0) {
+        @let focusedExtraAttrs = store.unlistedAttributs(focused);
+        @if (focusedExtraAttrs.length > 0) {
           <div class="disp-attributs">
-            @for (a of focused.attributs; track a.code) {
-              <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-            }
+            <app-attributs-display [attributs]="focusedExtraAttrs" />
           </div>
         }
 
@@ -184,7 +185,7 @@
               <span><strong>Quantité :</strong> {{ focused.condition_quantitative }}</span>
             }
             @if (focused.condition_autre) {
-              <span><strong>Autre :</strong> {{ focused.condition_autre }}</span>
+              <span><strong>Conditions d'application :</strong> {{ focused.condition_autre }}</span>
             }
           </div>
         }
@@ -220,9 +221,12 @@
           <div class="disp-focus-context__body">
             <div class="disp-meta">
               @if (parent.article) {
-                <span class="tag tag--primary">{{ parent.article }}</span>
+                <span class="tag tag--primary">{{ store.formatArticle(parent.article) }}</span>
               }
-              <strong>{{ store.porteeLabel(parent.type_portee, parent.code_portee) }}</strong>
+              @if (parent.alinea) {
+                <span class="tag tag--alinea">{{ store.formatAlinea(parent.alinea) }}</span>
+              }
+              <strong><app-portees-display [disposition]="parent" /></strong>
               <app-tag-badge [variant]="store.regimeVariant(parent.regime)" [label]="parent.regime" />
             </div>
 
@@ -241,11 +245,10 @@
               </div>
             }
 
-            @if (parent.attributs.length > 0) {
+            @let parentExtraAttrs = store.unlistedAttributs(parent);
+            @if (parentExtraAttrs.length > 0) {
               <div class="disp-attributs">
-                @for (a of parent.attributs; track a.code) {
-                  <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                }
+                <app-attributs-display [attributs]="parentExtraAttrs" />
               </div>
             }
 
@@ -258,7 +261,7 @@
                   <span><strong>Quantité :</strong> {{ parent.condition_quantitative }}</span>
                 }
                 @if (parent.condition_autre) {
-                  <span><strong>Autre :</strong> {{ parent.condition_autre }}</span>
+                  <span><strong>Conditions d'application :</strong> {{ parent.condition_autre }}</span>
                 }
               </div>
             }
@@ -308,9 +311,12 @@
                       <div class="disp-meta">
                         <span class="tag tag--terra">Exception</span>
                         @if (sib.article) {
-                          <span class="tag tag--primary">{{ sib.article }}</span>
+                          <span class="tag tag--primary">{{ store.formatArticle(sib.article) }}</span>
                         }
-                        <strong>{{ store.porteeLabel(sib.type_portee, sib.code_portee) }}</strong>
+                        @if (sib.alinea) {
+                          <span class="tag tag--alinea">{{ store.formatAlinea(sib.alinea) }}</span>
+                        }
+                        <strong><app-portees-display [disposition]="sib" /></strong>
                         <app-tag-badge [variant]="store.regimeVariant(sib.regime)" [label]="sib.regime" />
                       </div>
 
@@ -329,11 +335,10 @@
                         </div>
                       }
 
-                      @if (sib.attributs.length > 0) {
+                      @let sibExtraAttrs = store.unlistedAttributs(sib);
+                      @if (sibExtraAttrs.length > 0) {
                         <div class="disp-attributs">
-                          @for (a of sib.attributs; track a.code) {
-                            <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                          }
+                          <app-attributs-display [attributs]="sibExtraAttrs" />
                         </div>
                       }
 
@@ -346,7 +351,7 @@
                             <span><strong>Quantité :</strong> {{ sib.condition_quantitative }}</span>
                           }
                           @if (sib.condition_autre) {
-                            <span><strong>Autre :</strong> {{ sib.condition_autre }}</span>
+                            <span><strong>Conditions d'application :</strong> {{ sib.condition_autre }}</span>
                           }
                         </div>
                       }
@@ -413,9 +418,12 @@
                   <div class="disp-meta">
                     <span class="tag tag--terra">Exception</span>
                     @if (k.article) {
-                      <span class="tag tag--primary">{{ k.article }}</span>
+                      <span class="tag tag--primary">{{ store.formatArticle(k.article) }}</span>
                     }
-                    <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
+                    @if (k.alinea) {
+                      <span class="tag tag--alinea">{{ store.formatAlinea(k.alinea) }}</span>
+                    }
+                    <strong><app-portees-display [disposition]="k" /></strong>
                     <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
                   </div>
 
@@ -434,11 +442,10 @@
                     </div>
                   }
 
-                  @if (k.attributs.length > 0) {
+                  @let kExtraAttrs = store.unlistedAttributs(k);
+                  @if (kExtraAttrs.length > 0) {
                     <div class="disp-attributs">
-                      @for (a of k.attributs; track a.code) {
-                        <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                      }
+                      <app-attributs-display [attributs]="kExtraAttrs" />
                     </div>
                   }
 
@@ -451,7 +458,7 @@
                         <span><strong>Quantité :</strong> {{ k.condition_quantitative }}</span>
                       }
                       @if (k.condition_autre) {
-                        <span><strong>Autre :</strong> {{ k.condition_autre }}</span>
+                        <span><strong>Conditions d'application :</strong> {{ k.condition_autre }}</span>
                       }
                     </div>
                   }
@@ -518,7 +525,7 @@
       <input
         type="search"
         class="search-bar__input"
-        placeholder="Filtrer verbatim, article, code, condition…"
+        placeholder="Filtrer verbatim, article, alinéa, code, condition…"
         aria-label="Rechercher une disposition"
         [ngModel]="filterQuery()"
         (ngModelChange)="filterQuery.set($event)"
@@ -561,7 +568,7 @@
         <option value="">Toutes les portées</option>
         <option value="Activité">Activité (ZPF)</option>
         <option value="Thème">Thème transversal</option>
-        <option value="Texte">Texte général</option>
+        <option value="Qualificatif">Qualificatif</option>
       </select>
 
       <select
@@ -630,9 +637,12 @@
             <div>
               <div class="disp-meta">
                 @if (d.article) {
-                  <span class="tag tag--primary">{{ d.article }}</span>
+                  <span class="tag tag--primary">{{ store.formatArticle(d.article) }}</span>
                 }
-                <strong>{{ store.porteeLabel(d.type_portee, d.code_portee) }}</strong>
+                @if (d.alinea) {
+                  <span class="tag tag--alinea">{{ store.formatAlinea(d.alinea) }}</span>
+                }
+                <strong><app-portees-display [disposition]="d" /></strong>
                 <app-tag-badge [variant]="store.regimeVariant(d.regime)" [label]="d.regime" />
               </div>
 
@@ -651,11 +661,10 @@
                 </div>
               }
 
-              @if (d.attributs.length > 0) {
+              @let dExtraAttrs = store.unlistedAttributs(d);
+              @if (dExtraAttrs.length > 0) {
                 <div class="disp-attributs">
-                  @for (a of d.attributs; track a.code) {
-                    <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                  }
+                  <app-attributs-display [attributs]="dExtraAttrs" />
                 </div>
               }
 
@@ -668,7 +677,7 @@
                     <span><strong>Quantité :</strong> {{ d.condition_quantitative }}</span>
                   }
                   @if (d.condition_autre) {
-                    <span><strong>Autre :</strong> {{ d.condition_autre }}</span>
+                    <span><strong>Conditions d'application :</strong> {{ d.condition_autre }}</span>
                   }
                 </div>
               }
@@ -730,9 +739,12 @@
                 <div class="disp-meta">
                   <span class="tag tag--terra">Exception</span>
                   @if (k.article) {
-                    <span class="tag tag--primary">{{ k.article }}</span>
+                    <span class="tag tag--primary">{{ store.formatArticle(k.article) }}</span>
                   }
-                  <strong>{{ store.porteeLabel(k.type_portee, k.code_portee) }}</strong>
+                  @if (k.alinea) {
+                    <span class="tag tag--alinea">{{ store.formatAlinea(k.alinea) }}</span>
+                  }
+                  <strong><app-portees-display [disposition]="k" /></strong>
                   <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
                 </div>
 
@@ -751,11 +763,10 @@
                   </div>
                 }
 
-                @if (k.attributs.length > 0) {
+                @let kidExtraAttrs = store.unlistedAttributs(k);
+                @if (kidExtraAttrs.length > 0) {
                   <div class="disp-attributs">
-                    @for (a of k.attributs; track a.code) {
-                      <span class="tag tag--salmon">{{ a.attribut }} : {{ a.valeur }}</span>
-                    }
+                    <app-attributs-display [attributs]="kidExtraAttrs" />
                   </div>
                 }
 
@@ -768,7 +779,7 @@
                       <span><strong>Quantité :</strong> {{ k.condition_quantitative }}</span>
                     }
                     @if (k.condition_autre) {
-                      <span><strong>Autre :</strong> {{ k.condition_autre }}</span>
+                      <span><strong>Conditions d'application :</strong> {{ k.condition_autre }}</span>
                     }
                   </div>
                 }
@@ -824,164 +835,6 @@
       </button>
     </div>
   }
-  }
-
-  <!-- Fin de chaîne : bascule vers la synthèse pour relecture et validation -->
-  @if (scopedTexteIdSig() !== null && activeTexte(); as activeT) {
-    @if (canEditScoped()) {
-      <div class="integration-validation-card">
-        <div class="integration-validation-card__body">
-          <div class="integration-validation-card__head">
-            <i class="fi fi-rr-comment-info" aria-hidden="true"></i>
-            <div>
-              <h3>Saisie terminée ? Passez sur la synthèse pour valider</h3>
-              <p>
-                <strong>#{{ activeT.id_texte }} — {{ activeT.nom_reglementation }}</strong>
-                · {{ activeT.nb_zones }} zone(s) · {{ activeT.nb_dispositions }} disposition(s)
-              </p>
-            </div>
-          </div>
-          <p class="integration-validation-card__hint">
-            La page Vue d'ensemble (Synthèse) regroupe le texte, ses zones sur la carte et l'ensemble des dispositions pour vérification finale avant validation.
-          </p>
-        </div>
-        <div class="integration-validation-card__actions">
-          <button
-            type="button"
-            class="btn btn-primary"
-            (click)="validateDispositionsAndContinue()"
-          >
-            <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-            <span>Valider les dispositions et voir la synthèse</span>
-            <i class="fi fi-rr-arrow-right" aria-hidden="true"></i>
-          </button>
-        </div>
-      </div>
-    }
-  } @else if (activeTexte(); as activeT) {
-    <div
-      class="integration-validation-card"
-      [class.integration-validation-card--done]="!!activeT.date_validation"
-      [class.integration-validation-card--incomplete]="!activeT.date_validation && !store.canValidateTexte(activeT)"
-    >
-      <div class="integration-validation-card__body">
-        <div class="integration-validation-card__head">
-          <i
-            class="fi"
-            [class.fi-rr-check-circle]="!!activeT.date_validation"
-            [class.fi-rr-file-check]="!activeT.date_validation"
-            aria-hidden="true"
-          ></i>
-          <div>
-            <h3>
-              @if (activeT.date_validation) {
-                Intégration du texte validée dans CICADA
-              } @else {
-                Finaliser l'intégration du texte dans CICADA
-              }
-            </h3>
-            <p>
-              <strong>#{{ activeT.id_texte }} — {{ activeT.nom_reglementation }}</strong>
-              · {{ activeT.nb_zones }} zone(s) · {{ activeT.nb_dispositions }} disposition(s)
-            </p>
-          </div>
-        </div>
-
-        @if (activeT.date_validation) {
-          <div class="integration-validation-card__meta">
-            <app-tag-badge
-              variant="success"
-              icon="fi-rr-check"
-              [label]="'Validé le ' + ui.formatDate(activeT.date_validation)"
-            />
-            @if (activeT.validateur) {
-              <span class="muted">Validateur : <strong>{{ activeT.validateur }}</strong></span>
-            }
-          </div>
-        } @else {
-          @if (store.getTexteValidationBlockerMessage(activeT); as blocker) {
-            <p class="integration-validation-card__warning">
-              {{ blocker }}
-            </p>
-          } @else {
-            <p class="integration-validation-card__hint">
-              Une fois le texte, ses zones géographiques et l'ensemble de ses dispositions saisis, cliquez sur « Valider l'intégration du texte » pour enregistrer la date de validation dans CICADA.
-            </p>
-          }
-        }
-      </div>
-
-      @if (activeT.can_edit) {
-        <div class="integration-validation-card__actions">
-          @if (!activeT.date_validation) {
-            <button
-              type="button"
-              class="btn btn-primary"
-              [disabled]="store.validatingTexteId() === activeT.id_texte || !store.canValidateTexte(activeT)"
-              [title]="store.getTexteValidationBlockerMessage(activeT) || 'Valider l\'intégration du texte'"
-              (click)="store.validateTexteIntegration(activeT)"
-            >
-              <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-              <span>Valider l'intégration du texte</span>
-            </button>
-          } @else {
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              [disabled]="store.validatingTexteId() === activeT.id_texte || !store.canValidateTexte(activeT)"
-              [title]="store.getTexteValidationBlockerMessage(activeT) || 'Mettre à jour la validation'"
-              (click)="store.validateTexteIntegration(activeT)"
-            >
-              <i class="fi fi-rr-refresh" aria-hidden="true"></i>
-              <span>Mettre à jour la validation</span>
-            </button>
-          }
-        </div>
-      }
-    </div>
-  } @else if (pendingValidationTextes().length > 0) {
-    <div class="integration-validation-card">
-      <div class="integration-validation-card__body" style="width:100%;">
-        <div class="integration-validation-card__head">
-          <i class="fi fi-rr-file-check" aria-hidden="true"></i>
-          <div>
-            <h3>Textes en attente de validation d'intégration ({{ pendingValidationTextes().length }})</h3>
-            <p>
-              Une fois la saisie complète (texte, zones et dispositions) terminée, validez l'intégration pour enregistrer la date de validation dans CICADA.
-            </p>
-          </div>
-        </div>
-
-        <div class="integration-validation-list">
-          @for (pt of pendingValidationTextes(); track pt.id_texte) {
-            @let ptBlocker = store.getTexteValidationBlockerMessage(pt);
-            <div class="integration-validation-list__row">
-              <div class="integration-validation-list__info">
-                <strong>#{{ pt.id_texte }} — {{ pt.nom_reglementation }}</strong>
-                <span class="muted">
-                  {{ pt.nb_zones }} zone(s) · {{ pt.nb_dispositions }} disposition(s)
-                </span>
-                @if (ptBlocker) {
-                  <span class="integration-validation-card__warning">
-                    {{ ptBlocker }}
-                  </span>
-                }
-              </div>
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                [disabled]="store.validatingTexteId() === pt.id_texte || !store.canValidateTexte(pt)"
-                [title]="ptBlocker || 'Valider l\'intégration du texte'"
-                (click)="store.validateTexteIntegration(pt)"
-              >
-                <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-                <span>Valider l'intégration du texte</span>
-              </button>
-            </div>
-          }
-        </div>
-      </div>
-    </div>
   }
 </div>
 }

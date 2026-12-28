@@ -13,6 +13,7 @@ import mimetypes
 import re
 import socket
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -28,17 +29,19 @@ from apps.core.http_utils import (
 )
 from apps.referentiel import (
     ACTIVITES_BY_CODE,
+    QUALIFICATIFS_BY_CODE,
     export_cicada_referentiel_csv,
     get_referentiel_payload,
     list_cicada_referentiels,
 )
 from config import settings
 
-from . import geo_utils, repository, seed, services_export
+from . import geo_utils, repository, seed, services_export, services_import
 
 LOCK = threading.Lock()
 VALID_THEMES = frozenset({'primary', 'terra-cotta', 'salmon', 'yellow'})
-VALID_TYPES_PORTEE = frozenset({'Activité', 'Thème', 'Texte'})
+VALID_TYPES_PORTEE = repository.VALID_TYPES_PORTEE
+VALID_CONNECTORS = repository.VALID_CONNECTORS
 RE_SAFE_ICON = re.compile(r'^fi-rr-[a-z0-9-]+$')
 RE_SAFE_ORIGIN_HOST = re.compile(r'^[a-z0-9.\[\]:-]+$')
 
@@ -644,7 +647,60 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'items': items})
             return
 
+        if path == '/api/import/schema':
+            self._send_json(services_import.get_import_schema())
+            return
+
+        if path == '/api/import/template':
+            fmt = ((qs.get('format') or ['xlsx'])[0] or 'xlsx').strip().lower()
+            id_texte = clean_int_or_none((qs.get('id_texte') or [None])[0])
+            if fmt == 'csv':
+                raw_csv = services_import.build_template_csv_bytes()
+                self._send_bytes(
+                    raw_csv,
+                    'text/csv; charset=utf-8',
+                    extra_headers={
+                        'Content-Disposition': 'attachment; filename="modele_import_dispositions.csv"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
+            zone_names: list[str] = []
+            if id_texte is not None:
+                with LOCK, db.get_conn() as conn:
+                    zone_names = [
+                        str(z.get('nom_zone') or '').strip()
+                        for z in repository.list_zones(conn, id_texte=id_texte)
+                        if str(z.get('nom_zone') or '').strip()
+                    ]
+            raw_xlsx = services_import.build_template_xlsx_bytes(zone_names=zone_names)
+            self._send_bytes(
+                raw_xlsx,
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                extra_headers={
+                    'Content-Disposition': 'attachment; filename="modele_import_dispositions.xlsx"',
+                    'Cache-Control': 'no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            )
+            return
+
+        if path == '/api/import/example':
+            raw_xlsx = services_import.build_example_xlsx_bytes()
+            self._send_bytes(
+                raw_xlsx,
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                extra_headers={
+                    'Content-Disposition': 'attachment; filename="exemple_zonages_reglementaires.xlsx"',
+                    'Cache-Control': 'no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            )
+            return
+
         if path in (
+            '/api/export/xlsx',
             '/api/export/json',
             '/api/export/csv',
             '/api/export/zones-csv',
@@ -659,6 +715,27 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 scope_suffix += f'_texte_{id_texte}'
             if id_zone is not None:
                 scope_suffix += f'_zone_{id_zone}'
+
+            if path == '/api/export/xlsx':
+                with LOCK, db.get_conn() as conn:
+                    raw = services_import.build_raw_xlsx_export_bytes(
+                        conn, id_texte=id_texte, id_zone=id_zone,
+                    )
+                filename = (
+                    f'zonage{scope_suffix}_donnees_brutes.xlsx'
+                    if scope_suffix
+                    else 'zonages_reglementaires_donnees_brutes.xlsx'
+                )
+                self._send_bytes(
+                    raw,
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    extra_headers={
+                        'Content-Disposition': f'attachment; filename="{filename}"',
+                        'Cache-Control': 'no-store',
+                        'X-Content-Type-Options': 'nosniff',
+                    },
+                )
+                return
 
             if path == '/api/export/json':
                 with LOCK, db.get_conn() as conn:
@@ -798,6 +875,25 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._save_texte_document_bytes(int(m_doc.group(1)), filename, raw, user)
             return
 
+        m_imp_val = re.fullmatch(r'/api/textes/(\d+)/import/validate', path)
+        m_imp_exec = re.fullmatch(r'/api/textes/(\d+)/import/execute', path)
+        if (m_imp_val or m_imp_exec) and content_type != 'application/json':
+            user = self._resolve_user()
+            qs = parse_qs(parsed.query)
+            filename = clean_str((qs.get('filename') or [''])[0], 180)
+            mode = clean_str((qs.get('mode') or ['create'])[0], 20) or 'create'
+            try:
+                raw = self._read_raw_body()
+            except ValueError as exc:
+                self.close_connection = True
+                self._send_json({'detail': str(exc)}, code=413)
+                return
+            tid = int((m_imp_val or m_imp_exec).group(1))
+            self._handle_texte_import_file(
+                tid, filename, raw, mode, user, execute=bool(m_imp_exec),
+            )
+            return
+
         try:
             data = self._read_json_body()
         except ValueError as exc:
@@ -821,6 +917,38 @@ class ZonagesHandler(BaseHTTPRequestHandler):
 
         if m_doc:
             self._upload_texte_document(int(m_doc.group(1)), data, user)
+            return
+
+        if m_imp_val or m_imp_exec:
+            tid = int((m_imp_val or m_imp_exec).group(1))
+            filename = clean_str(data.get('filename'), 180)
+            mode = clean_str(data.get('mode'), 20) or 'create'
+            content_b64 = data.get('content_base64') or ''
+            if not content_b64:
+                self._send_json({'detail': 'Contenu de fichier obligatoire.'}, code=400)
+                return
+            try:
+                raw = base64.b64decode(content_b64)
+            except Exception:
+                self._send_json({'detail': 'Contenu base64 invalide.'}, code=400)
+                return
+            self._handle_texte_import_file(
+                tid, filename, raw, mode, user, execute=bool(m_imp_exec),
+            )
+            return
+
+        m_imp_val_data = re.fullmatch(r'/api/textes/(\d+)/import/validate-data', path)
+        if m_imp_val_data:
+            self._handle_texte_import_data(
+                int(m_imp_val_data.group(1)), data, user, execute=False,
+            )
+            return
+
+        m_imp_exec_data = re.fullmatch(r'/api/textes/(\d+)/import/execute-data', path)
+        if m_imp_exec_data:
+            self._handle_texte_import_data(
+                int(m_imp_exec_data.group(1)), data, user, execute=True,
+            )
             return
 
         m_val = re.fullmatch(r'/api/textes/(\d+)/validate', path)
@@ -1638,72 +1766,218 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             )
         self._send_json(updated)
 
-    def _create_dispositions(self, data: dict[str, Any], user: dict[str, Any]) -> None:
-        id_texte = clean_int_or_none(data.get('id_texte'))
-        regime = clean_str(data.get('regime'), 150)
-        if id_texte is None or not regime:
-            self._send_json(
-                {'detail': 'Les champs texte, portée et régime réglementaire sont obligatoires.'},
-                code=400,
-            )
-            return
+    @staticmethod
+    def _parse_paren_count(raw: Any, field_name: str) -> tuple[int, str | None]:
+        if raw is None or raw == '':
+            return 0, None
+        if isinstance(raw, bool):
+            return 0, f'Valeur de parenthèse invalide ({field_name}).'
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            return 0, f'Valeur de parenthèse invalide ({field_name}).'
+        if isinstance(raw, float) and not raw.is_integer():
+            return 0, f'Valeur de parenthèse invalide ({field_name}).'
+        if val < 0 or val > repository.MAX_PARENS_PER_ITEM:
+            return 0, f'Nombre de parenthèses invalide ({field_name} : attendu entre 0 et {repository.MAX_PARENS_PER_ITEM}).'
+        return val, None
 
-        portees: list[tuple[str, str]] = []
+    @staticmethod
+    def _parse_disposition_portees(
+        data: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        portees: list[dict[str, Any]] = []
         seen_portees: set[tuple[str, str]] = set()
         portees_raw = data.get('portees')
         if isinstance(portees_raw, list):
             for item in portees_raw:
                 if not isinstance(item, dict):
-                    self._send_json({'detail': 'Format de portée invalide.'}, code=400)
-                    return
+                    return [], 'Format de portée invalide.'
                 tp = clean_str(item.get('type_portee'), 50)
                 if tp not in VALID_TYPES_PORTEE:
-                    self._send_json(
-                        {'detail': f'Type de portée invalide : {tp or "(vide)"}.'},
-                        code=400,
-                    )
-                    return
-                cp = '' if tp == 'Texte' else clean_str(item.get('code_portee'), 250)
-                if tp != 'Texte' and not cp:
+                    return [], f'Type de portée invalide : {tp or "(vide)"}.'
+                cp = clean_str(item.get('code_portee'), 250)
+                if not cp:
                     continue
+                raw_conn = item.get('connecteur')
+                norm_conn: str | None = None
+                if raw_conn is not None and str(raw_conn).strip() != '':
+                    up = str(raw_conn).strip().upper()
+                    if up not in VALID_CONNECTORS:
+                        return [], f'Connecteur logique invalide : {raw_conn} (attendu : ET ou OU).'
+                    norm_conn = up
+                open_p, open_err = ZonagesHandler._parse_paren_count(item.get('open_parens'), 'open_parens')
+                if open_err:
+                    return [], open_err
+                close_p, close_err = ZonagesHandler._parse_paren_count(item.get('close_parens'), 'close_parens')
+                if close_err:
+                    return [], close_err
                 pair = (tp, cp)
                 if pair not in seen_portees:
                     seen_portees.add(pair)
-                    portees.append(pair)
+                    default_conn = 'ET' if tp == 'Qualificatif' else 'OU'
+                    entry: dict[str, Any] = {
+                        'type_portee': tp,
+                        'code_portee': cp,
+                        'connecteur': None if len(portees) == 0 else (norm_conn or default_conn),
+                    }
+                    if open_p > 0:
+                        entry['open_parens'] = open_p
+                    if close_p > 0:
+                        entry['close_parens'] = close_p
+                    portees.append(entry)
         else:
             type_portee = clean_str(data.get('type_portee'), 50)
-            if not type_portee:
-                self._send_json(
-                    {'detail': 'Les champs texte, type de portée et régime réglementaire sont obligatoires.'},
-                    code=400,
-                )
-                return
-            if type_portee not in VALID_TYPES_PORTEE:
-                self._send_json(
-                    {'detail': f'Type de portée invalide : {type_portee}.'},
-                    code=400,
-                )
-                return
-            if type_portee == 'Texte':
-                portees = [('Texte', '')]
-            else:
+            if type_portee:
+                if type_portee not in VALID_TYPES_PORTEE:
+                    return [], f'Type de portée invalide : {type_portee}.'
                 codes_portee_raw = data.get('codes_portee')
                 if isinstance(codes_portee_raw, list) and codes_portee_raw:
                     raw_codes = [clean_str(c, 250) for c in codes_portee_raw if clean_str(c, 250)]
                 else:
                     single = clean_str(data.get('code_portee'), 250)
                     raw_codes = [single] if single else []
+                default_conn = 'ET' if type_portee == 'Qualificatif' else 'OU'
                 for cp in raw_codes:
                     pair = (type_portee, cp)
                     if pair not in seen_portees:
                         seen_portees.add(pair)
-                        portees.append(pair)
+                        portees.append({
+                            'type_portee': type_portee,
+                            'code_portee': cp,
+                            'connecteur': None if len(portees) == 0 else default_conn,
+                        })
 
-        if not portees:
+        paren_err = repository.validate_portees_parentheses(portees)
+        if paren_err:
+            return [], paren_err
+
+        return portees, None
+
+    @staticmethod
+    def _parse_disposition_attributs(
+        data: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        raw = data.get('attributs')
+        if raw is None:
+            return [], None
+        if not isinstance(raw, list):
+            return [], 'Format des attributs invalide.'
+
+        attributs: list[dict[str, Any]] = []
+        seen_codes: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                return [], 'Format des attributs invalide.'
+            raw_conn = item.get('connecteur')
+            norm_conn: str | None = None
+            if raw_conn is not None and str(raw_conn).strip() != '':
+                up = str(raw_conn).strip().upper()
+                if up not in VALID_CONNECTORS:
+                    return [], f'Connecteur logique invalide sur un attribut : {raw_conn} (attendu : ET ou OU).'
+                norm_conn = up
+            code = clean_str(item.get('code'), 100)
+            if code and code in seen_codes:
+                continue
+            if code:
+                seen_codes.add(code)
+            attributs.append({
+                'attribut': clean_str(item.get('attribut'), 150),
+                'code': code,
+                'valeur': clean_str(item.get('valeur'), 250),
+                'type': clean_str(item.get('type'), 50) or 'transversal',
+                'connecteur': None if len(attributs) == 0 else (norm_conn or 'ET'),
+            })
+        return attributs, None
+
+    @staticmethod
+    def _sync_qualificatif_attributs(
+        portees: list[dict[str, Any]],
+        attributs: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        qualif_portees = [p for p in portees if p.get('type_portee') == 'Qualificatif']
+        if not qualif_portees:
+            return attributs
+
+        attrs_by_code = {a['code']: a for a in attributs if a.get('code')}
+        synced: list[dict[str, Any]] = []
+        seen_codes: set[str] = set()
+        for qp in qualif_portees:
+            code = qp['code_portee']
+            if code in seen_codes:
+                continue
+            seen_codes.add(code)
+            existing = attrs_by_code.get(code)
+            ref = QUALIFICATIFS_BY_CODE.get(code)
+            conn = None if len(synced) == 0 else (
+                (existing.get('connecteur') if existing else None)
+                or qp.get('connecteur')
+                or 'ET'
+            )
+            if existing:
+                synced.append({
+                    'attribut': existing['attribut'],
+                    'code': code,
+                    'valeur': existing['valeur'],
+                    'type': existing['type'],
+                    'connecteur': conn,
+                })
+            elif ref:
+                parent_val = str(ref.get('parent_valeur') or '')
+                attr_lbl = f"{ref['attribut']} — {parent_val}" if parent_val else str(ref['attribut'])
+                synced.append({
+                    'attribut': attr_lbl,
+                    'code': code,
+                    'valeur': ref['valeur'],
+                    'type': ref['type'],
+                    'connecteur': conn,
+                })
+            else:
+                synced.append({
+                    'attribut': 'Qualificatif',
+                    'code': code,
+                    'valeur': code,
+                    'type': 'transversal',
+                    'connecteur': conn,
+                })
+
+        for a in attributs:
+            code = a.get('code', '')
+            if code and code in seen_codes:
+                continue
+            if code:
+                seen_codes.add(code)
+            synced.append({
+                **a,
+                'connecteur': None if len(synced) == 0 else (a.get('connecteur') or 'ET'),
+            })
+        return synced
+
+    def _create_dispositions(self, data: dict[str, Any], user: dict[str, Any]) -> None:
+        id_texte = clean_int_or_none(data.get('id_texte'))
+        regime = clean_str(data.get('regime'), 150)
+        verbatim = clean_str(data.get('verbatim'), 5000)
+        if id_texte is None or not regime:
             self._send_json(
-                {'detail': 'Sélectionnez au moins une portée (activité ZPF, thème transversal ou texte général).'},
+                {'detail': 'Les champs texte et régime réglementaire sont obligatoires.'},
                 code=400,
             )
+            return
+        if not verbatim:
+            self._send_json(
+                {'detail': 'Le verbatim (phrase source du texte) est obligatoire.'},
+                code=400,
+            )
+            return
+
+        portees, portees_err = self._parse_disposition_portees(data)
+        if portees_err:
+            self._send_json({'detail': portees_err}, code=400)
+            return
+
+        base_attributs, attrs_err = self._parse_disposition_attributs(data)
+        if attrs_err:
+            self._send_json({'detail': attrs_err}, code=400)
             return
 
         parent_ids_raw = data.get('parent_ids')
@@ -1712,8 +1986,56 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         else:
             parent_ids = [clean_int_or_none(data.get('id_disposition_parente'))]
 
-        attributs = data.get('attributs') if isinstance(data.get('attributs'), list) else []
+        per_parent_raw = data.get('per_parent_portees')
+        resolved_entries: list[tuple[int | None, list[dict[str, Any]], list[dict[str, Any]]]] = []
+        if per_parent_raw is not None:
+            if not isinstance(per_parent_raw, dict):
+                self._send_json({'detail': 'Format de per_parent_portees invalide.'}, code=400)
+                return
+            for pid in parent_ids:
+                custom_raw = per_parent_raw.get(str(pid)) if pid is not None else None
+                if custom_raw is not None:
+                    p_portees, p_err = self._parse_disposition_portees({'portees': custom_raw})
+                    if p_err:
+                        self._send_json({'detail': p_err}, code=400)
+                        return
+                    qualif_codes = {
+                        p['code_portee'] for p in p_portees if p.get('type_portee') == 'Qualificatif'
+                    }
+                    filtered_attrs = [a for a in base_attributs if a.get('code') in qualif_codes]
+                    p_attrs = self._sync_qualificatif_attributs(p_portees, filtered_attrs)
+                else:
+                    p_portees = portees
+                    p_attrs = self._sync_qualificatif_attributs(portees, base_attributs)
+                if not p_portees and not p_attrs:
+                    self._send_json(
+                        {
+                            'detail': (
+                                'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).'
+                            )
+                        },
+                        code=400,
+                    )
+                    return
+                resolved_entries.append((pid, p_portees, p_attrs))
+        else:
+            synced_attributs = self._sync_qualificatif_attributs(portees, base_attributs)
+            if not portees and not synced_attributs:
+                self._send_json(
+                    {
+                        'detail': (
+                            'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).'
+                        )
+                    },
+                    code=400,
+                )
+                return
+            for pid in parent_ids:
+                resolved_entries.append((pid, portees, synced_attributs))
+
         zone_ids = parse_int_list(data.get('zone_ids'))
+        non_null_parents = [pid for pid, _, _ in resolved_entries if pid is not None]
+        groupe_exception_uid = str(uuid.uuid4()) if len(non_null_parents) > 1 else None
 
         created_items: list[dict[str, Any]] = []
         with LOCK, db.get_conn() as conn:
@@ -1723,55 +2045,83 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             if not self._check_texte_not_locked(conn, id_texte):
                 return
 
-            for parent_id in parent_ids:
-                for tp, code_p in portees:
-                    row = conn.execute(
-                        """
-                        INSERT INTO t_disposition (
-                            id_texte, type_portee, code_portee, regime, attributs,
-                            condition_temporelle, condition_quantitative, condition_autre,
-                            article, verbatim, id_disposition_parente
-                        ) VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)
-                        RETURNING *
-                        """,
-                        (
-                            id_texte,
-                            tp,
-                            code_p,
-                            regime,
-                            json.dumps(attributs, ensure_ascii=False),
-                            clean_str(data.get('condition_temporelle'), 500),
-                            clean_str(data.get('condition_quantitative'), 500),
-                            clean_str(data.get('condition_autre'), 2000),
-                            clean_str(data.get('article'), 150),
-                            clean_str(data.get('verbatim'), 5000),
-                            parent_id,
-                        ),
-                    ).fetchone()
-                    did = row['id_disposition']
-                    for zid in zone_ids:
-                        conn.execute(
-                            'INSERT INTO cor_disposition_zone (id_disposition, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
-                            (did, zid),
-                        )
-                    created_items.append(
-                        repository.serialize_disposition(conn, row, has_global_write=True)
+            for parent_id, entry_portees, entry_attributs in resolved_entries:
+                primary_tp = entry_portees[0]['type_portee'] if entry_portees else ''
+                primary_cp = entry_portees[0]['code_portee'] if entry_portees else ''
+                portees_json = json.dumps(entry_portees, ensure_ascii=False)
+                attributs_json = json.dumps(entry_attributs, ensure_ascii=False)
+                row = conn.execute(
+                    """
+                    INSERT INTO t_disposition (
+                        id_texte, type_portee, code_portee, portees, regime, attributs,
+                        condition_temporelle, condition_quantitative, condition_autre,
+                        article, alinea, verbatim, id_disposition_parente, id_groupe_exception
+                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s)
+                    RETURNING *
+                    """,
+                    (
+                        id_texte,
+                        primary_tp,
+                        primary_cp,
+                        portees_json,
+                        regime,
+                        attributs_json,
+                        clean_str(data.get('condition_temporelle'), 500),
+                        clean_str(data.get('condition_quantitative'), 500),
+                        clean_str(data.get('condition_autre'), 2000),
+                        clean_str(data.get('article'), 150),
+                        clean_str(data.get('alinea'), 150),
+                        verbatim,
+                        parent_id,
+                        groupe_exception_uid if parent_id is not None else None,
+                    ),
+                ).fetchone()
+                did = row['id_disposition']
+                for zid in zone_ids:
+                    conn.execute(
+                        'INSERT INTO cor_disposition_zone (id_disposition, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
+                        (did, zid),
                     )
+                created_items.append(
+                    repository.serialize_disposition(conn, row, has_global_write=True)
+                )
 
         self._send_json({'created': created_items, 'count': len(created_items)}, code=201)
 
     def _update_disposition(self, did: int, data: dict[str, Any], user: dict[str, Any]) -> None:
-        type_portee = clean_str(data.get('type_portee'), 50)
         regime = clean_str(data.get('regime'), 150)
-        code_portee = '' if type_portee == 'Texte' else clean_str(data.get('code_portee'), 250)
-        if not type_portee or not regime:
-            self._send_json({'detail': 'Type de portée et régime obligatoires.'}, code=400)
+        verbatim = clean_str(data.get('verbatim'), 5000)
+        if not regime:
+            self._send_json({'detail': 'Le régime réglementaire est obligatoire.'}, code=400)
             return
-        if type_portee not in VALID_TYPES_PORTEE:
-            self._send_json({'detail': f'Type de portée invalide : {type_portee}.'}, code=400)
+        if not verbatim:
+            self._send_json(
+                {'detail': 'Le verbatim (phrase source du texte) est obligatoire.'},
+                code=400,
+            )
             return
-        if type_portee != 'Texte' and not code_portee:
-            self._send_json({'detail': 'Code de portée obligatoire.'}, code=400)
+
+        portees, portees_err = self._parse_disposition_portees(data)
+        if portees_err:
+            self._send_json({'detail': portees_err}, code=400)
+            return
+
+        attributs, attrs_err = self._parse_disposition_attributs(data)
+        if attrs_err:
+            self._send_json({'detail': attrs_err}, code=400)
+            return
+
+        attributs = self._sync_qualificatif_attributs(portees, attributs)
+
+        if not portees and not attributs:
+            self._send_json(
+                {
+                    'detail': (
+                        'Sélectionnez au moins une portée (activité ZPF, thème transversal ou qualificatif).'
+                    )
+                },
+                code=400,
+            )
             return
 
         parent_id = clean_int_or_none(data.get('id_disposition_parente'))
@@ -1779,7 +2129,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'detail': 'Une disposition ne peut pas être sa propre parente.'}, code=400)
             return
 
-        attributs = data.get('attributs') if isinstance(data.get('attributs'), list) else []
+        primary_tp = portees[0]['type_portee'] if portees else ''
+        primary_cp = portees[0]['code_portee'] if portees else ''
+        portees_json = json.dumps(portees, ensure_ascii=False)
+        attributs_json = json.dumps(attributs, ensure_ascii=False)
+
         with LOCK, db.get_conn() as conn:
             existing = conn.execute(
                 'SELECT id_texte FROM t_disposition WHERE id_disposition = %s',
@@ -1797,22 +2151,24 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             row = conn.execute(
                 """
                 UPDATE t_disposition SET
-                    type_portee = %s, code_portee = %s, regime = %s, attributs = %s::jsonb,
+                    type_portee = %s, code_portee = %s, portees = %s::jsonb, regime = %s, attributs = %s::jsonb,
                     condition_temporelle = %s, condition_quantitative = %s, condition_autre = %s,
-                    article = %s, verbatim = %s, id_disposition_parente = %s, updated_at = NOW()
+                    article = %s, alinea = %s, verbatim = %s, id_disposition_parente = %s, updated_at = NOW()
                 WHERE id_disposition = %s
                 RETURNING *
                 """,
                 (
-                    type_portee,
-                    code_portee,
+                    primary_tp,
+                    primary_cp,
+                    portees_json,
                     regime,
-                    json.dumps(attributs, ensure_ascii=False),
+                    attributs_json,
                     clean_str(data.get('condition_temporelle'), 500),
                     clean_str(data.get('condition_quantitative'), 500),
                     clean_str(data.get('condition_autre'), 2000),
                     clean_str(data.get('article'), 150),
-                    clean_str(data.get('verbatim'), 5000),
+                    clean_str(data.get('alinea'), 150),
+                    verbatim,
                     parent_id,
                     did,
                 ),
@@ -1826,3 +2182,114 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     )
             updated = repository.serialize_disposition(conn, row, has_global_write=True)
         self._send_json(updated)
+
+    def _handle_texte_import_file(
+        self,
+        tid: int,
+        filename: str,
+        raw: bytes,
+        mode: str,
+        user: dict[str, Any],
+        *,
+        execute: bool,
+    ) -> None:
+        if not raw:
+            self._send_json({'detail': 'Le fichier importé est vide.'}, code=400)
+            return
+        limit_mb = self._max_upload_mb()
+        if len(raw) > limit_mb * 1024 * 1024:
+            self._send_json({'detail': f'Fichier trop volumineux (max {limit_mb} Mo).'}, code=413)
+            return
+
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            if not self._check_texte_not_locked(conn, tid):
+                return
+
+            try:
+                detected_format, parsed_data = services_import.parse_upload_to_data(raw, filename)
+            except ValueError as exc:
+                self._send_json({'detail': str(exc)}, code=400)
+                return
+
+            if not execute:
+                report, _ = services_import.validate_import_data(
+                    conn, tid, parsed_data, mode=mode,
+                )
+                report['detected_format'] = detected_format
+                self._send_json(report, code=200)
+                return
+
+            try:
+                result = services_import.execute_import_data(
+                    conn, tid, parsed_data, user, mode=mode,
+                )
+            except services_import.ImportValidationError as exc:
+                payload = dict(exc.report)
+                payload['detected_format'] = detected_format
+                payload['detail'] = str(exc)
+                self._send_json(payload, code=400)
+                return
+
+            row = conn.execute(
+                'SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
+            sids = access.get_texte_site_ids(conn, tid, (row or {}).get('id_site'))
+            edit_src = access.get_texte_edit_source(scope, user, row or {}, site_ids=sids)
+            updated_texte = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
+
+        result['detected_format'] = detected_format
+        result['texte'] = updated_texte
+        self._send_json(result, code=201)
+
+    def _handle_texte_import_data(
+        self,
+        tid: int,
+        payload: dict[str, Any],
+        user: dict[str, Any],
+        *,
+        execute: bool,
+    ) -> None:
+        raw_data = payload.get('data')
+        if not isinstance(raw_data, dict):
+            self._send_json({'detail': 'Le champ data (objet zones/dispositions) est obligatoire.'}, code=400)
+            return
+        mode = clean_str(payload.get('mode'), 20) or 'create'
+
+        with LOCK, db.get_conn() as conn:
+            scope = access.compute_write_scope(conn, user)
+            if not self._check_texte_write(conn, user, tid, scope=scope):
+                return
+            if not self._check_texte_not_locked(conn, tid):
+                return
+
+            if not execute:
+                report, _ = services_import.validate_import_data(
+                    conn, tid, raw_data, mode=mode,
+                )
+                self._send_json(report, code=200)
+                return
+
+            try:
+                result = services_import.execute_import_data(
+                    conn, tid, raw_data, user, mode=mode,
+                )
+            except services_import.ImportValidationError as exc:
+                err_payload = dict(exc.report)
+                err_payload['detail'] = str(exc)
+                self._send_json(err_payload, code=400)
+                return
+
+            row = conn.execute(
+                'SELECT id_site, created_by_id FROM t_texte WHERE id_texte = %s',
+                (tid,),
+            ).fetchone()
+            sids = access.get_texte_site_ids(conn, tid, (row or {}).get('id_site'))
+            edit_src = access.get_texte_edit_source(scope, user, row or {}, site_ids=sids)
+            updated_texte = repository.get_texte(conn, tid, edit_source=edit_src, user=user)
+
+        result['texte'] = updated_texte
+        self._send_json(result, code=201)

@@ -15,12 +15,16 @@ import type * as LeafletNS from 'leaflet';
 import { CicadaSite, Disposition, Texte, Zone } from '../../../core/models/zonages.models';
 import { UiService } from '../../../core/services/ui.service';
 import { ZONE_COLORS, ZonagesStoreService } from '../../../core/services/zonages-store.service';
+import { PorteesDisplayComponent } from '../../../shared/components/disposition-logic/portees-display.component';
 import { TagBadgeComponent } from '../../../shared/components/tag-badge/tag-badge.component';
+import { TexteLifecycleTimelineComponent } from '../../../shared/components/texte-lifecycle-timeline/texte-lifecycle-timeline.component';
 import { attachBaseLayers, escapeHtml, getLeaflet } from '../../../shared/map-layers';
 import { DispositionsTabComponent } from '../../dispositions/dispositions-tab.component';
 import { ZonesTabComponent } from '../../zones/zones-tab.component';
 import { TexteFormComponent } from '../texte-form.component';
+import { TexteArborescenceComponent } from './texte-arborescence.component';
 import { TexteExportsComponent } from './texte-exports.component';
+import { TexteSettingsComponent } from './texte-settings.component';
 import { TexteSidebarComponent } from './texte-sidebar.component';
 
 interface SyntheseDispositionGroup {
@@ -28,23 +32,17 @@ interface SyntheseDispositionGroup {
   kids: Disposition[];
 }
 
-const GEOMETRY_TYPE_LABELS: Record<string, string> = {
-  Polygon: 'Polygone',
-  MultiPolygon: 'Multi-polygone',
-  LineString: 'Ligne',
-  MultiLineString: 'Multi-ligne',
-  Point: 'Point',
-  MultiPoint: 'Multi-point',
-  GeometryCollection: 'Collection',
-};
-
 @Component({
   selector: 'app-texte-detail',
   standalone: true,
   imports: [
     TagBadgeComponent,
+    PorteesDisplayComponent,
+    TexteLifecycleTimelineComponent,
     TexteSidebarComponent,
+    TexteArborescenceComponent,
     TexteExportsComponent,
+    TexteSettingsComponent,
     TexteFormComponent,
     ZonesTabComponent,
     DispositionsTabComponent,
@@ -71,11 +69,6 @@ export class TexteDetailComponent implements OnDestroy {
   readonly texte = computed<Texte | null>(() => this.store.selectedTexte());
 
   readonly isLocked = computed<boolean>(() => this.store.isTexteLocked(this.texte()));
-
-  readonly hasTexteFilled = computed<boolean>(() => {
-    const t = this.texte();
-    return Boolean((t?.nom_reglementation || '').trim() && (t?.titre_texte || '').trim());
-  });
 
   readonly canValidate = computed<boolean>(() => this.store.canValidateTexte(this.texte()));
 
@@ -154,10 +147,14 @@ export class TexteDetailComponent implements OnDestroy {
         return 'Zones géographiques';
       case 'dispositions':
         return 'Dispositions & Exceptions';
+      case 'arborescence':
+        return "Tableau d'arborescence";
       case 'edit-texte':
-        return 'Paramétrage du texte';
+        return 'Modification du texte';
       case 'exports':
         return 'Exports';
+      case 'settings':
+        return 'Paramètres';
       default:
         return null;
     }
@@ -209,11 +206,6 @@ export class TexteDetailComponent implements OnDestroy {
     return ZONE_COLORS[index % ZONE_COLORS.length];
   }
 
-  formatGeometryType(zone: Zone): string {
-    if (!zone.geom_json?.type) return 'Sans géom.';
-    return GEOMETRY_TYPE_LABELS[zone.geom_json.type] || zone.geom_json.type;
-  }
-
   formatSurface(surface: number | null | undefined): string {
     if (surface === null || surface === undefined) return '—';
     return `${surface.toLocaleString('fr-FR')} ha`;
@@ -223,7 +215,7 @@ export class TexteDetailComponent implements OnDestroy {
     return `./api/documents/${encodeURIComponent(filename)}`;
   }
 
-  exportUrl(format: 'json' | 'csv' | 'geojson', idTexte: number): string {
+  exportUrl(format: 'xlsx' | 'csv' | 'geojson', idTexte: number): string {
     return `./api/export/${format}?id_texte=${idTexte}`;
   }
 

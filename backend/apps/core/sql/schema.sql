@@ -70,22 +70,30 @@ CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".cor_texte_zone (
 CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".t_disposition (
     id_disposition SERIAL PRIMARY KEY,
     id_texte INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_texte(id_texte) ON DELETE CASCADE,
-    type_portee TEXT NOT NULL,
+    type_portee TEXT NOT NULL DEFAULT '',
     code_portee TEXT NOT NULL DEFAULT '',
+    portees JSONB NOT NULL DEFAULT '[]'::jsonb,
     regime TEXT NOT NULL,
     attributs JSONB NOT NULL DEFAULT '[]'::jsonb,
     condition_temporelle TEXT NOT NULL DEFAULT '',
     condition_quantitative TEXT NOT NULL DEFAULT '',
     condition_autre TEXT NOT NULL DEFAULT '',
     article TEXT NOT NULL DEFAULT '',
+    alinea TEXT NOT NULL DEFAULT '',
     verbatim TEXT NOT NULL DEFAULT '',
     id_disposition_parente INTEGER REFERENCES "{{SCHEMA}}".t_disposition(id_disposition) ON DELETE CASCADE,
+    id_groupe_exception TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE "{{SCHEMA}}".t_disposition ADD COLUMN IF NOT EXISTS portees JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE "{{SCHEMA}}".t_disposition ADD COLUMN IF NOT EXISTS alinea TEXT NOT NULL DEFAULT '';
+ALTER TABLE "{{SCHEMA}}".t_disposition ADD COLUMN IF NOT EXISTS id_groupe_exception TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_mod_disp_texte ON "{{SCHEMA}}".t_disposition(id_texte);
 CREATE INDEX IF NOT EXISTS idx_mod_disp_parent ON "{{SCHEMA}}".t_disposition(id_disposition_parente);
+CREATE INDEX IF NOT EXISTS idx_mod_disp_groupe_exc ON "{{SCHEMA}}".t_disposition(id_groupe_exception);
 
 CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".cor_disposition_zone (
     id_disposition INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_disposition(id_disposition) ON DELETE CASCADE,

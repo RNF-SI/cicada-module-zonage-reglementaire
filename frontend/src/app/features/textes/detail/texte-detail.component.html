@@ -1,7 +1,7 @@
 @if (texte(); as t) {
   <div
     class="texte-detail-layout"
-    [class.texte-detail-layout--exports]="store.texteDetailSection() === 'exports'"
+    [class.texte-detail-layout--exports]="store.texteDetailSection() === 'exports' || store.texteDetailSection() === 'settings'"
   >
     <!-- Sidebar vert pâle (identique à Plans de gestion) -->
     <app-texte-sidebar [texte]="t" />
@@ -9,11 +9,14 @@
     <!-- Contenu principal à droite de la sidebar -->
     <div
       class="texte-detail-main"
-      [class.texte-detail-main--exports]="store.texteDetailSection() === 'exports'"
+      [class.texte-detail-main--exports]="store.texteDetailSection() === 'exports' || store.texteDetailSection() === 'settings'"
     >
-      @if (store.texteDetailSection() !== 'exports') {
+      @if (store.texteDetailSection() !== 'exports' && store.texteDetailSection() !== 'settings') {
       <!-- Hero Section CICADA (style Plan de gestion) -->
-      <section class="hero-section hero-section--detail">
+      <section
+        class="hero-section hero-section--detail"
+        [class.hero-section--arborescence]="store.texteDetailSection() === 'arborescence'"
+      >
         <div class="hero-background">
           <div class="hero-pattern"></div>
         </div>
@@ -72,18 +75,24 @@
           <!-- En-tête du texte -->
           <div class="detail-hero-header">
             <div class="detail-hero-subtitle">
-              <i class="fi fi-rr-document" aria-hidden="true"></i>
-              <span>TEXTE RÉGLEMENTAIRE</span>
-              <span class="detail-hero-sep" aria-hidden="true">·</span>
-              <span>#{{ t.id_texte }}</span>
-              @if (t.type_texte) {
+              @if (store.texteDetailSection() === 'arborescence') {
+                <i class="fi fi-rr-apps" aria-hidden="true"></i>
+                <span>TABLEAU D'ARBORESCENCE</span>
+              } @else {
+                <i class="fi fi-rr-document" aria-hidden="true"></i>
+                <span>TEXTE RÉGLEMENTAIRE</span>
                 <span class="detail-hero-sep" aria-hidden="true">·</span>
-                <span>{{ t.type_texte }}</span>
+                <span>#{{ t.id_texte }}</span>
+                @if (t.type_texte) {
+                  <span class="detail-hero-sep" aria-hidden="true">·</span>
+                  <span>{{ t.type_texte }}</span>
+                }
               }
             </div>
 
             <h1 class="detail-hero-title">{{ t.nom_reglementation }}</h1>
 
+            @if (store.texteDetailSection() !== 'arborescence') {
             <div class="detail-hero-meta">
               @if (t.titre_texte) {
                 <div class="meta-row meta-row--official-title">
@@ -158,7 +167,7 @@
                   (click)="store.validateTexteIntegration(t)"
                 >
                   <i class="fi fi-rr-check" aria-hidden="true"></i>
-                  <span>Valider l'intégration</span>
+                  <span>Valider l'intégration du texte</span>
                 </button>
 
                 <button
@@ -167,7 +176,7 @@
                   (click)="store.switchTexteSection('edit-texte')"
                 >
                   <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-                  <span>Modifier les informations</span>
+                  <span>Modifier le texte réglementaire</span>
                 </button>
               }
 
@@ -197,11 +206,11 @@
                   <i class="fi fi-rr-angle-small-down" aria-hidden="true"></i>
                 </button>
                 <div class="dropdown-menu" role="menu">
-                  <a class="dropdown-item" [href]="exportUrl('json', t.id_texte)" download role="menuitem">
-                    <i class="fi fi-rr-file-code" aria-hidden="true"></i>
+                  <a class="dropdown-item" [href]="exportUrl('xlsx', t.id_texte)" download role="menuitem">
+                    <i class="fi fi-rr-file-spreadsheet" aria-hidden="true"></i>
                     <span>
-                      <strong>Standard JSON (ce texte)</strong>
-                      <small>Export complet conforme ZPF</small>
+                      <strong>Données brutes Excel (ce texte)</strong>
+                      <small>Classeur complet réimportable (.xlsx)</small>
                     </span>
                   </a>
                   <a class="dropdown-item" [href]="exportUrl('csv', t.id_texte)" download role="menuitem">
@@ -234,10 +243,12 @@
                 </div>
               </div>
             </div>
+            }
           </div>
         </div>
       </section>
 
+      @if (store.texteDetailSection() !== 'arborescence') {
       <!-- Bandeau de verrouillage / lecture seule / chaîne de saisie -->
       @if (isLocked() && t.can_edit) {
         <div class="lock-banner" role="status">
@@ -269,28 +280,9 @@
             </button>
           }
         </div>
-      } @else {
-        <!-- Chaîne de saisie guidée : Texte -> Zones -> Dispositions -> Synthèse & Validation -->
+      } @else if (store.texteDetailSection() === 'zones' || store.texteDetailSection() === 'dispositions') {
+        <!-- Chaîne de saisie guidée : Zones -> Dispositions -->
         <nav class="pipeline-stepper" aria-label="Chaîne de saisie réglementaire">
-          <button
-            type="button"
-            class="pipeline-step"
-            [class.pipeline-step--done]="hasTexteFilled()"
-            [class.pipeline-step--active]="store.texteDetailSection() === 'edit-texte'"
-            (click)="store.switchTexteSection('edit-texte')"
-          >
-            <span class="pipeline-step__num">
-              @if (hasTexteFilled()) {
-                <i class="fi fi-rr-check" aria-hidden="true"></i>
-              } @else {
-                1
-              }
-            </span>
-            <span class="pipeline-step__label">1. Texte</span>
-          </button>
-
-          <span class="pipeline-arrow" aria-hidden="true"><i class="fi fi-rr-angle-small-right"></i></span>
-
           <button
             type="button"
             class="pipeline-step"
@@ -302,10 +294,10 @@
               @if (texteZones().length > 0) {
                 <i class="fi fi-rr-check" aria-hidden="true"></i>
               } @else {
-                2
+                1
               }
             </span>
-            <span class="pipeline-step__label">2. Zones ({{ texteZones().length }})</span>
+            <span class="pipeline-step__label">1. Zones ({{ texteZones().length }})</span>
           </button>
 
           <span class="pipeline-arrow" aria-hidden="true"><i class="fi fi-rr-angle-small-right"></i></span>
@@ -321,24 +313,13 @@
               @if (texteDispositions().length > 0) {
                 <i class="fi fi-rr-check" aria-hidden="true"></i>
               } @else {
-                3
+                2
               }
             </span>
-            <span class="pipeline-step__label">3. Dispositions ({{ texteDispositions().length }})</span>
-          </button>
-
-          <span class="pipeline-arrow" aria-hidden="true"><i class="fi fi-rr-angle-small-right"></i></span>
-
-          <button
-            type="button"
-            class="pipeline-step"
-            [class.pipeline-step--active]="store.texteDetailSection() === 'overview'"
-            (click)="store.switchTexteSection('overview')"
-          >
-            <span class="pipeline-step__num">4</span>
-            <span class="pipeline-step__label">4. Synthèse &amp; Validation</span>
+            <span class="pipeline-step__label">2. Dispositions ({{ texteDispositions().length }})</span>
           </button>
         </nav>
+      }
       }
       }
 
@@ -414,7 +395,6 @@
                                 }
                               </div>
                               <div class="synthese-item-badges">
-                                <span class="tag tag--neutral">{{ formatGeometryType(z) }}</span>
                                 @if (z.surface_ha !== null && z.surface_ha !== undefined) {
                                   <span class="tag tag--info">{{ formatSurface(z.surface_ha) }}</span>
                                 }
@@ -502,10 +482,13 @@
                                 <div class="synthese-item-body">
                                   <div class="synthese-item-title-line">
                                     @if (group.root.article) {
-                                      <span class="tag tag--primary">{{ group.root.article }}</span>
+                                      <span class="tag tag--primary">{{ store.formatArticle(group.root.article) }}</span>
+                                    }
+                                    @if (group.root.alinea) {
+                                      <span class="tag tag--alinea">{{ store.formatAlinea(group.root.alinea) }}</span>
                                     }
                                     <span class="synthese-item-label">
-                                      {{ store.porteeLabel(group.root.type_portee, group.root.code_portee) }}
+                                      <app-portees-display [disposition]="group.root" [compact]="true" />
                                     </span>
                                   </div>
                                   @if (group.root.verbatim) {
@@ -537,9 +520,17 @@
                                     >
                                       <span class="synthese-exception-arrow" aria-hidden="true">↳</span>
                                       <div class="synthese-exception-body">
-                                        <span class="synthese-exception-label">
-                                          {{ store.porteeLabel(k.type_portee, k.code_portee) }}
-                                        </span>
+                                        <div class="synthese-item-title-line">
+                                          @if (k.article) {
+                                            <span class="tag tag--primary tag--xs">{{ store.formatArticle(k.article) }}</span>
+                                          }
+                                          @if (k.alinea) {
+                                            <span class="tag tag--alinea tag--xs">{{ store.formatAlinea(k.alinea) }}</span>
+                                          }
+                                          <span class="synthese-exception-label">
+                                            <app-portees-display [disposition]="k" [compact]="true" />
+                                          </span>
+                                        </div>
                                         @if (k.verbatim) {
                                           <span class="synthese-item-sub">« {{ k.verbatim }} »</span>
                                         }
@@ -656,52 +647,9 @@
                   }
                 </div>
               </div>
-
-              <!-- Encart final de validation directement dans la synthèse (si en cours d'intégration) -->
-              @if (t.can_edit && !isLocked()) {
-                <div
-                  class="integration-validation-card synthese-validation-cta"
-                  [class.integration-validation-card--incomplete]="!canValidate()"
-                >
-                  <div class="integration-validation-card__body">
-                    <div class="integration-validation-card__head">
-                      <i
-                        class="fi"
-                        [class.fi-rr-file-check]="canValidate()"
-                        [class.fi-rr-exclamation]="!canValidate()"
-                        aria-hidden="true"
-                      ></i>
-                      <div>
-                        <h3>Finaliser et valider l'intégration du texte</h3>
-                        @if (canValidate()) {
-                          <p>
-                            Vérifiez la synthèse ci-dessus ({{ texteZones().length }} zone(s), {{ texteDispositions().length }} disposition(s)), puis validez pour enregistrer la validation et verrouiller le texte.
-                          </p>
-                        } @else {
-                          <p class="integration-validation-card__warning">
-                            {{ validationBlockerMessage() }}
-                          </p>
-                        }
-                      </div>
-                    </div>
-                  </div>
-                  <div class="integration-validation-card__actions">
-                    <button
-                      type="button"
-                      class="btn btn-primary"
-                      [disabled]="store.validatingTexteId() === t.id_texte || !canValidate()"
-                      [title]="validationBlockerMessage() || 'Valider l\'intégration du texte'"
-                      (click)="store.validateTexteIntegration(t)"
-                    >
-                      <i class="fi fi-rr-check-circle" aria-hidden="true"></i>
-                      <span>Valider l'intégration</span>
-                    </button>
-                  </div>
-                </div>
-              }
             </div>
 
-            <!-- Colonne latérale droite (Site, Acteurs, Carte aperçu, Documents — style Plans de gestion) -->
+            <!-- Colonne latérale droite (Site, Acteurs, Carte aperçu, Cycle de vie, Documents — style Plans de gestion) -->
             <aside class="detail-side-column">
               <!-- Carte Site(s) -->
               <div class="side-card">
@@ -838,10 +786,53 @@
                 </button>
               </div>
 
-              <!-- Carte Documents & Source officielle -->
+              <!-- Carte Tableau d'arborescence (identique à Plans de gestion) -->
+              <div class="side-card">
+                <div class="side-card__header">
+                  <div class="section-icon-badge section-icon-badge--pale-green" aria-hidden="true">
+                    <i class="fi fi-rr-apps"></i>
+                  </div>
+                  <h3>Tableau d'arborescence</h3>
+                </div>
+                <div class="side-card__divider"></div>
+
+                <p class="side-card-arbo-desc">
+                  Visualisez l'articulation entre zones, articles, dispositions et exceptions de ce texte.
+                </p>
+
+                <button
+                  type="button"
+                  class="btn-side-card-action"
+                  data-testid="btn-view-arborescence"
+                  (click)="store.switchTexteSection('arborescence')"
+                >
+                  <i class="fi fi-rr-apps" aria-hidden="true"></i>
+                  <span>Voir le tableau d'arborescence</span>
+                </button>
+              </div>
+
+              <!-- Carte Suivi réglementaire (remaniée depuis Plans de gestion pour Zonages réglementaires) -->
               <div class="side-card">
                 <div class="side-card__header">
                   <div class="section-icon-badge section-icon-badge--primary" aria-hidden="true">
+                    <i class="fi fi-rr-time-past"></i>
+                  </div>
+                  <h3>Suivi réglementaire</h3>
+                </div>
+                <div class="side-card__divider"></div>
+
+                <app-texte-lifecycle-timeline
+                  [currentTexte]="t"
+                  [allTextes]="store.textes()"
+                  [canValidate]="canValidate()"
+                  (selectTexte)="openModifiedTexte($event)"
+                />
+              </div>
+
+              <!-- Carte Documents & Source officielle -->
+              <div class="side-card">
+                <div class="side-card__header">
+                  <div class="section-icon-badge section-icon-badge--salmon" aria-hidden="true">
                     <i class="fi fi-rr-folder"></i>
                   </div>
                   <h3>Documents &amp; Sources</h3>
@@ -901,6 +892,15 @@
         </section>
       }
 
+      <!-- ================= SOUS-VUE : TABLEAU D'ARBORESCENCE ================= -->
+      @if (store.texteDetailSection() === 'arborescence') {
+        <app-texte-arborescence
+          [texte]="t"
+          [zones]="texteZones()"
+          [dispositions]="texteDispositions()"
+        />
+      }
+
       <!-- ================= SOUS-VUE : PARAMÉTRAGE / ÉDITION TEXTE ================= -->
       @if (store.texteDetailSection() === 'edit-texte') {
         <section class="detail-subview-section">
@@ -916,6 +916,15 @@
       <!-- ================= SOUS-VUE : EXPORTS DU TEXTE ET DES ZONES ================= -->
       @if (store.texteDetailSection() === 'exports') {
         <app-texte-exports
+          [texte]="t"
+          [zones]="texteZones()"
+          [dispositions]="texteDispositions()"
+        />
+      }
+
+      <!-- ================= SOUS-VUE : PARAMÈTRES & IMPORT DU TEXTE ================= -->
+      @if (store.texteDetailSection() === 'settings') {
+        <app-texte-settings
           [texte]="t"
           [zones]="texteZones()"
           [dispositions]="texteDispositions()"
