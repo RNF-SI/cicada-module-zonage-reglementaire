@@ -10,6 +10,7 @@ import {
   effect,
   inject,
   signal,
+  untracked,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import type * as LeafletNS from 'leaflet';
@@ -272,11 +273,30 @@ export class ZonesTabComponent implements OnDestroy {
   });
 
   constructor() {
+    let lastResetSeq = this.store.formResetSeq();
+
     effect(() => {
       const trigger = this.store.createTrigger();
       if (trigger && trigger.tab === 'zones') {
-        this.openZoneModal(null);
+        untracked(() => {
+          this.store.clearCreateTrigger();
+          this.openZoneModal(null);
+        });
       }
+    });
+
+    effect(() => {
+      const seq = this.store.formResetSeq();
+      if (seq !== lastResetSeq) {
+        lastResetSeq = seq;
+        untracked(() => this.closeZoneModalLocal());
+      }
+    });
+
+    effect(() => {
+      const restoreSeq = this.store.historyRestoreSeq();
+      if (restoreSeq === 0) return;
+      untracked(() => this.syncSubFormFromHistory());
     });
 
     // Maintient la page courante dans les bornes quand la liste filtrée change
@@ -513,7 +533,36 @@ export class ZonesTabComponent implements OnDestroy {
     }
   }
 
-  openZoneModal(zone: Zone | null, siteToPrefill: CicadaSite | null = null): void {
+  private syncSubFormFromHistory(): void {
+    const sub = this.store.activeSubForm();
+    if (sub?.kind === 'zone-create') {
+      if (this.canEditScoped() && !this.lockedSig()) {
+        const site = sub.prefillSiteId
+          ? this.store.cicadaSitesById()[sub.prefillSiteId] ?? null
+          : null;
+        this.openZoneModal(null, site, true);
+      } else {
+        this.closeZoneModalLocal();
+      }
+      return;
+    }
+    if (sub?.kind === 'zone-edit') {
+      const zone = this.store.zones().find((z) => z.id_zone === sub.zoneId) ?? null;
+      if (zone && zone.can_edit && !zone.is_locked && !this.lockedSig()) {
+        this.openZoneModal(zone, null, true);
+      } else {
+        this.closeZoneModalLocal();
+      }
+      return;
+    }
+    this.closeZoneModalLocal();
+  }
+
+  openZoneModal(
+    zone: Zone | null,
+    siteToPrefill: CicadaSite | null = null,
+    fromHistory = false,
+  ): void {
     if (this.lockedSig() || zone?.is_locked) {
       this.ui.showToast(
         "Ce texte est validé et verrouillé en lecture seule. Cliquez sur « Modifier ce texte » pour le déverrouiller.",
@@ -535,16 +584,29 @@ export class ZonesTabComponent implements OnDestroy {
     this.editingZone.set(zone);
     this.prefillSite.set(siteToPrefill);
     this.modalOpen.set(true);
+    if (!fromHistory) {
+      this.store.pushSubFormHistory(
+        zone
+          ? { kind: 'zone-edit', zoneId: zone.id_zone }
+          : { kind: 'zone-create', prefillSiteId: siteToPrefill?.id_site ?? null },
+      );
+    }
   }
 
-  closeZoneModal(): void {
+  private closeZoneModalLocal(): void {
     this.modalOpen.set(false);
     this.editingZone.set(null);
     this.prefillSite.set(null);
   }
 
+  closeZoneModal(): void {
+    this.closeZoneModalLocal();
+    this.store.closeSubFormHistory();
+  }
+
   async onZoneSaved(_ev: ZoneSavedEvent): Promise<void> {
-    this.closeZoneModal();
+    this.closeZoneModalLocal();
+    this.store.closeSubFormHistory();
     await this.store.refreshAllData();
   }
 

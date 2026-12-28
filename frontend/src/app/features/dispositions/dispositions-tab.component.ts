@@ -1,4 +1,14 @@
-import { Component, ElementRef, Input, OnDestroy, computed, effect, inject, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Input,
+  OnDestroy,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { Disposition, Texte, Zone } from '../../core/models/zonages.models';
@@ -157,10 +167,15 @@ export class DispositionsTabComponent implements OnDestroy {
   });
 
   constructor() {
+    let lastResetSeq = this.store.formResetSeq();
+
     effect(() => {
       const trigger = this.store.createTrigger();
       if (trigger && trigger.tab === 'dispositions') {
-        this.openForm({});
+        untracked(() => {
+          this.store.clearCreateTrigger();
+          this.openForm({});
+        });
       }
     });
 
@@ -182,9 +197,16 @@ export class DispositionsTabComponent implements OnDestroy {
 
     effect(() => {
       const seq = this.store.formResetSeq();
-      if (seq > 0) {
-        this.closeForm();
+      if (seq !== lastResetSeq) {
+        lastResetSeq = seq;
+        untracked(() => this.closeFormLocal());
       }
+    });
+
+    effect(() => {
+      const restoreSeq = this.store.historyRestoreSeq();
+      if (restoreSeq === 0) return;
+      untracked(() => this.syncSubFormFromHistory());
     });
 
     effect(() => {
@@ -287,7 +309,59 @@ export class DispositionsTabComponent implements OnDestroy {
     this.selectedParentIds.set([]);
   }
 
-  openForm(ctx: DispositionFormContext): void {
+  private syncSubFormFromHistory(): void {
+    const sub = this.store.activeSubForm();
+    const byId = this.dispositionsById();
+
+    if (sub?.kind === 'disp-edit') {
+      const disp = byId[sub.dispositionId];
+      if (disp && disp.can_edit && !disp.is_locked && !this.lockedSig()) {
+        this.openForm({ disposition: disp }, true);
+      } else {
+        this.closeFormLocal();
+      }
+      return;
+    }
+
+    if (sub?.kind === 'disp-create') {
+      if (!this.canEditScoped() || this.lockedSig()) {
+        this.closeFormLocal();
+        return;
+      }
+      if (sub.multiParentIds?.length) {
+        const parents = sub.multiParentIds
+          .map((id) => byId[id])
+          .filter((p): p is Disposition => Boolean(p && p.can_edit && !p.is_locked));
+        if (parents.length > 0) {
+          this.openForm(
+            { multiParents: parents, defaultZoneIds: sub.defaultZoneIds ?? undefined },
+            true,
+          );
+        } else {
+          this.closeFormLocal();
+        }
+        return;
+      }
+      if (sub.parentId) {
+        const parent = byId[sub.parentId];
+        if (parent && parent.can_edit && !parent.is_locked) {
+          this.openForm(
+            { parent, defaultZoneIds: sub.defaultZoneIds ?? undefined },
+            true,
+          );
+        } else {
+          this.closeFormLocal();
+        }
+        return;
+      }
+      this.openForm({ defaultZoneIds: sub.defaultZoneIds ?? undefined }, true);
+      return;
+    }
+
+    this.closeFormLocal();
+  }
+
+  openForm(ctx: DispositionFormContext, fromHistory = false): void {
     if (this.lockedSig() || ctx.disposition?.is_locked || ctx.parent?.is_locked) {
       this.ui.showToast(
         "Ce texte est validé et verrouillé en lecture seule. Cliquez sur « Modifier ce texte » pour le déverrouiller.",
@@ -313,6 +387,23 @@ export class DispositionsTabComponent implements OnDestroy {
     this.formContext.set(ctx);
     if (this.scopedTexteIdSig() === null) {
       this.store.setHeroFormMode(this.heroTitleForContext(ctx));
+    }
+    if (!fromHistory) {
+      if (ctx.disposition) {
+        this.store.pushSubFormHistory({
+          kind: 'disp-edit',
+          dispositionId: ctx.disposition.id_disposition,
+        });
+      } else {
+        this.store.pushSubFormHistory({
+          kind: 'disp-create',
+          parentId: ctx.parent?.id_disposition ?? null,
+          multiParentIds: ctx.multiParents?.length
+            ? ctx.multiParents.map((p) => p.id_disposition)
+            : null,
+          defaultZoneIds: ctx.defaultZoneIds?.length ? [...ctx.defaultZoneIds] : null,
+        });
+      }
     }
   }
 
@@ -346,18 +437,24 @@ export class DispositionsTabComponent implements OnDestroy {
     this.openForm({ multiParents: parents });
   }
 
-  closeForm(): void {
+  private closeFormLocal(): void {
     this.formContext.set(null);
     if (this.store.activeTab() === 'dispositions') {
       this.store.setHeroFormMode(null);
     }
   }
 
+  closeForm(): void {
+    this.closeFormLocal();
+    this.store.closeSubFormHistory();
+  }
+
   async onFormSaved(ev: { clearSelection: boolean }): Promise<void> {
     if (ev.clearSelection) {
       this.selectedParentIds.set([]);
     }
-    this.closeForm();
+    this.closeFormLocal();
+    this.store.closeSubFormHistory();
     await this.store.refreshAllData();
   }
 

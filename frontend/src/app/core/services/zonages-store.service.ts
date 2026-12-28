@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, NgZone, computed, inject, signal } from '@angular/core';
 
 import {
   ActiveRole,
@@ -33,15 +33,37 @@ import {
 import { ApiService } from './api.service';
 import { UiService } from './ui.service';
 import { getCicadaHostOrigin, setCicadaHostOrigin } from '../utils/cicada-host';
+import {
+  BrowserHistoryPayload,
+  ModuleRouteState,
+  SubFormRoute,
+  areRoutesEqual,
+  buildUrlWithHash,
+  createHomeRoute,
+  isBrowserHistoryPayload,
+  isTransientFormRoute,
+  parseRouteFromLocation,
+  serializeRouteToHash,
+} from '../utils/module-history';
 import { normalizeParenCount } from '../../shared/portees-logic';
 import { SearchIndex } from '../../shared/search-index';
 
 export const ZONE_COLORS = ['#025359', '#B74D5D', '#04854B', '#C97B2B', '#4E6B8A', '#8A4F7D'] as const;
 
+interface TrackedHistoryEntry {
+  entryId: number;
+  depth: number;
+  hash: string;
+  isForm: boolean;
+  route: ModuleRouteState;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ZonagesStoreService {
   private readonly api = inject(ApiService);
   private readonly ui = inject(UiService);
+  private readonly ngZone = inject(NgZone);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly loading = signal<boolean>(true);
   readonly context = signal<ModuleContext | null>(null);
@@ -98,6 +120,21 @@ export class ZonagesStoreService {
 
   // Signal pour revenir à la liste de l'onglet actif depuis le fil d'Ariane ou la navigation
   readonly formResetSeq = signal<number>(0);
+
+  // Synchronisation de la navigation interne avec l'historique du navigateur (bouton Précédent / Suivant)
+  readonly activeSubForm = signal<SubFormRoute>(null);
+  readonly historyRestoreSeq = signal<number>(0);
+  private historyInitialized = false;
+  private baselineEntryStamped = false;
+  private urlRewriteBlocked = false;
+  private statePushBlocked = false;
+  private pureHashFallbackActive = false;
+  private expectedProgrammaticHash: string | null = null;
+  private pendingSilentPopHash: string | null = null;
+  private historyStack: TrackedHistoryEntry[] = [];
+  private historyCursor = 0;
+  private historyIdSeq = 0;
+  private readonly pendingSilentPopIds = new Set<number>();
 
   // Signal pour faire défiler vers la section "Droits d'édition & rôles réglementaires"
   readonly scrollToAccessRequestSeq = signal<number>(0);
@@ -319,6 +356,24 @@ export class ZonagesStoreService {
     });
   });
 
+  constructor() {
+    if (typeof window !== 'undefined') {
+      this.initHistoryOnBoot();
+      const popListener = (event: PopStateEvent): void => {
+        this.ngZone.run(() => this.onPopState(event));
+      };
+      const hashListener = (): void => {
+        this.ngZone.run(() => this.onHashChange());
+      };
+      window.addEventListener('popstate', popListener);
+      window.addEventListener('hashchange', hashListener);
+      this.destroyRef.onDestroy(() => {
+        window.removeEventListener('popstate', popListener);
+        window.removeEventListener('hashchange', hashListener);
+      });
+    }
+  }
+
   isEmbeddedInCicada(): boolean {
     return Boolean(window.parent && window.parent !== window);
   }
@@ -357,6 +412,7 @@ export class ZonagesStoreService {
       this.ui.showToast(msg, true);
     } finally {
       this.loading.set(false);
+      this.reconcileHistoryAfterLoad();
     }
   }
 
@@ -441,24 +497,32 @@ export class ZonagesStoreService {
   }
 
   goToModuleHome(): void {
+    this.createTrigger.set(null);
+    this.activeSubForm.set(null);
     this.viewMode.set('home');
     this.selectedTexteId.set(null);
     this.focusedZoneId.set(null);
     this.focusedDispositionId.set(null);
     this.heroFormTitle.set(null);
     this.formResetSeq.update((v) => v + 1);
+    this.commitRouteHistory(this.captureCurrentRoute());
   }
 
   enterExplorer(): void {
+    this.createTrigger.set(null);
+    this.activeSubForm.set(null);
     this.viewMode.set('explorer');
     this.selectedTexteId.set(null);
     this.focusedZoneId.set(null);
     this.focusedDispositionId.set(null);
     this.heroFormTitle.set(null);
     this.formResetSeq.update((v) => v + 1);
+    this.commitRouteHistory(this.captureCurrentRoute());
   }
 
-  enterSaisie(_tab?: TabName): void {
+  enterSaisie(_tab?: TabName, opts?: { replaceHistory?: boolean }): void {
+    this.createTrigger.set(null);
+    this.activeSubForm.set(null);
     this.viewMode.set('saisie');
     this.selectedTexteId.set(null);
     this.focusedZoneId.set(null);
@@ -466,10 +530,11 @@ export class ZonagesStoreService {
     this.heroFormTitle.set(null);
     this.activeTab.set('textes');
     this.formResetSeq.update((v) => v + 1);
+    this.commitRouteHistory(this.captureCurrentRoute(), opts);
   }
 
-  backToTextesList(): void {
-    this.enterSaisie('textes');
+  backToTextesList(opts?: { replaceHistory?: boolean }): void {
+    this.enterSaisie('textes', opts);
   }
 
   openTexteDetail(
@@ -481,8 +546,11 @@ export class ZonagesStoreService {
       focusZoneId?: number | null;
       focusDispositionId?: number | null;
       filterZoneId?: number | null;
+      replaceHistory?: boolean;
     },
   ): void {
+    this.createTrigger.set(null);
+    this.activeSubForm.set(null);
     this.selectedTexteId.set(texteId);
     this.texteDetailSection.set(section);
     this.viewMode.set('texte-detail');
@@ -492,6 +560,9 @@ export class ZonagesStoreService {
     this.dispFilterZoneId.set(opts?.filterZoneId ? String(opts.filterZoneId) : '');
     this.focusedZoneId.set(opts?.focusZoneId ?? null);
     this.focusedDispositionId.set(opts?.focusDispositionId ?? null);
+    this.commitRouteHistory(this.captureCurrentRoute(), {
+      replaceHistory: opts?.replaceHistory,
+    });
 
     if (opts?.autoCreateZone) {
       this.pipelineSeq += 1;
@@ -520,6 +591,8 @@ export class ZonagesStoreService {
       this.backToTextesList();
       return;
     }
+    this.createTrigger.set(null);
+    this.activeSubForm.set(null);
     this.texteDetailSection.set(section);
     this.focusedZoneId.set(focusZoneId);
     this.focusedDispositionId.set(section === 'dispositions' ? focusDispositionId : null);
@@ -530,6 +603,7 @@ export class ZonagesStoreService {
       this.dispFilterZoneId.set('');
     }
     this.formResetSeq.update((v) => v + 1);
+    this.commitRouteHistory(this.captureCurrentRoute());
     if (!(section === 'dispositions' && focusDispositionId !== null)) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -545,6 +619,10 @@ export class ZonagesStoreService {
 
   clearPendingDispCreate(): void {
     this.pendingDispCreate.set(null);
+  }
+
+  clearCreateTrigger(): void {
+    this.createTrigger.set(null);
   }
 
   switchTab(tabName: TabName): void {
@@ -572,6 +650,546 @@ export class ZonagesStoreService {
   backToList(): void {
     this.heroFormTitle.set(null);
     this.formResetSeq.update((v) => v + 1);
+    this.closeSubFormHistory();
+  }
+
+  pushSubFormHistory(subForm: Exclude<SubFormRoute, null>): void {
+    this.activeSubForm.set(subForm);
+    this.commitRouteHistory(this.captureCurrentRoute());
+  }
+
+  closeSubFormHistory(): void {
+    if (this.activeSubForm() === null && !this.historyStack[this.historyCursor]?.isForm) {
+      return;
+    }
+    this.activeSubForm.set(null);
+    this.commitRouteHistory(this.captureCurrentRoute());
+  }
+
+  private allocateHistoryEntryId(): number {
+    this.historyIdSeq += 1;
+    return Date.now() * 1000 + (this.historyIdSeq % 1000);
+  }
+
+  private captureCurrentRoute(): ModuleRouteState {
+    const mode = this.viewMode();
+    return {
+      viewMode: mode,
+      selectedTexteId: mode === 'texte-detail' ? this.selectedTexteId() : null,
+      texteDetailSection: mode === 'texte-detail' ? this.texteDetailSection() : 'overview',
+      filterZoneId:
+        mode === 'texte-detail' && this.texteDetailSection() === 'dispositions'
+          ? this.dispFilterZoneId()
+          : '',
+      subForm: this.activeSubForm(),
+    };
+  }
+
+  private sanitizeRouteForCurrentData(route: ModuleRouteState): ModuleRouteState {
+    if (route.viewMode === 'saisie') {
+      let subForm = route.subForm;
+      if (subForm?.kind === 'texte-create' && !this.canWriteAny()) {
+        subForm = null;
+      } else if (subForm?.kind === 'texte-edit') {
+        const t = this.textesById()[subForm.texteId];
+        if (!t || !t.can_edit || this.isTexteLocked(t)) {
+          subForm = null;
+        }
+      } else if (subForm && subForm.kind !== 'texte-create') {
+        subForm = null;
+      }
+      return {
+        viewMode: 'saisie',
+        selectedTexteId: null,
+        texteDetailSection: 'overview',
+        filterZoneId: '',
+        subForm,
+      };
+    }
+
+    if (route.viewMode === 'texte-detail') {
+      const tid = route.selectedTexteId;
+      const texte = tid !== null ? this.textesById()[tid] : undefined;
+      if (!tid || !texte) {
+        return {
+          viewMode: 'saisie',
+          selectedTexteId: null,
+          texteDetailSection: 'overview',
+          filterZoneId: '',
+          subForm: null,
+        };
+      }
+
+      const locked = this.isTexteLocked(texte);
+      let section = route.texteDetailSection;
+      if (section === 'edit-texte' && (!texte.can_edit || locked)) {
+        section = 'overview';
+      }
+
+      let subForm = route.subForm;
+      if (section === 'zones') {
+        if (subForm?.kind === 'zone-create') {
+          if (!texte.can_edit || locked) subForm = null;
+        } else if (subForm?.kind === 'zone-edit') {
+          const targetZoneId = subForm.zoneId;
+          const z = this.zones().find((item) => item.id_zone === targetZoneId);
+          if (!z || !z.can_edit || z.is_locked || locked) subForm = null;
+        } else {
+          subForm = null;
+        }
+      } else if (section === 'dispositions') {
+        if (subForm?.kind === 'disp-create') {
+          if (!texte.can_edit || locked) subForm = null;
+        } else if (subForm?.kind === 'disp-edit') {
+          const targetDispId = subForm.dispositionId;
+          const d = this.dispositions().find(
+            (item) => item.id_disposition === targetDispId,
+          );
+          if (!d || !d.can_edit || d.is_locked || locked || d.id_texte !== tid) {
+            subForm = null;
+          }
+        } else {
+          subForm = null;
+        }
+      } else {
+        subForm = null;
+      }
+
+      return {
+        viewMode: 'texte-detail',
+        selectedTexteId: tid,
+        texteDetailSection: section,
+        filterZoneId: section === 'dispositions' ? route.filterZoneId || '' : '',
+        subForm,
+      };
+    }
+
+    return {
+      viewMode: route.viewMode === 'explorer' ? 'explorer' : 'home',
+      selectedTexteId: null,
+      texteDetailSection: 'overview',
+      filterZoneId: '',
+      subForm: null,
+    };
+  }
+
+  private applyRouteSignals(route: ModuleRouteState): void {
+    this.roleRequestModalOpen.set(false);
+    this.createTrigger.set(null);
+    this.pendingZoneCreateSeq.set(0);
+    this.pendingDispCreate.set(null);
+    this.focusedZoneId.set(null);
+    this.focusedDispositionId.set(null);
+
+    this.viewMode.set(route.viewMode);
+    this.selectedTexteId.set(route.selectedTexteId);
+    this.texteDetailSection.set(route.texteDetailSection);
+    this.activeSubForm.set(route.subForm);
+
+    if (route.viewMode === 'saisie') {
+      this.activeTab.set('textes');
+      if (route.subForm === null) {
+        this.heroFormTitle.set(null);
+      }
+    } else if (route.viewMode === 'texte-detail' && route.selectedTexteId !== null) {
+      this.heroFormTitle.set(null);
+      this.zoneFilterTexteId.set(String(route.selectedTexteId));
+      this.dispFilterTexteId.set(String(route.selectedTexteId));
+      this.dispFilterZoneId.set(route.filterZoneId || '');
+    } else {
+      this.heroFormTitle.set(null);
+    }
+
+    this.historyRestoreSeq.update((v) => v + 1);
+  }
+
+  private canRewriteHistoryUrl(): boolean {
+    if (this.urlRewriteBlocked || typeof window === 'undefined') return false;
+    const winOrigin = (window as { origin?: string }).origin;
+    if (winOrigin === 'null' || window.location.origin === 'null') {
+      this.urlRewriteBlocked = true;
+      return false;
+    }
+    return true;
+  }
+
+  private safeHistoryReplace(payload: BrowserHistoryPayload, hash: string): void {
+    if (typeof window === 'undefined') return;
+
+    if (this.canRewriteHistoryUrl()) {
+      try {
+        window.history.replaceState(payload, '', buildUrlWithHash(hash));
+        return;
+      } catch {
+        this.urlRewriteBlocked = true;
+      }
+    }
+
+    if (!this.statePushBlocked) {
+      try {
+        window.history.replaceState(payload, '');
+        return;
+      } catch {
+        this.statePushBlocked = true;
+        this.pureHashFallbackActive = true;
+      }
+    }
+
+    this.pureHashFallbackActive = true;
+    // En mode hash pur (iframe sandboxée sans pushState), l'URL initiale sans '#' représente déjà l'accueil '#/'
+    if (hash === '#/' && !window.location.href.includes('#')) {
+      return;
+    }
+    if ((window.location.hash || '') !== hash) {
+      this.expectedProgrammaticHash = hash;
+      const base = window.location.href.split('#')[0];
+      window.location.replace(`${base}${hash}`);
+    }
+  }
+
+  private safeHistoryPush(payload: BrowserHistoryPayload, hash: string): void {
+    if (typeof window === 'undefined') return;
+
+    if (this.canRewriteHistoryUrl()) {
+      try {
+        window.history.pushState(payload, '', buildUrlWithHash(hash));
+        return;
+      } catch {
+        this.urlRewriteBlocked = true;
+      }
+    }
+
+    if (!this.statePushBlocked) {
+      try {
+        window.history.pushState(payload, '');
+        return;
+      } catch {
+        this.statePushBlocked = true;
+        this.pureHashFallbackActive = true;
+      }
+    }
+
+    this.pureHashFallbackActive = true;
+    this.expectedProgrammaticHash = hash;
+    window.location.hash = hash;
+  }
+
+  private ensureBaselineHistoryStamped(): void {
+    if (this.baselineEntryStamped || this.historyStack.length === 0) return;
+    const base = this.historyStack[0];
+    const payload: BrowserHistoryPayload = {
+      __cicadaZonages: true,
+      entryId: base.entryId,
+      depth: base.depth,
+      isForm: base.isForm,
+      route: base.route,
+    };
+    this.safeHistoryReplace(payload, base.hash);
+    this.baselineEntryStamped = true;
+  }
+
+  private initHistoryOnBoot(): void {
+    if (typeof window === 'undefined' || this.historyInitialized) return;
+
+    let rawRoute: ModuleRouteState;
+    let initialDepth = 0;
+    let initialEntryId = this.allocateHistoryEntryId();
+
+    if (isBrowserHistoryPayload(window.history.state)) {
+      rawRoute = window.history.state.route;
+      initialDepth = window.history.state.depth;
+      initialEntryId = window.history.state.entryId;
+      this.baselineEntryStamped = true;
+    } else {
+      rawRoute =
+        parseRouteFromLocation(window.location.href, window.location.hash) ?? createHomeRoute();
+      this.baselineEntryStamped = false;
+    }
+
+    const hash = serializeRouteToHash(rawRoute);
+    const isForm = isTransientFormRoute(rawRoute);
+
+    this.historyStack = [
+      { entryId: initialEntryId, depth: initialDepth, hash, isForm, route: rawRoute },
+    ];
+    this.historyCursor = 0;
+    this.historyInitialized = true;
+
+    if (rawRoute.viewMode !== 'home' || rawRoute.subForm !== null) {
+      this.applyRouteSignals(rawRoute);
+    }
+  }
+
+  private reconcileHistoryAfterLoad(): void {
+    if (typeof window === 'undefined') return;
+    if (!this.historyInitialized) {
+      this.initHistoryOnBoot();
+    }
+
+    const current = this.historyStack[this.historyCursor];
+    if (!current) return;
+
+    const sanitized = this.sanitizeRouteForCurrentData(current.route);
+    if (!areRoutesEqual(sanitized, current.route)) {
+      this.applyRouteSignals(sanitized);
+      this.commitRouteHistory(sanitized, { replaceHistory: true });
+    } else {
+      this.historyRestoreSeq.update((v) => v + 1);
+    }
+  }
+
+  private commitRouteHistory(
+    route: ModuleRouteState,
+    opts?: { replaceHistory?: boolean },
+  ): void {
+    if (typeof window === 'undefined') return;
+
+    if (!this.historyInitialized) {
+      this.initHistoryOnBoot();
+    }
+
+    const hash = serializeRouteToHash(route);
+    const isForm = isTransientFormRoute(route);
+
+    const current = this.historyStack[this.historyCursor];
+    if (current && current.hash === hash) {
+      const updated: TrackedHistoryEntry = {
+        ...current,
+        isForm,
+        route,
+      };
+      this.historyStack[this.historyCursor] = updated;
+      const payload: BrowserHistoryPayload = {
+        __cicadaZonages: true,
+        entryId: updated.entryId,
+        depth: updated.depth,
+        isForm,
+        route,
+      };
+      this.safeHistoryReplace(payload, hash);
+      if (this.historyCursor === 0) {
+        this.baselineEntryStamped = true;
+      }
+      return;
+    }
+
+    // Fermeture/annulation/sauvegarde d'un formulaire transitoire vers la vue parente immédiatement précédente
+    if (
+      !opts?.replaceHistory &&
+      current?.isForm &&
+      !isForm &&
+      this.historyCursor > 0 &&
+      this.historyStack[this.historyCursor - 1].hash === hash
+    ) {
+      const target = this.historyStack[this.historyCursor - 1];
+      target.route = route;
+      this.historyCursor -= 1;
+      this.pendingSilentPopIds.add(target.entryId);
+      this.pendingSilentPopHash = target.hash;
+      window.history.back();
+      return;
+    }
+
+    // Remplacement sur place (redirection après suppression, ou transition depuis un formulaire vers une nouvelle vue)
+    if (opts?.replaceHistory || current?.isForm) {
+      const entryId = current ? current.entryId : this.allocateHistoryEntryId();
+      const depth = current ? current.depth : 0;
+      const updated: TrackedHistoryEntry = { entryId, depth, hash, isForm, route };
+      this.historyStack[this.historyCursor] = updated;
+      const payload: BrowserHistoryPayload = {
+        __cicadaZonages: true,
+        entryId,
+        depth,
+        isForm,
+        route,
+      };
+      this.safeHistoryReplace(payload, hash);
+      if (this.historyCursor === 0) {
+        this.baselineEntryStamped = true;
+      }
+      return;
+    }
+
+    // Avant le premier pushState (sous geste utilisateur), on estampille l'entrée initiale (accueil du module)
+    // afin que le retour arrière depuis Explorer / Saisie revienne toujours sur l'accueil du module avant CICADA.
+    this.ensureBaselineHistoryStamped();
+
+    // Navigation standard : ajout d'une entrée dans l'historique de l'iframe
+    const entryId = this.allocateHistoryEntryId();
+    const depth = (current?.depth ?? 0) + 1;
+    const nextEntry: TrackedHistoryEntry = { entryId, depth, hash, isForm, route };
+    this.historyStack.splice(this.historyCursor + 1);
+    this.historyStack.push(nextEntry);
+    this.historyCursor = this.historyStack.length - 1;
+    const payload: BrowserHistoryPayload = {
+      __cicadaZonages: true,
+      entryId,
+      depth,
+      isForm,
+      route,
+    };
+    this.safeHistoryPush(payload, hash);
+  }
+
+  private onHashChange(): void {
+    if (!this.pureHashFallbackActive || typeof window === 'undefined') return;
+
+    const currentHash = window.location.hash || '';
+    if (this.expectedProgrammaticHash !== null && currentHash === this.expectedProgrammaticHash) {
+      this.expectedProgrammaticHash = null;
+      return;
+    }
+
+    const parsed = parseRouteFromLocation(window.location.href, currentHash);
+    if (!parsed) {
+      return;
+    }
+
+    const canonicalHash = serializeRouteToHash(parsed);
+    if (this.pendingSilentPopHash !== null && canonicalHash === this.pendingSilentPopHash) {
+      this.pendingSilentPopHash = null;
+      return;
+    }
+
+    this.restoreFromUnstampedRoute(parsed);
+  }
+
+  private restoreFromUnstampedRoute(parsed: ModuleRouteState): void {
+    const sanitized = this.loading() ? parsed : this.sanitizeRouteForCurrentData(parsed);
+    const hash = serializeRouteToHash(sanitized);
+    const isForm = isTransientFormRoute(sanitized);
+
+    // Recherche l'entrée correspondante dans la pile connue (en privilégiant l'entrée précédente lors d'un Retour)
+    let matchedIdx = -1;
+    if (this.historyCursor > 0 && this.historyStack[this.historyCursor - 1]?.hash === hash) {
+      matchedIdx = this.historyCursor - 1;
+    } else if (
+      this.historyCursor + 1 < this.historyStack.length &&
+      this.historyStack[this.historyCursor + 1]?.hash === hash
+    ) {
+      matchedIdx = this.historyCursor + 1;
+    } else {
+      for (let i = this.historyStack.length - 1; i >= 0; i--) {
+        if (this.historyStack[i].hash === hash) {
+          matchedIdx = i;
+          break;
+        }
+      }
+    }
+
+    if (matchedIdx >= 0) {
+      this.historyCursor = matchedIdx;
+      this.historyStack[matchedIdx].route = sanitized;
+      this.historyStack[matchedIdx].isForm = isForm;
+    } else {
+      const entryId = this.allocateHistoryEntryId();
+      const depth = hash === '#/' ? 0 : (this.historyStack[this.historyCursor]?.depth ?? 0) + 1;
+      const entry: TrackedHistoryEntry = { entryId, depth, hash, isForm, route: sanitized };
+      if (depth === 0) {
+        this.historyStack.unshift(entry);
+        this.historyCursor = 0;
+      } else {
+        this.historyStack.splice(this.historyCursor + 1);
+        this.historyStack.push(entry);
+        this.historyCursor = this.historyStack.length - 1;
+      }
+    }
+
+    this.historyInitialized = true;
+    this.applyRouteSignals(sanitized);
+    const current = this.historyStack[this.historyCursor];
+    if (current && !this.pureHashFallbackActive) {
+      const payload: BrowserHistoryPayload = {
+        __cicadaZonages: true,
+        entryId: current.entryId,
+        depth: current.depth,
+        isForm: current.isForm,
+        route: sanitized,
+      };
+      this.safeHistoryReplace(payload, hash);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  private onPopState(event: PopStateEvent): void {
+    if (this.pureHashFallbackActive) {
+      return;
+    }
+
+    if (isBrowserHistoryPayload(event.state)) {
+      this.pendingSilentPopHash = null;
+      if (this.pendingSilentPopIds.has(event.state.entryId)) {
+        this.pendingSilentPopIds.delete(event.state.entryId);
+        return;
+      }
+
+      const existingIdx = this.historyStack.findIndex(
+        (entry) => entry.entryId === event.state.entryId,
+      );
+      if (existingIdx >= 0) {
+        this.historyCursor = existingIdx;
+      } else {
+        const reconstructed: TrackedHistoryEntry = {
+          entryId: event.state.entryId,
+          depth: event.state.depth,
+          hash: serializeRouteToHash(event.state.route),
+          isForm: event.state.isForm,
+          route: event.state.route,
+        };
+        if (this.historyStack.length > 0 && event.state.depth <= this.historyStack[0].depth) {
+          this.historyStack.unshift(reconstructed);
+          this.historyCursor = 0;
+        } else {
+          this.historyStack.push(reconstructed);
+          this.historyCursor = this.historyStack.length - 1;
+        }
+      }
+
+      const sanitized = this.loading()
+        ? event.state.route
+        : this.sanitizeRouteForCurrentData(event.state.route);
+      this.applyRouteSignals(sanitized);
+
+      if (!areRoutesEqual(sanitized, event.state.route)) {
+        const hash = serializeRouteToHash(sanitized);
+        const isForm = isTransientFormRoute(sanitized);
+        const current = this.historyStack[this.historyCursor];
+        if (current) {
+          current.hash = hash;
+          current.isForm = isForm;
+          current.route = sanitized;
+          const payload: BrowserHistoryPayload = {
+            __cicadaZonages: true,
+            entryId: current.entryId,
+            depth: current.depth,
+            isForm,
+            route: sanitized,
+          };
+          this.safeHistoryReplace(payload, hash);
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const parsed = parseRouteFromLocation(window.location.href, window.location.hash);
+    if (!parsed) {
+      // Ignore les ancres parasites non routées (ex: href="#" ou href="#close" de contrôles Leaflet)
+      const current = this.historyStack[this.historyCursor];
+      if (this.historyInitialized && current) {
+        const payload: BrowserHistoryPayload = {
+          __cicadaZonages: true,
+          entryId: current.entryId,
+          depth: current.depth,
+          isForm: current.isForm,
+          route: current.route,
+        };
+        this.safeHistoryReplace(payload, current.hash);
+      }
+      return;
+    }
+
+    this.restoreFromUnstampedRoute(parsed);
   }
 
   openZonesForTexte(texteId: number | string): void {
