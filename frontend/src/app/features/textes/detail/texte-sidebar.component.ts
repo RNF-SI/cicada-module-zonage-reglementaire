@@ -45,6 +45,10 @@ export class TexteSidebarComponent {
     this.store.switchTexteSection('dispositions');
   }
 
+  openArborescence(): void {
+    this.store.switchTexteSection('arborescence');
+  }
+
   openExports(): void {
     this.store.switchTexteSection('exports');
   }

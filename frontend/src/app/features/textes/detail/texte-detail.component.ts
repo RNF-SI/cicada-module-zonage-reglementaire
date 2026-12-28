@@ -22,6 +22,7 @@ import { attachBaseLayers, escapeHtml, getLeaflet } from '../../../shared/map-la
 import { DispositionsTabComponent } from '../../dispositions/dispositions-tab.component';
 import { ZonesTabComponent } from '../../zones/zones-tab.component';
 import { TexteFormComponent } from '../texte-form.component';
+import { TexteArborescenceComponent } from './texte-arborescence.component';
 import { TexteExportsComponent } from './texte-exports.component';
 import { TexteSettingsComponent } from './texte-settings.component';
 import { TexteSidebarComponent } from './texte-sidebar.component';
@@ -39,6 +40,7 @@ interface SyntheseDispositionGroup {
     PorteesDisplayComponent,
     TexteLifecycleTimelineComponent,
     TexteSidebarComponent,
+    TexteArborescenceComponent,
     TexteExportsComponent,
     TexteSettingsComponent,
     TexteFormComponent,
@@ -145,6 +147,8 @@ export class TexteDetailComponent implements OnDestroy {
         return 'Zones géographiques';
       case 'dispositions':
         return 'Dispositions & Exceptions';
+      case 'arborescence':
+        return "Tableau d'arborescence";
       case 'edit-texte':
         return 'Modification du texte';
       case 'exports':

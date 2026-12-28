@@ -1,7 +1,14 @@
 export type ThemeColor = 'primary' | 'terra-cotta' | 'salmon' | 'yellow';
 export type ModuleViewMode = 'home' | 'explorer' | 'saisie' | 'texte-detail';
 export type TabName = 'textes' | 'zones' | 'dispositions';
-export type TexteDetailSection = 'overview' | 'zones' | 'dispositions' | 'edit-texte' | 'exports' | 'settings';
+export type TexteDetailSection =
+  | 'overview'
+  | 'zones'
+  | 'dispositions'
+  | 'arborescence'
+  | 'edit-texte'
+  | 'exports'
+  | 'settings';
 export type ExportFormat = 'geojson' | 'kml' | 'zones-csv' | 'docx' | 'csv' | 'xlsx';
 export type ImportMode = 'create' | 'add' | 'replace';
 export type IntegrationStatusFilter = 'all' | 'in_progress' | 'validated';

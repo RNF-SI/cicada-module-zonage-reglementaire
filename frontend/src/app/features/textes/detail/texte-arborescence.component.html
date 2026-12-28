@@ -1,0 +1,223 @@
+<section class="arbo-content-section">
+  @if (!hasAnyContent()) {
+    <div class="arbo-empty-state">
+      <i class="fi fi-rr-apps" aria-hidden="true"></i>
+      <p>Aucune zone ni disposition réglementaire n'a encore été saisie pour ce texte.</p>
+      <div class="arbo-empty-actions">
+        <button
+          type="button"
+          class="btn-pill-outline"
+          (click)="store.switchTexteSection('zones')"
+        >
+          <i class="fi fi-rr-map" aria-hidden="true"></i>
+          <span>Gérer les zones</span>
+        </button>
+        <button
+          type="button"
+          class="btn-pill-outline"
+          (click)="store.switchTexteSection('dispositions')"
+        >
+          <i class="fi fi-rr-list-check" aria-hidden="true"></i>
+          <span>Gérer les dispositions</span>
+        </button>
+      </div>
+    </div>
+  } @else {
+    <div class="arbo-wrapper">
+      <!-- Barre d'outils : sélecteur de vue à gauche, Tout déplier / Tout replier à droite -->
+      <div class="arbo-toolbar">
+        <div class="arbo-view-toggle" role="tablist" aria-label="Axe de lecture de l'arborescence">
+          <button
+            type="button"
+            role="tab"
+            data-testid="arbo-view-zones"
+            [attr.aria-selected]="viewMode() === 'zones'"
+            [class.active]="viewMode() === 'zones'"
+            (click)="switchView('zones')"
+          >
+            <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
+            <span>Zones → Dispositions</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="arbo-view-articles"
+            [attr.aria-selected]="viewMode() === 'articles'"
+            [class.active]="viewMode() === 'articles'"
+            (click)="switchView('articles')"
+          >
+            <i class="fi fi-rr-document" aria-hidden="true"></i>
+            <span>Articles → Zones</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="arbo-view-usages"
+            [attr.aria-selected]="viewMode() === 'usages'"
+            [class.active]="viewMode() === 'usages'"
+            (click)="switchView('usages')"
+          >
+            <i class="fi fi-rr-layers" aria-hidden="true"></i>
+            <span>Thèmes &amp; activités → Zones</span>
+          </button>
+        </div>
+
+        <div class="arbo-controls">
+          <button
+            type="button"
+            class="arbo-control-btn"
+            title="Afficher tous les niveaux de l'arborescence"
+            (click)="expandAll()"
+          >
+            <i class="fi fi-rr-expand-arrows-alt" aria-hidden="true"></i>
+            <span class="arbo-control-label">Tout déplier</span>
+          </button>
+          <button
+            type="button"
+            class="arbo-control-btn"
+            title="Ne garder visibles que les éléments de premier niveau"
+            (click)="collapseAll()"
+          >
+            <i class="fi fi-rr-compress-alt" aria-hidden="true"></i>
+            <span class="arbo-control-label">Tout replier</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Aide contextuelle (identique à Plans de gestion) -->
+      <p class="arbo-hint">
+        Cliquez sur un élément pour zoomer dessus, double-cliquez pour l'ouvrir dans l'onglet correspondant. Survolez pour voir le détail et le verbatim.
+      </p>
+
+      <!-- Barre de focus quand on a zoomé sur un nœud -->
+      @if (focusNode(); as f) {
+        <div class="arbo-focus-bar">
+          <button type="button" class="arbo-focus-back" (click)="resetFocus()">
+            <i class="fi fi-rr-angle-left" aria-hidden="true"></i>
+            <span>Vue d'ensemble</span>
+          </button>
+          <span class="arbo-focus-current">
+            <span
+              class="arbo-focus-dot"
+              [style.background-color]="getEntityColor(f)"
+              aria-hidden="true"
+            ></span>
+            <span class="arbo-focus-type">{{ f.typeLabel }}</span>
+            <span class="arbo-focus-name">{{ f.name }}</span>
+          </span>
+        </div>
+      }
+
+      <!-- Arbre en colonnes de largeur ajustée, défilable (rendu récursif identique à Plans de gestion) -->
+      <div
+        #treeScroll
+        class="arbo-tree-scroll"
+        data-testid="zonages-arborescence-tree"
+        [style.--col-w]="colWidth() + 'px'"
+      >
+        @if (displayRoots().length === 0) {
+          <p class="arbo-tree-empty">
+            Aucune disposition réglementaire à afficher dans cette vue pour le moment.
+          </p>
+        } @else {
+          @for (root of displayRoots(); track root.key) {
+            <ng-container *ngTemplateOutlet="nodeTpl; context: { $implicit: root }"></ng-container>
+          }
+        }
+      </div>
+    </div>
+  }
+
+  <!-- Gabarit récursif d'un nœud : [case du nœud | pile verticale de ses enfants] -->
+  <ng-template #nodeTpl let-node>
+    <div class="arbo-tree-row">
+      @if (getOffset(node); as gapCols) {
+        <span class="arbo-tree-gap" aria-hidden="true" [style.--cell-span]="gapCols"></span>
+      }
+
+      <button
+        type="button"
+        class="arbo-tree-cell"
+        [attr.data-entity-type]="node.entityType"
+        [style.background-color]="getEntityColor(node)"
+        [style.color]="getTextColor(node)"
+        [style.--cell-span]="getSpan(node)"
+        (click)="onCellClick(node)"
+        (dblclick)="onCellDblClick(node, $event)"
+        (mouseenter)="onCellEnter(node, $event)"
+        (mousemove)="onCellMove($event)"
+        (mouseleave)="onCellLeave()"
+      >
+        <span class="arbo-cell-type">{{ node.typeLabel }}</span>
+
+        @if (node.regime) {
+          <span [class]="regimePillClass(node.regimeVariant)">
+            {{ node.regime }}
+          </span>
+        }
+
+        <span class="arbo-cell-name">{{ node.name }}</span>
+
+        @if (node.subtitle) {
+          <span class="arbo-cell-subtitle">{{ node.subtitle }}</span>
+        }
+
+        @if (hasChildren(node)) {
+          <span
+            class="arbo-cell-toggle"
+            role="button"
+            [attr.aria-label]="isCollapsed(node) ? 'Déplier' : 'Replier'"
+            (click)="toggleCollapse(node, $event)"
+          >
+            <i
+              class="fi"
+              [class.fi-rr-angle-small-down]="!isCollapsed(node)"
+              [class.fi-rr-angle-small-right]="isCollapsed(node)"
+              aria-hidden="true"
+            ></i>
+          </span>
+        }
+      </button>
+
+      @if (hasChildren(node) && !isCollapsed(node)) {
+        <div class="arbo-tree-children">
+          @for (child of node.children; track child.key) {
+            <ng-container *ngTemplateOutlet="nodeTpl; context: { $implicit: child }"></ng-container>
+          }
+        </div>
+      }
+    </div>
+  </ng-template>
+
+  <!-- Infobulle riche au survol (nom complet, régime, conditions, verbatim) -->
+  @if (tooltipNode(); as t) {
+    <div
+      class="arbo-tooltip"
+      [style.left.px]="tooltipX()"
+      [style.top.px]="tooltipY()"
+    >
+      <span
+        class="arbo-tooltip-type"
+        [style.color]="t.entityType === 'article' || t.entityType === 'disposition' || t.entityType === 'exception' ? '#025359' : getEntityColor(t)"
+      >
+        {{ t.tooltipType }}
+      </span>
+      <span class="arbo-tooltip-title">{{ t.tooltipTitle }}</span>
+
+      @if (t.tooltipDetails.length > 0) {
+        <div class="arbo-tooltip-details">
+          @for (item of t.tooltipDetails; track item.label) {
+            <div class="arbo-tooltip-detail-row">
+              <span class="arbo-tooltip-detail-label">{{ item.label }} :</span>
+              <span class="arbo-tooltip-detail-val">{{ item.value }}</span>
+            </div>
+          }
+        </div>
+      }
+
+      @if (t.tooltipVerbatim) {
+        <blockquote class="arbo-tooltip-verbatim">« {{ t.tooltipVerbatim }} »</blockquote>
+      }
+    </div>
+  }
+</section>
