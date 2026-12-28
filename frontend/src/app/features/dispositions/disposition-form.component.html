@@ -243,7 +243,7 @@
         <label for="d-parent">
           Disposition parente (si exception)
         </label>
-        <select id="d-parent" name="id_parent" [(ngModel)]="idParent">
+        <select id="d-parent" name="id_parent" [(ngModel)]="idParent" (ngModelChange)="onEditParentChanged()">
           <option value="">Aucune (règle principale)</option>
           @for (c of parentCandidates; track c.id_disposition) {
           <option [value]="'' + c.id_disposition">
@@ -252,6 +252,73 @@
           </option>
           }
         </select>
+
+        @if (singleParentPreview; as editItem) {
+          @if (editItem.options.length > 1) {
+          <div class="composite-target-box" style="margin-top:10px;">
+            <div class="composite-target-box__head">
+              <div>
+                <div class="composite-target-box__title">
+                  Rattachement au sein de cette disposition composite
+                </div>
+                <div class="composite-target-box__sub">
+                  Choisissez à quelle(s) composante(s) de la disposition mère cette exception se rattache :
+                </div>
+              </div>
+              <span class="multi-parent-target-card__count">
+                @if (editItem.allTargeted) {
+                  {{ editItem.options.length === 2 ? 'Les 2 portées' : 'Toutes les portées (' + editItem.options.length + ')' }}
+                } @else {
+                  {{ editItem.targetedCount }}/{{ editItem.options.length }} rattachée{{ editItem.targetedCount > 1 ? 's' : '' }}
+                }
+              </span>
+            </div>
+
+            @if (editItem.options.length === 2) {
+            <div class="composite-target-choices" role="group" aria-label="Portée parente à laquelle rattacher l'exception">
+              @for (sug of editItem.options; track sug.key) {
+              @let isOnly = isExclusiveParentPorteeTargeted(editItem.parent, sug);
+              <button type="button" class="composite-choice-btn" [class.composite-choice-btn--active]="isOnly"
+                [attr.aria-pressed]="isOnly" (click)="setExclusiveTargetedPorteeForParent(editItem.parent, sug)">
+                <span class="composite-choice-btn__radio" aria-hidden="true">{{ isOnly ? '●' : '○' }}</span>
+                <span class="composite-choice-btn__body">
+                  <span class="composite-choice-btn__kicker">Uniquement · {{ sug.type_portee }}</span>
+                  <span class="composite-choice-btn__label">{{ sug.label }}</span>
+                </span>
+              </button>
+              }
+              @let bothActive = areAllParentPorteesTargeted(editItem.parent);
+              <button type="button" class="composite-choice-btn" [class.composite-choice-btn--active]="bothActive"
+                [attr.aria-pressed]="bothActive" (click)="selectAllTargetedPorteesForParent(editItem.parent)">
+                <span class="composite-choice-btn__radio" aria-hidden="true">{{ bothActive ? '●' : '○' }}</span>
+                <span class="composite-choice-btn__body">
+                  <span class="composite-choice-btn__kicker">Rattachement commun</span>
+                  <span class="composite-choice-btn__label">Les deux dispositions / portées</span>
+                </span>
+              </button>
+            </div>
+            } @else {
+            <div class="suggestion-pills" style="margin-top:8px;">
+              @for (sug of editItem.options; track sug.key) {
+              @let isTargeted = isParentPorteeTargeted(editItem.parent, sug);
+              <button type="button" class="suggestion-pill" [class.suggestion-pill--selected]="isTargeted"
+                [attr.aria-pressed]="isTargeted" (click)="toggleTargetedPorteeForParent(editItem.parent, sug)">
+                <span class="suggestion-pill__icon" aria-hidden="true">{{ isTargeted ? '✓' : '+' }}</span>
+                <span class="suggestion-pill__type">{{ sug.type_portee }}</span>
+                <span>{{ sug.label }}</span>
+              </button>
+              }
+              @if (!editItem.allTargeted) {
+              <button type="button" class="btn-link-inline"
+                (click)="selectAllTargetedPorteesForParent(editItem.parent)">
+                Tout rattacher ({{ editItem.options.length }})
+              </button>
+              }
+            </div>
+            }
+          </div>
+          }
+        }
         } @else {
         <div class="parent-picker-header">
           <label>
@@ -324,14 +391,12 @@
                     <span class="multi-parent-target-card__auto">Portée reprise d'office</span>
                     } @else {
                     <span class="multi-parent-target-card__count">
-                      {{ item.targetedCount }}/{{ item.options.length }} ciblé{{ item.targetedCount > 1 ? 's' : '' }}
+                      @if (item.allTargeted) {
+                        {{ item.options.length === 2 ? 'Les 2 portées' : 'Toutes (' + item.options.length + ')' }}
+                      } @else {
+                        {{ item.targetedCount }}/{{ item.options.length }} rattachée{{ item.targetedCount > 1 ? 's' : '' }}
+                      }
                     </span>
-                    @if (!item.allTargeted) {
-                    <button type="button" class="btn-link-inline"
-                      (click)="selectAllTargetedPorteesForParent(item.parent)">
-                      Tout cibler
-                    </button>
-                    }
                     }
                     <button type="button" class="multi-parent-target-card__remove"
                       [attr.aria-label]="'Retirer ' + item.parentRef"
@@ -342,9 +407,36 @@
                   </div>
                 </div>
 
-                @if (item.options.length > 1) {
+                @if (item.options.length === 2) {
                 <div class="multi-parent-target-card__sub">
-                  Cliquez pour décocher les éléments de {{ item.parentRef }} qui ne sont pas concernés par l'exception :
+                  Choisissez à quelle(s) composante(s) de {{ item.parentRef }} rattacher l'exception :
+                </div>
+                <div class="composite-target-choices" role="group"
+                  [attr.aria-label]="'Rattachement sur ' + item.parentRef">
+                  @for (sug of item.options; track sug.key) {
+                  @let isOnly = isExclusiveParentPorteeTargeted(item.parent, sug);
+                  <button type="button" class="composite-choice-btn" [class.composite-choice-btn--active]="isOnly"
+                    [attr.aria-pressed]="isOnly" (click)="setExclusiveTargetedPorteeForParent(item.parent, sug)">
+                    <span class="composite-choice-btn__radio" aria-hidden="true">{{ isOnly ? '●' : '○' }}</span>
+                    <span class="composite-choice-btn__body">
+                      <span class="composite-choice-btn__kicker">Uniquement · {{ sug.type_portee }}</span>
+                      <span class="composite-choice-btn__label">{{ sug.label }}</span>
+                    </span>
+                  </button>
+                  }
+                  @let bothActive = areAllParentPorteesTargeted(item.parent);
+                  <button type="button" class="composite-choice-btn" [class.composite-choice-btn--active]="bothActive"
+                    [attr.aria-pressed]="bothActive" (click)="selectAllTargetedPorteesForParent(item.parent)">
+                    <span class="composite-choice-btn__radio" aria-hidden="true">{{ bothActive ? '●' : '○' }}</span>
+                    <span class="composite-choice-btn__body">
+                      <span class="composite-choice-btn__kicker">Rattachement commun</span>
+                      <span class="composite-choice-btn__label">Les deux dispositions / portées</span>
+                    </span>
+                  </button>
+                </div>
+                } @else if (item.options.length > 2) {
+                <div class="multi-parent-target-card__sub">
+                  Cochez la ou les composantes de {{ item.parentRef }} auxquelles rattacher l'exception :
                 </div>
                 <div class="suggestion-pills">
                   @for (sug of item.options; track sug.key) {
@@ -356,60 +448,95 @@
                     <span>{{ sug.label }}</span>
                   </button>
                   }
+                  @if (!item.allTargeted) {
+                  <button type="button" class="btn-link-inline"
+                    (click)="selectAllTargetedPorteesForParent(item.parent)">
+                    Tout rattacher ({{ item.options.length }})
+                  </button>
+                  }
                 </div>
                 }
               </div>
               }
             </div>
-            } @else {
-            <div class="selected-chips selected-chips--parents">
-              @for (p of selectedParents; track p.id_disposition) {
-              <span class="chip-remove chip-remove--parent">
-                @if (store.formatArticleAlinea(p); as parentRef) {
-                <span class="chip-portee-type">{{ parentRef }}</span>
-                }
-                <span class="chip-remove__text">{{ store.dispositionPorteeSummary(p) }}</span>
-                <button type="button" [attr.aria-label]="'Retirer ' + store.dispositionPorteeSummary(p)"
-                  (click)="removeParent(p.id_disposition)">
-                  &times;
-                </button>
-              </span>
-              }
-            </div>
-
-            @if (parentPorteeSuggestions.length > 1) {
-            <div class="parent-subportees-bar">
-              <div class="parent-subportees-bar__head">
-                <span class="parent-subportees-bar__label">
-                  Cette règle mère porte sur plusieurs éléments — cliquez uniquement sur celui ou ceux concernés par
-                  l'exception :
-                </span>
-                <span class="parent-subportees-bar__actions">
-                  @if (!allParentPorteesSelected) {
-                  <button type="button" class="btn-link-inline" (click)="applyAllParentPortees()">
-                    Tout reprendre
-                  </button>
+            } @else if (singleParentPreview; as item) {
+            <div class="multi-parent-target-card">
+              <div class="multi-parent-target-card__head">
+                <div class="multi-parent-target-card__title">
+                  @if (store.formatArticleAlinea(item.parent); as parentRef) {
+                  <span class="chip-portee-type">{{ parentRef }}</span>
                   }
-                  @if (selectedParentPorteesCount > 0) {
-                  <button type="button" class="btn-link-inline" (click)="clearParentPortees()">
-                    Tout retirer
-                  </button>
+                  <strong><app-portees-display [disposition]="item.parent" [compact]="true" /></strong>
+                </div>
+                <div class="multi-parent-target-card__meta">
+                  @if (item.options.length > 1) {
+                  <span class="multi-parent-target-card__count">
+                    @if (item.allTargeted) {
+                      {{ item.options.length === 2 ? 'Les 2 portées' : 'Toutes les portées (' + item.options.length + ')' }}
+                    } @else {
+                      {{ item.targetedCount }}/{{ item.options.length }} rattachée{{ item.targetedCount > 1 ? 's' : '' }}
+                    }
+                  </span>
                   }
-                </span>
+                  <button type="button" class="multi-parent-target-card__remove"
+                    [attr.aria-label]="'Retirer ' + store.dispositionPorteeSummary(item.parent)"
+                    title="Retirer cette disposition mère"
+                    (click)="removeParent(item.parent.id_disposition)">
+                    &times;
+                  </button>
+                </div>
               </div>
-              <div class="suggestion-pills">
-                @for (sug of parentPorteeSuggestions; track sug.key) {
-                @let isSel = isPorteeSelected(sug.type_portee, sug.code_portee);
-                <button type="button" class="suggestion-pill" [class.suggestion-pill--selected]="isSel"
-                  [attr.aria-pressed]="isSel" (click)="toggleParentPorteeSuggestion(sug)">
-                  <span class="suggestion-pill__icon" aria-hidden="true">{{ isSel ? '✓' : '+' }}</span>
+
+              @if (item.options.length === 2) {
+              <div class="multi-parent-target-card__sub">
+                Cette disposition mère est composite — choisissez à quelle(s) composante(s) rattacher l'exception :
+              </div>
+              <div class="composite-target-choices" role="group"
+                aria-label="Portée parente à laquelle rattacher l'exception">
+                @for (sug of item.options; track sug.key) {
+                @let isOnly = isExclusiveParentPorteeTargeted(item.parent, sug);
+                <button type="button" class="composite-choice-btn" [class.composite-choice-btn--active]="isOnly"
+                  [attr.aria-pressed]="isOnly" (click)="setExclusiveTargetedPorteeForParent(item.parent, sug)">
+                  <span class="composite-choice-btn__radio" aria-hidden="true">{{ isOnly ? '●' : '○' }}</span>
+                  <span class="composite-choice-btn__body">
+                    <span class="composite-choice-btn__kicker">Uniquement · {{ sug.type_portee }}</span>
+                    <span class="composite-choice-btn__label">{{ sug.label }}</span>
+                  </span>
+                </button>
+                }
+                @let bothActive = areAllParentPorteesTargeted(item.parent);
+                <button type="button" class="composite-choice-btn" [class.composite-choice-btn--active]="bothActive"
+                  [attr.aria-pressed]="bothActive" (click)="selectAllTargetedPorteesForParent(item.parent)">
+                  <span class="composite-choice-btn__radio" aria-hidden="true">{{ bothActive ? '●' : '○' }}</span>
+                  <span class="composite-choice-btn__body">
+                    <span class="composite-choice-btn__kicker">Rattachement commun</span>
+                    <span class="composite-choice-btn__label">Les deux dispositions / portées</span>
+                  </span>
+                </button>
+              </div>
+              } @else if (item.options.length > 2) {
+              <div class="multi-parent-target-card__sub">
+                Cette disposition mère est composite — sélectionnez une, plusieurs ou toutes les composantes concernées par l'exception :
+              </div>
+              <div class="suggestion-pills" style="margin-top:8px;">
+                @for (sug of item.options; track sug.key) {
+                @let isTargeted = isParentPorteeTargeted(item.parent, sug);
+                <button type="button" class="suggestion-pill" [class.suggestion-pill--selected]="isTargeted"
+                  [attr.aria-pressed]="isTargeted" (click)="toggleTargetedPorteeForParent(item.parent, sug)">
+                  <span class="suggestion-pill__icon" aria-hidden="true">{{ isTargeted ? '✓' : '+' }}</span>
                   <span class="suggestion-pill__type">{{ sug.type_portee }}</span>
                   <span>{{ sug.label }}</span>
                 </button>
                 }
+                @if (!item.allTargeted) {
+                <button type="button" class="btn-link-inline"
+                  (click)="selectAllTargetedPorteesForParent(item.parent)">
+                  Tout rattacher ({{ item.options.length }})
+                </button>
+                }
               </div>
+              }
             </div>
-            }
             }
           </div>
           }
@@ -476,12 +603,15 @@
       <div class="form-section-head">
         <span class="form-section-num">2</span>
         <div>
-          <h3>{{ isMultiParentMode ? 'Portées générées & qualificatifs transversaux communs' : 'Activités réglementées' }}</h3>
+          <h3>{{ selectedParents.length > 0 && !isEdit ? "Portée de l'exception & qualificatifs" : 'Activités réglementées' }}</h3>
           <p>
             @if (isMultiParentMode) {
-            Chaque exception reprend uniquement les éléments ciblés sur sa propre règle mère. Ajoutez ci-dessous
-            d'éventuels qualificatifs communs (finalité, cadre, public…) qui seront reliés en <strong>ET</strong> à
-            chaque règle.
+            Chaque exception reprend les composantes ciblées sur sa propre règle mère. Vous pouvez y ajouter des
+            qualificatifs en <strong>ET</strong>, ou choisir une activité ZPF / portée spécifique propre à l'exception.
+            } @else if (selectedParents.length === 1 && !isEdit) {
+            Par défaut, l'exception reprend la ou les composantes ciblées sur la disposition mère (et leur ajoute en
+            <strong>ET</strong> vos éventuels qualificatifs). Vous pouvez aussi choisir une activité ZPF plus précise
+            sans perdre le rattachement choisi en section 1.
             } @else {
             Sélectionnez une ou plusieurs portées en combinant librement activités ZPF, thèmes transversaux et
             qualificatifs (attributs transversaux et pratiques associées), puis reliez-les avec les connecteurs logiques
@@ -501,6 +631,9 @@
           <div class="multi-parent-preview-row">
             <span class="multi-parent-preview-row__parent">
               Sous {{ item.parentRef }}
+              @if (item.options.length > 1) {
+                ({{ item.allTargeted ? 'les ' + item.options.length + ' portées' : targetedParentSummaryFor(item.parent) }})
+              }
             </span>
             <span class="multi-parent-preview-row__arrow" aria-hidden="true">→</span>
             <div class="multi-parent-preview-row__expr">
@@ -510,37 +643,36 @@
           }
         </div>
       </div>
+      } @else if (!isEdit && singleParentPreview; as sItem) {
+      <div class="multi-parent-preview-box">
+        <div class="multi-parent-preview-box__title">
+          Aperçu en direct de l'exception enregistrée
+        </div>
+        <div class="multi-parent-preview-list">
+          <div class="multi-parent-preview-row">
+            <span class="multi-parent-preview-row__parent">
+              Rattachée à : {{ targetedParentSummaryFor(sItem.parent) }}
+            </span>
+            <span class="multi-parent-preview-row__arrow" aria-hidden="true">→</span>
+            <div class="multi-parent-preview-row__expr">
+              <app-portees-display [disposition]="sItem.previewDisp" [compact]="true" />
+            </div>
+          </div>
+        </div>
+      </div>
       }
 
-      @if (parentPorteeSuggestions.length > 0) {
+      @if (isEdit && parentPorteeSuggestions.length > 0) {
       <div class="suggestion-box suggestion-box--parent">
         <div class="suggestion-box__head">
           <div>
             <div class="suggestion-box__title">
-              @if (selectedParents.length > 1) {
-              Portées des dispositions parentes ({{ parentPorteeSuggestions.length }})
-              } @else {
               Portées de la disposition parente ({{ parentPorteeSuggestions.length }})
-              }
             </div>
             <div class="suggestion-box__sub">
-              Cliquez sur un ou plusieurs éléments pour cibler uniquement ceux concernés par l'exception.
+              Cliquez sur un élément si vous souhaitez l'inclure ou le retirer de l'expression propre de l'exception ci-dessous.
             </div>
           </div>
-          @if (parentPorteeSuggestions.length > 1) {
-          <div class="suggestion-box__actions">
-            @if (!allParentPorteesSelected) {
-            <button type="button" class="btn-link-inline" (click)="applyAllParentPortees()">
-              Tout reprendre
-            </button>
-            }
-            @if (selectedParentPorteesCount > 0) {
-            <button type="button" class="btn-link-inline" (click)="clearParentPortees()">
-              Tout retirer
-            </button>
-            }
-          </div>
-          }
         </div>
         <div class="suggestion-pills">
           @for (sug of parentPorteeSuggestions; track sug.key) {
@@ -558,7 +690,7 @@
 
       @if (matrixSuggestions.length > 0) {
       <div class="suggestion-box">
-        <div class="suggestion-box__title">Activités ZPF suggérées (thème de la disposition parente)</div>
+        <div class="suggestion-box__title">Activités ZPF suggérées (selon la portée parente rattachée)</div>
         <div class="suggestion-pills">
           @for (sug of matrixSuggestions; track sug.code) {
           @let isSel = isPorteeSelected('Activité', sug.code);
@@ -572,10 +704,9 @@
       </div>
       }
 
-      @if (!isMultiParentMode) {
       <div class="field" style="margin-bottom:14px;">
         <label>
-          Type(s) de portée <span class="req">*</span>
+          Type(s) de portée @if (selectedParents.length === 0 || isEdit) { <span class="req">*</span> }
         </label>
         <div class="choice-cards choice-cards--3" role="tablist" aria-label="Sections de portée">
           <button type="button" role="tab" class="choice-card choice-card--tab"
@@ -619,12 +750,11 @@
           </button>
         </div>
       </div>
-      }
 
       <div class="field">
         <label>
-          @if (isMultiParentMode) {
-          Qualificatif(s) transversal(aux) commun(s) à ajouter en ET (facultatif)
+          @if (selectedParents.length > 0 && !isEdit) {
+          Portée spécifique ou qualificatif(s) de l'exception (facultatif si reprise de la portée mère)
           } @else {
           Code(s) de portée &amp; qualificatifs
           }
@@ -632,13 +762,13 @@
         <div class="picker-box">
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <input type="search" name="portee_search" [placeholder]="
-                isMultiParentMode || activePorteeTab === 'Qualificatif'
+                activePorteeTab === 'Qualificatif'
                   ? 'Filtrer les qualificatifs (finalité, cadre, public, attribut, valeur)…'
                   : activePorteeTab === 'Thème'
                     ? 'Filtrer les thèmes transversaux…'
                     : 'Filtrer les activités ZPF (code, libellé, exemple)…'
               " [(ngModel)]="porteeSearch" style="flex:1; min-width:220px;" />
-            @if (isMultiParentMode || activePorteeTab === 'Qualificatif') {
+            @if (activePorteeTab === 'Qualificatif') {
             <label class="picker-toolbar-check">
               <input type="checkbox" name="show_all_pratiques" [(ngModel)]="showAllPratiques" />
               <span>Afficher toutes les pratiques (toutes branches)</span>
@@ -814,7 +944,7 @@
           }
 
           <div class="picker-list">
-            @if (isMultiParentMode || activePorteeTab === 'Qualificatif') {
+            @if (activePorteeTab === 'Qualificatif') {
             @if (filteredQualificatifGroups.length === 0) {
             <div class="picker-empty">
               Aucun qualificatif ne correspond à « {{ qualificatifSearch }} ».
@@ -952,7 +1082,7 @@
       <div class="form-grid-2">
         <div class="field">
           <label for="d-cond-temp">
-            Condition temporelle
+            Condition temporelle de la disposition
           </label>
           <input type="text" id="d-cond-temp" name="condition_temporelle"
             placeholder="Ex. Du 1er mai au 30 juin ; de nuit" [(ngModel)]="conditionTemporelle" />
@@ -960,7 +1090,7 @@
 
         <div class="field">
           <label for="d-cond-quant">
-            Condition quantitative
+            Condition quantitative de la disposition
           </label>
           <input type="text" id="d-cond-quant" name="condition_quantitative"
             placeholder="Ex. Max 15 personnes, altitude < 300 m, vitesse < 5 nœuds"

@@ -13,13 +13,13 @@ export class ConfirmDialogComponent {
   @HostListener('document:keydown.escape')
   onEscape(): void {
     if (this.ui.confirmState()) {
-      this.ui.resolveConfirm(false);
+      this.ui.dismissConfirm();
     }
   }
 
   onBackdropClick(event: MouseEvent): void {
     if (event.target === event.currentTarget) {
-      this.ui.resolveConfirm(false);
+      this.ui.dismissConfirm();
     }
   }
 }

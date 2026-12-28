@@ -111,6 +111,35 @@ def normalize_portees(
     return result
 
 
+def normalize_portees_parentes(raw_items: Any) -> list[dict[str, str]]:
+    items_raw = raw_items
+    if isinstance(items_raw, str):
+        try:
+            items_raw = json.loads(items_raw)
+        except json.JSONDecodeError:
+            items_raw = []
+    if not isinstance(items_raw, list):
+        items_raw = []
+
+    result: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in items_raw:
+        if not isinstance(item, dict):
+            continue
+        tp = clean_str(item.get('type_portee'), 50)
+        if tp not in VALID_TYPES_PORTEE:
+            continue
+        cp = clean_str(item.get('code_portee'), 250)
+        if not cp:
+            continue
+        pair = (tp, cp)
+        if pair in seen:
+            continue
+        seen.add(pair)
+        result.append({'type_portee': tp, 'code_portee': cp})
+    return result
+
+
 def normalize_attributs(raw_attributs: Any) -> list[dict[str, Any]]:
     items_raw = raw_attributs
     if isinstance(items_raw, str):
@@ -430,6 +459,11 @@ def serialize_disposition(
     d['article'] = d.get('article') or ''
     d['alinea'] = d.get('alinea') or ''
     d['id_groupe_exception'] = d.get('id_groupe_exception') or None
+    d['portees_parentes'] = (
+        normalize_portees_parentes(d.get('portees_parentes'))
+        if d.get('id_disposition_parente') is not None
+        else []
+    )
     d['created_at'] = iso_dt(d.get('created_at'))
     d['updated_at'] = iso_dt(d.get('updated_at'))
     d['portees'] = normalize_portees(
@@ -605,6 +639,11 @@ def export_all_tables(conn: psycopg.Connection, id_texte: int | None = None) -> 
         d['article'] = d.get('article') or ''
         d['alinea'] = d.get('alinea') or ''
         d['id_groupe_exception'] = d.get('id_groupe_exception') or None
+        d['portees_parentes'] = (
+            normalize_portees_parentes(d.get('portees_parentes'))
+            if d.get('id_disposition_parente') is not None
+            else []
+        )
         d['portees'] = normalize_portees(
             d.get('portees'),
             fallback_type=str(d.get('type_portee') or ''),

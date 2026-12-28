@@ -252,6 +252,7 @@ export interface TextePayload {
   date_publication: string;
   date_entree_vigueur: string;
   id_texte_modifie: string | number | null;
+  abroger_texte_precedent?: boolean;
   auteur_saisie: string;
 }
 
@@ -354,12 +355,34 @@ export interface DispositionZoneRef {
   nom_zone: string;
 }
 
+export interface DispositionParentPorteeRef {
+  type_portee: TypePortee;
+  code_portee: string;
+}
+
+export interface DispositionParentTargetOption {
+  key: string;
+  type_portee: TypePortee;
+  code_portee: string;
+  label: string;
+}
+
+export interface ExceptionParentTargetInfo {
+  isComposite: boolean;
+  isSubset: boolean;
+  totalCount: number;
+  targets: DispositionParentTargetOption[];
+  badgeLabel: string;
+  fullLabel: string;
+}
+
 export interface Disposition {
   id_disposition: number;
   id_texte: number;
   type_portee: TypePortee | '';
   code_portee: string;
   portees?: DispositionPorteeSelection[];
+  portees_parentes?: DispositionParentPorteeRef[];
   regime: string;
   attributs: DispositionAttribut[];
   zones: DispositionZoneRef[];
@@ -402,8 +425,10 @@ export interface DispositionPayload {
   alinea: string;
   verbatim: string;
   id_disposition_parente: string | number | null;
+  portees_parentes?: DispositionParentPorteeRef[];
   parent_ids?: number[];
   per_parent_portees?: Record<string, DispositionPorteeSelection[]>;
+  per_parent_portees_parentes?: Record<string, DispositionParentPorteeRef[]>;
 }
 
 export interface ConfirmDialogOptions {
@@ -411,6 +436,15 @@ export interface ConfirmDialogOptions {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  danger?: boolean;
+}
+
+export interface ChoiceDialogOptions {
+  title?: string;
+  message: string;
+  detail?: string;
+  confirmLabel: string;
+  alternateLabel: string;
   danger?: boolean;
 }
 

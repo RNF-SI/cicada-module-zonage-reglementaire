@@ -57,6 +57,8 @@ export class TexteArborescenceComponent implements OnDestroy {
     dispositionPortees: (d) => this.store.dispositionPortees(d),
     dispositionPorteeSummary: (d) => this.store.dispositionPorteeSummary(d),
     unlistedAttributs: (d) => this.store.unlistedAttributs(d),
+    exceptionParentTargetInfo: (exc, parent) =>
+      this.store.exceptionParentTargetInfo(exc, parent),
     regimeVariant: (regime) => this.store.regimeVariant(regime),
     formatArticle: (art) => this.store.formatArticle(art),
     formatAlinea: (ali) => this.store.formatAlinea(ali),

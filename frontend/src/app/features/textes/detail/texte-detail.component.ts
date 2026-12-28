@@ -59,6 +59,7 @@ export class TexteDetailComponent implements OnDestroy {
   @ViewChild('overviewMiniMap') overviewMiniMap?: ElementRef<HTMLDivElement>;
 
   readonly exportMenuOpen = signal<boolean>(false);
+  readonly filiationAccordionOpen = signal<boolean>(true);
   readonly zonesAccordionOpen = signal<boolean>(true);
   readonly dispsAccordionOpen = signal<boolean>(true);
   readonly legalAccordionOpen = signal<boolean>(false);
@@ -89,6 +90,18 @@ export class TexteDetailComponent implements OnDestroy {
     if (!t?.id_texte_modifie) return null;
     return this.store.textesById()[t.id_texte_modifie] ?? null;
   });
+
+  readonly succeedingTextes = computed<Texte[]>(() => {
+    const t = this.texte();
+    if (!t) return [];
+    return this.store
+      .textes()
+      .filter((other) => other.id_texte_modifie === t.id_texte && other.id_texte !== t.id_texte);
+  });
+
+  readonly hasFiliationLinks = computed<boolean>(
+    () => Boolean(this.modifiedTexte()) || this.succeedingTextes().length > 0,
+  );
 
   readonly texteZones = computed<Zone[]>(() => {
     const t = this.texte();

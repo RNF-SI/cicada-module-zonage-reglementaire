@@ -470,6 +470,12 @@ class _FakeConn:
                 textes[tid]['couvre_site_entier'] = True
             return _FakeCursor([])
 
+        if norm.startswith('UPDATE t_texte SET statut_texte = %s'):
+            tid = int(params[1])
+            if tid in textes:
+                textes[tid]['statut_texte'] = params[0]
+            return _FakeCursor([])
+
         if norm.startswith('UPDATE t_texte SET document = %s'):
             tid = int(params[1])
             if tid in textes:
@@ -483,6 +489,8 @@ class _FakeConn:
                 textes[tid]['nom_reglementation'] = params[2]
                 textes[tid]['titre_texte'] = params[4]
                 if len(params) >= 20:
+                    textes[tid]['statut_texte'] = params[9]
+                    textes[tid]['id_texte_modifie'] = params[16]
                     textes[tid]['couvre_site_entier'] = params[18]
             return _FakeCursor([])
 
@@ -604,6 +612,7 @@ class _FakeConn:
                 'verbatim': params[11],
                 'id_disposition_parente': params[12],
                 'id_groupe_exception': params[13] if len(params) > 13 else None,
+                'portees_parentes': params[14] if len(params) > 14 else '[]',
                 'created_at': '2026-12-10T12:00:00Z',
                 'updated_at': '2026-12-10T12:00:00Z',
             }
@@ -632,6 +641,8 @@ class _FakeConn:
             d['alinea'] = params[9]
             d['verbatim'] = params[10]
             d['id_disposition_parente'] = params[11]
+            if len(params) > 13 and params[12] is not None:
+                d['portees_parentes'] = params[12]
             d['updated_at'] = '2026-12-11T12:00:00Z'
             return _FakeCursor([dict(d)])
         if norm.startswith('DELETE FROM cor_disposition_zone WHERE id_disposition = %s'):
@@ -1945,6 +1956,124 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual([a['code'] for a in exc_p1['attributs']], ['ATCHIEN.1'])
             self.assertEqual([a['code'] for a in exc_p2['attributs']], ['ATCHIEN.1'])
 
+            # 3c. Disposition composite (Introduction d'animaux domestiques OU non domestiques) :
+            # rattachement d'exceptions à l'une, à l'autre ou aux deux composantes
+            code, res_comp = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Interdit strict',
+                    'article': 'Article 7',
+                    'verbatim': "Il est interdit d'introduire des animaux domestiques ou non domestiques.",
+                    'portees': [
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques", 'connecteur': None},
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques", 'connecteur': 'OU'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            comp_id = res_comp['created'][0]['id_disposition']
+            self.assertEqual(res_comp['created'][0]['portees_parentes'], [])
+
+            # Exception rattachée uniquement à "Introduction d'animaux domestiques"
+            code, res_exc_dom = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé sous conditions',
+                    'article': 'Article 7',
+                    'verbatim': 'Sauf pour les chiens tenus en laisse sur les sentiers balisés.',
+                    'id_disposition_parente': comp_id,
+                    'portees_parentes': [
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques"},
+                    ],
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'L.1.1.2', 'connecteur': None},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ATCHIEN.1', 'connecteur': 'ET'},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            exc_dom = res_exc_dom['created'][0]
+            self.assertEqual(
+                exc_dom['portees_parentes'],
+                [{'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques"}],
+            )
+
+            # Exception rattachée uniquement à "Introduction d'animaux non domestiques"
+            code, res_exc_non_dom = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Soumis à autorisation',
+                    'article': 'Article 7',
+                    'verbatim': 'Sauf opérations de réintroduction scientifique autorisées.',
+                    'id_disposition_parente': comp_id,
+                    'portees_parentes': [
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques"},
+                    ],
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'J.2.1.1', 'connecteur': None},
+                    ],
+                },
+            )
+            self.assertEqual(code, 201)
+            exc_non_dom = res_exc_non_dom['created'][0]
+            self.assertEqual(
+                exc_non_dom['portees_parentes'],
+                [{'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques"}],
+            )
+
+            # Mise à jour de l'exception pour la rattacher aux deux composantes de la disposition composite
+            code, updated_exc_both = self._req(
+                'PUT',
+                f"/api/dispositions/{exc_non_dom['id_disposition']}",
+                headers=admin_hdrs,
+                body={
+                    'regime': 'Soumis à autorisation',
+                    'article': 'Article 7',
+                    'verbatim': 'Sauf interventions de secours et soins aux animaux.',
+                    'id_disposition_parente': comp_id,
+                    'portees_parentes': [
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques"},
+                        {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques"},
+                    ],
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'M.1.1', 'connecteur': None},
+                    ],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(
+                updated_exc_both['portees_parentes'],
+                [
+                    {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux domestiques"},
+                    {'type_portee': 'Thème', 'code_portee': "Introduction d'animaux non domestiques"},
+                ],
+            )
+
+            # Validation d'un type_portee invalide dans portees_parentes -> 400
+            code, err_bad_pp = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'regime': 'Autorisé sous conditions',
+                    'verbatim': 'Exception invalide.',
+                    'id_disposition_parente': comp_id,
+                    'portees_parentes': [{'type_portee': 'Inconnu', 'code_portee': 'X'}],
+                    'portees': [{'type_portee': 'Activité', 'code_portee': 'L.1.1.2'}],
+                },
+            )
+            self.assertEqual(code, 400)
+
             # 4. Validation : verbatim manquant/vide, portees vide, type_portee inconnu, ou connecteur invalide -> 400
             code, err_no_verbatim = self._req(
                 'POST',
@@ -2696,6 +2825,7 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 'article': 'Art. 3',
                 'alinea': 'Al. 2',
                 'id_disposition_parente': root_id,
+                'portees_parentes': [{'type_portee': 'Activité', 'code_portee': 'L.1.11.1'}],
                 'verbatim': 'Par dérogation, le bivouac scientifique peut être autorisé.',
             })
             self.assertEqual(c, 201)
@@ -2778,6 +2908,10 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(len(imported_exc), 1)
             self.assertEqual(imported_exc[0]['regime'], 'Autorisé sous conditions')
             self.assertEqual(imported_exc[0]['zone_ids'], [z2_a['id_zone']])
+            self.assertEqual(
+                imported_exc[0]['portees_parentes'],
+                [{'type_portee': 'Activité', 'code_portee': 'L.1.11.1'}],
+            )
 
             # 4. Mode `create` refusé sur texte 2 désormais doté de dispositions ; mode `replace` remplace
             #    uniquement les dispositions sans jamais supprimer ni recréer les zones
@@ -3057,6 +3191,124 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body=csv_bytes,
             )
             self.assertEqual(st, 409)
+
+    def test_previous_texte_link_and_abrogation_confirmation_workflow(self) -> None:
+        og3_hdrs = {
+            'X-Cicada-User-Id': '31',
+            'X-Cicada-User-Name': 'Gestionnaire Camargue',
+            'X-Cicada-Role-Level': 'admin_og',
+            'X-Cicada-Organisme-Id': '3',
+            'X-Cicada-Organisme-Name': 'SNPN',
+        }
+        og7_hdrs = {
+            'X-Cicada-User-Id': '71',
+            'X-Cicada-User-Name': 'Gestionnaire Aiguilles Rouges',
+            'X-Cicada-Role-Level': 'admin_og',
+            'X-Cicada-Organisme-Id': '7',
+            'X-Cicada-Organisme-Name': 'ASTERS',
+        }
+
+        # Verrouille le texte #1 (validé historiquement) pour vérifier que son passage
+        # au statut « Abrogé » par un texte ultérieur fonctionne tout en préservant sa validation.
+        self.state['textes'][1]['date_validation'] = '2026-11-15'
+        self.state['textes'][1]['validateur'] = 'Référent SNPN'
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            # 1. Création d'un texte rattaché à #1 avec « Le texte précédent n'est pas abrogé »
+            code, created_keep = self._req(
+                'POST',
+                '/api/textes',
+                headers=og3_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté complémentaire Camargue',
+                    'titre_texte': 'Arrêté préfectoral modifiant ponctuellement la fréquentation',
+                    'site_ids': [101],
+                    'id_texte_modifie': 1,
+                    'abroger_texte_precedent': False,
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(created_keep['id_texte_modifie'], 1)
+
+            c_t1, t1_after_keep = self._req('GET', '/api/textes/1', headers=og3_hdrs)
+            self.assertEqual(c_t1, 200)
+            self.assertEqual(t1_after_keep['statut_texte'], 'En vigueur')
+            self.assertEqual(t1_after_keep['date_validation'], '2026-11-15')
+
+            # 2. Édition du texte rattaché avec confirmation « Le texte précédent est abrogé »
+            code, updated_abrog = self._req(
+                'PUT',
+                f"/api/textes/{created_keep['id_texte']}",
+                headers=og3_hdrs,
+                body={
+                    'nom_reglementation': 'Nouveau décret RNN Camargue',
+                    'titre_texte': 'Décret remplaçant et abrogeant le décret antérieur',
+                    'site_ids': [101],
+                    'id_texte_modifie': 1,
+                    'abroger_texte_precedent': True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated_abrog['id_texte_modifie'], 1)
+
+            c_t1, t1_after_abrog = self._req('GET', '/api/textes/1', headers=og3_hdrs)
+            self.assertEqual(c_t1, 200)
+            self.assertEqual(t1_after_abrog['statut_texte'], 'Abrogé')
+            self.assertEqual(t1_after_abrog['date_validation'], '2026-11-15')
+            self.assertTrue(t1_after_abrog['is_locked'])
+
+            # 3. Sécurité : le gestionnaire du site 101 ne peut pas abroger le texte #2 (site 202)
+            code_forbidden, err_body = self._req(
+                'POST',
+                '/api/textes',
+                headers=og3_hdrs,
+                body={
+                    'nom_reglementation': 'Tentative abrogation hors périmètre',
+                    'titre_texte': 'Texte sur site 101 tentant abrogation sur site 202',
+                    'site_ids': [101],
+                    'id_texte_modifie': 2,
+                    'abroger_texte_precedent': True,
+                },
+            )
+            self.assertEqual(code_forbidden, 403)
+            self.assertIn('droits de modification', err_body.get('detail', ''))
+            self.assertEqual(self.state['textes'][2]['statut_texte'], 'En vigueur')
+
+            # Mais il peut référencer #2 sans l'abroger
+            code_ref_only, _ = self._req(
+                'POST',
+                '/api/textes',
+                headers=og3_hdrs,
+                body={
+                    'nom_reglementation': 'Référence simple inter-sites',
+                    'titre_texte': 'Texte faisant référence sans abrogation',
+                    'site_ids': [101],
+                    'id_texte_modifie': 2,
+                    'abroger_texte_precedent': False,
+                },
+            )
+            self.assertEqual(code_ref_only, 201)
+            self.assertEqual(self.state['textes'][2]['statut_texte'], 'En vigueur')
+
+            # 4. Création directe avec abrogation par le gestionnaire habilité sur le site 202
+            code_direct, created_direct = self._req(
+                'POST',
+                '/api/textes',
+                headers=og7_hdrs,
+                body={
+                    'nom_reglementation': 'Nouvel arrêté Aiguilles Rouges 2027',
+                    'titre_texte': 'Arrêté préfectoral abrogeant AP-74-1',
+                    'site_ids': [202],
+                    'id_texte_modifie': 2,
+                    'abroger_texte_precedent': True,
+                },
+            )
+            self.assertEqual(code_direct, 201)
+            self.assertEqual(created_direct['id_texte_modifie'], 2)
+            self.assertEqual(self.state['textes'][2]['statut_texte'], 'Abrogé')
 
 
 if __name__ == '__main__':

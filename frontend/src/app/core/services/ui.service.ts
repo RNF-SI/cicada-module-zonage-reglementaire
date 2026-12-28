@@ -2,18 +2,23 @@ import { Injectable, signal } from '@angular/core';
 
 import {
   AccessStatus,
+  ChoiceDialogOptions,
   ConfirmDialogOptions,
   TagBadgeConfig,
   ToastState,
 } from '../models/zonages.models';
 
+export type ConfirmDialogResolution = 'confirm' | 'cancel' | 'dismiss';
+
 export interface ActiveConfirmDialog {
   title: string;
   message: string;
+  detail?: string;
   confirmLabel: string;
   cancelLabel: string;
   danger: boolean;
-  resolve: (result: boolean) => void;
+  isChoiceMode?: boolean;
+  resolve: (result: ConfirmDialogResolution) => void;
 }
 
 const STATUT_MAP: Record<string, { variant: TagBadgeConfig['variant']; icon: string }> = {
@@ -70,7 +75,31 @@ export class UiService {
         confirmLabel: options.confirmLabel ?? 'Confirmer',
         cancelLabel: options.cancelLabel ?? 'Annuler',
         danger: options.danger ?? true,
-        resolve,
+        isChoiceMode: false,
+        resolve: (outcome) => resolve(outcome === 'confirm'),
+      });
+    });
+  }
+
+  confirmChoice(options: ChoiceDialogOptions): Promise<'confirm' | 'alternate' | 'dismiss'> {
+    return new Promise<'confirm' | 'alternate' | 'dismiss'>((resolve) => {
+      this.confirmState.set({
+        title: options.title ?? 'Confirmation',
+        message: options.message,
+        detail: options.detail,
+        confirmLabel: options.confirmLabel,
+        cancelLabel: options.alternateLabel,
+        danger: options.danger ?? false,
+        isChoiceMode: true,
+        resolve: (outcome) => {
+          if (outcome === 'confirm') {
+            resolve('confirm');
+          } else if (outcome === 'cancel') {
+            resolve('alternate');
+          } else {
+            resolve('dismiss');
+          }
+        },
       });
     });
   }
@@ -79,7 +108,14 @@ export class UiService {
     const active = this.confirmState();
     if (!active) return;
     this.confirmState.set(null);
-    active.resolve(result);
+    active.resolve(result ? 'confirm' : 'cancel');
+  }
+
+  dismissConfirm(): void {
+    const active = this.confirmState();
+    if (!active) return;
+    this.confirmState.set(null);
+    active.resolve('dismiss');
   }
 
   statutConfig(statut: string): TagBadgeConfig {

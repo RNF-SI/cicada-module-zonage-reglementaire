@@ -1208,8 +1208,22 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         return
 
             id_modifie = clean_int_or_none(data.get('id_texte_modifie'))
+            abroger_precedent = bool(data.get('abroger_texte_precedent', False))
             if id_modifie is not None:
                 if not self._check_texte_exists(conn, id_modifie):
+                    return
+                if abroger_precedent and not access.user_can_edit_texte(
+                    conn, user, id_modifie, scope=scope,
+                ):
+                    self._send_json(
+                        {
+                            'detail': (
+                                "Vous n'avez pas les droits de modification nécessaires "
+                                "pour abroger le texte antérieur sélectionné."
+                            )
+                        },
+                        code=403,
+                    )
                     return
 
             zone_ids = parse_int_list(data.get('zone_ids'))
@@ -1262,6 +1276,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 conn.execute(
                     'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
                     (tid, zid),
+                )
+            if id_modifie is not None and abroger_precedent:
+                conn.execute(
+                    'UPDATE t_texte SET statut_texte = %s, updated_at = NOW() WHERE id_texte = %s',
+                    ('Abrogé', id_modifie),
                 )
             if couvre_site_entier and site_ids:
                 self._ensure_full_site_zones(
@@ -1346,8 +1365,23 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 else bool(existing.get('couvre_site_entier', False))
             )
 
-            if id_modifie is not None and not self._check_texte_exists(conn, id_modifie):
-                return
+            abroger_precedent = bool(data.get('abroger_texte_precedent', False))
+            if id_modifie is not None:
+                if not self._check_texte_exists(conn, id_modifie):
+                    return
+                if abroger_precedent and not access.user_can_edit_texte(
+                    conn, user, id_modifie, scope=scope,
+                ):
+                    self._send_json(
+                        {
+                            'detail': (
+                                "Vous n'avez pas les droits de modification nécessaires "
+                                "pour abroger le texte antérieur sélectionné."
+                            )
+                        },
+                        code=403,
+                    )
+                    return
 
             document = clean_str(data.get('document'), 300) if 'document' in data else existing['document']
             conn.execute(
@@ -1401,6 +1435,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
                         (tid, zid),
                     )
+            if id_modifie is not None and abroger_precedent:
+                conn.execute(
+                    'UPDATE t_texte SET statut_texte = %s, updated_at = NOW() WHERE id_texte = %s',
+                    ('Abrogé', id_modifie),
+                )
             if couvre_site_entier and new_site_ids:
                 self._ensure_full_site_zones(
                     conn,
@@ -1855,6 +1894,31 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         return portees, None
 
     @staticmethod
+    def _parse_portees_parentes(
+        raw: Any,
+    ) -> tuple[list[dict[str, str]], str | None]:
+        if raw is None:
+            return [], None
+        if not isinstance(raw, list):
+            return [], 'Format de portees_parentes invalide.'
+        result: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                return [], 'Format de portees_parentes invalide.'
+            tp = clean_str(item.get('type_portee'), 50)
+            if tp not in VALID_TYPES_PORTEE:
+                return [], f'Type de portée parente invalide : {tp or "(vide)"}.'
+            cp = clean_str(item.get('code_portee'), 250)
+            if not cp:
+                continue
+            pair = (tp, cp)
+            if pair not in seen:
+                seen.add(pair)
+                result.append({'type_portee': tp, 'code_portee': cp})
+        return result, None
+
+    @staticmethod
     def _parse_disposition_attributs(
         data: dict[str, Any],
     ) -> tuple[list[dict[str, Any]], str | None]:
@@ -1986,8 +2050,20 @@ class ZonagesHandler(BaseHTTPRequestHandler):
         else:
             parent_ids = [clean_int_or_none(data.get('id_disposition_parente'))]
 
+        base_portees_parentes, pp_err = self._parse_portees_parentes(data.get('portees_parentes'))
+        if pp_err:
+            self._send_json({'detail': pp_err}, code=400)
+            return
+
+        per_parent_targets_raw = data.get('per_parent_portees_parentes')
+        if per_parent_targets_raw is not None and not isinstance(per_parent_targets_raw, dict):
+            self._send_json({'detail': 'Format de per_parent_portees_parentes invalide.'}, code=400)
+            return
+
         per_parent_raw = data.get('per_parent_portees')
-        resolved_entries: list[tuple[int | None, list[dict[str, Any]], list[dict[str, Any]]]] = []
+        resolved_entries: list[
+            tuple[int | None, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]
+        ] = []
         if per_parent_raw is not None:
             if not isinstance(per_parent_raw, dict):
                 self._send_json({'detail': 'Format de per_parent_portees invalide.'}, code=400)
@@ -2017,7 +2093,16 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         code=400,
                     )
                     return
-                resolved_entries.append((pid, p_portees, p_attrs))
+                if pid is None:
+                    p_targets: list[dict[str, str]] = []
+                elif isinstance(per_parent_targets_raw, dict) and str(pid) in per_parent_targets_raw:
+                    p_targets, t_err = self._parse_portees_parentes(per_parent_targets_raw[str(pid)])
+                    if t_err:
+                        self._send_json({'detail': t_err}, code=400)
+                        return
+                else:
+                    p_targets = base_portees_parentes
+                resolved_entries.append((pid, p_portees, p_attrs, p_targets))
         else:
             synced_attributs = self._sync_qualificatif_attributs(portees, base_attributs)
             if not portees and not synced_attributs:
@@ -2031,10 +2116,19 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 )
                 return
             for pid in parent_ids:
-                resolved_entries.append((pid, portees, synced_attributs))
+                if pid is None:
+                    p_targets = []
+                elif isinstance(per_parent_targets_raw, dict) and str(pid) in per_parent_targets_raw:
+                    p_targets, t_err = self._parse_portees_parentes(per_parent_targets_raw[str(pid)])
+                    if t_err:
+                        self._send_json({'detail': t_err}, code=400)
+                        return
+                else:
+                    p_targets = base_portees_parentes
+                resolved_entries.append((pid, portees, synced_attributs, p_targets))
 
         zone_ids = parse_int_list(data.get('zone_ids'))
-        non_null_parents = [pid for pid, _, _ in resolved_entries if pid is not None]
+        non_null_parents = [pid for pid, _, _, _ in resolved_entries if pid is not None]
         groupe_exception_uid = str(uuid.uuid4()) if len(non_null_parents) > 1 else None
 
         created_items: list[dict[str, Any]] = []
@@ -2045,18 +2139,23 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             if not self._check_texte_not_locked(conn, id_texte):
                 return
 
-            for parent_id, entry_portees, entry_attributs in resolved_entries:
+            for parent_id, entry_portees, entry_attributs, entry_targets in resolved_entries:
                 primary_tp = entry_portees[0]['type_portee'] if entry_portees else ''
                 primary_cp = entry_portees[0]['code_portee'] if entry_portees else ''
                 portees_json = json.dumps(entry_portees, ensure_ascii=False)
                 attributs_json = json.dumps(entry_attributs, ensure_ascii=False)
+                targets_json = json.dumps(
+                    entry_targets if parent_id is not None else [],
+                    ensure_ascii=False,
+                )
                 row = conn.execute(
                     """
                     INSERT INTO t_disposition (
                         id_texte, type_portee, code_portee, portees, regime, attributs,
                         condition_temporelle, condition_quantitative, condition_autre,
-                        article, alinea, verbatim, id_disposition_parente, id_groupe_exception
-                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s)
+                        article, alinea, verbatim, id_disposition_parente, id_groupe_exception,
+                        portees_parentes
+                    ) VALUES (%s,%s,%s,%s::jsonb,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
                     RETURNING *
                     """,
                     (
@@ -2074,6 +2173,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         verbatim,
                         parent_id,
                         groupe_exception_uid if parent_id is not None else None,
+                        targets_json,
                     ),
                 ).fetchone()
                 did = row['id_disposition']
@@ -2129,6 +2229,16 @@ class ZonagesHandler(BaseHTTPRequestHandler):
             self._send_json({'detail': 'Une disposition ne peut pas être sa propre parente.'}, code=400)
             return
 
+        portees_parentes_json: str | None = None
+        if parent_id is None:
+            portees_parentes_json = '[]'
+        elif 'portees_parentes' in data:
+            parsed_pp, pp_err = self._parse_portees_parentes(data.get('portees_parentes'))
+            if pp_err:
+                self._send_json({'detail': pp_err}, code=400)
+                return
+            portees_parentes_json = json.dumps(parsed_pp, ensure_ascii=False)
+
         primary_tp = portees[0]['type_portee'] if portees else ''
         primary_cp = portees[0]['code_portee'] if portees else ''
         portees_json = json.dumps(portees, ensure_ascii=False)
@@ -2153,7 +2263,8 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 UPDATE t_disposition SET
                     type_portee = %s, code_portee = %s, portees = %s::jsonb, regime = %s, attributs = %s::jsonb,
                     condition_temporelle = %s, condition_quantitative = %s, condition_autre = %s,
-                    article = %s, alinea = %s, verbatim = %s, id_disposition_parente = %s, updated_at = NOW()
+                    article = %s, alinea = %s, verbatim = %s, id_disposition_parente = %s,
+                    portees_parentes = COALESCE(%s::jsonb, portees_parentes), updated_at = NOW()
                 WHERE id_disposition = %s
                 RETURNING *
                 """,
@@ -2170,6 +2281,7 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                     clean_str(data.get('alinea'), 150),
                     verbatim,
                     parent_id,
+                    portees_parentes_json,
                     did,
                 ),
             ).fetchone()

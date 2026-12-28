@@ -172,10 +172,13 @@ export class TexteLifecycleTimelineComponent {
         let relationLabel = '';
         if (hasKnownParent) {
           const parent = byId.get(parentId);
+          const parentSuffix = parent?.nom_reglementation
+            ? `#${parentId} — ${parent.nom_reglementation}`
+            : `#${parentId}`;
           if (parent?.statut_texte === 'Abrogé') {
-            relationLabel = `Remplace / abroge #${parentId}`;
+            relationLabel = `Remplace / abroge ${parentSuffix}`;
           } else {
-            relationLabel = `Modifie #${parentId}`;
+            relationLabel = `Modifie ${parentSuffix}`;
           }
         } else if (isMulti) {
           relationLabel = 'Texte initial';
