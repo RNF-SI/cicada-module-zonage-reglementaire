@@ -185,6 +185,193 @@
               </span>
             </div>
           </label>
+
+          <!-- Panneau dépliable : Texte(s) déjà enregistré(s) sur le(s) site(s) sélectionné(s) -->
+          @if (siteRelatedTextes.length > 0) {
+            <div class="site-existing-textes-panel" data-testid="site-existing-textes-panel">
+              <button
+                type="button"
+                class="site-existing-textes-panel__header"
+                [attr.aria-expanded]="siteTextesPanelOpen()"
+                (click)="toggleSiteTextesPanel()"
+              >
+                <div class="site-existing-textes-panel__title-wrap">
+                  <span class="site-existing-textes-panel__icon" aria-hidden="true">
+                    <i class="fi fi-rr-time-past"></i>
+                  </span>
+                  <div class="site-existing-textes-panel__heading">
+                    <div class="site-existing-textes-panel__title-line">
+                      <strong>
+                        {{ siteRelatedTextes.length > 1 ? 'Textes déjà saisis sur ce(s) site(s)' : 'Un texte est déjà saisi sur ce site' }}
+                      </strong>
+                      <span class="badge">{{ siteRelatedTextes.length }}</span>
+                    </div>
+                    <span>
+                      Consultez le détail du texte existant pour faciliter le rattachement avec le texte antérieur ou abrogé.
+                    </span>
+                  </div>
+                </div>
+                <i
+                  class="fi site-existing-textes-panel__chevron"
+                  [class.fi-rr-angle-small-up]="siteTextesPanelOpen()"
+                  [class.fi-rr-angle-small-down]="!siteTextesPanelOpen()"
+                  aria-hidden="true"
+                ></i>
+              </button>
+
+              @if (siteTextesPanelOpen()) {
+                <div class="site-existing-textes-list">
+                  @for (st of siteRelatedTextes; track st.id_texte) {
+                    @let isExpanded = isTexteDetailExpanded(st);
+                    @let isLinked = isLinkedAsPrevious(st);
+                    @let stBadge = ui.statutConfig(st.statut_texte);
+                    @let sharedSites = sharedSitesForTexte(st);
+
+                    <div
+                      class="site-existing-texte-card"
+                      [class.site-existing-texte-card--linked]="isLinked"
+                    >
+                      <div class="site-existing-texte-card__top">
+                        <button
+                          type="button"
+                          class="site-existing-texte-card__toggle"
+                          [attr.aria-expanded]="isExpanded"
+                          (click)="toggleTexteDetail(st.id_texte, isExpanded)"
+                        >
+                          <i
+                            class="fi site-existing-texte-card__chevron"
+                            [class.fi-rr-angle-small-up]="isExpanded"
+                            [class.fi-rr-angle-small-down]="!isExpanded"
+                            aria-hidden="true"
+                          ></i>
+                          <div class="site-existing-texte-card__summary">
+                            <div class="site-existing-texte-card__name-row">
+                              <span class="mono site-existing-texte-card__id">#{{ st.id_texte }}</span>
+                              <strong class="site-existing-texte-card__name">{{ st.nom_reglementation }}</strong>
+                              <app-tag-badge
+                                [variant]="stBadge.variant"
+                                [icon]="stBadge.icon"
+                                [label]="stBadge.label"
+                              />
+                              @if (isLinked) {
+                                <app-tag-badge
+                                  variant="primary"
+                                  icon="fi-rr-code-branch"
+                                  label="Rattaché comme texte antérieur"
+                                />
+                              }
+                            </div>
+                            <div class="site-existing-texte-card__sub">
+                              @if (st.type_texte) {
+                                <span>{{ st.type_texte }}</span>
+                              }
+                              @if (st.date_entree_vigueur || st.date_signature) {
+                                <span>
+                                  · {{ st.date_entree_vigueur ? 'Vigueur : ' + ui.formatDate(st.date_entree_vigueur) : 'Signé le ' + ui.formatDate(st.date_signature) }}
+                                </span>
+                              }
+                              @if (st.ref) {
+                                <span>· Réf. <span class="mono">{{ st.ref }}</span></span>
+                              }
+                              @if (sharedSites.length > 0) {
+                                <span>· {{ sharedSites.join(', ') }}</span>
+                              }
+                              <span class="site-existing-texte-card__detail-hint">
+                                {{ isExpanded ? 'Masquer le détail' : 'Voir le détail du texte' }}
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+
+                        <div class="site-existing-texte-card__actions">
+                          @if (isLinked) {
+                            <button
+                              type="button"
+                              class="btn btn-ghost btn-sm"
+                              (click)="unlinkPreviousTexte()"
+                            >
+                              <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
+                              <span>Détacher</span>
+                            </button>
+                          } @else {
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm"
+                              (click)="linkPreviousTexte(st.id_texte)"
+                            >
+                              <i class="fi fi-rr-code-branch" aria-hidden="true"></i>
+                              <span>Rattacher ce texte</span>
+                            </button>
+                          }
+                        </div>
+                      </div>
+
+                      @if (isExpanded) {
+                        <div class="site-existing-texte-card__details">
+                          @if (st.titre_texte) {
+                            <div class="site-existing-texte-card__official-title">
+                              {{ st.titre_texte }}
+                            </div>
+                          }
+
+                          <dl class="site-existing-texte-meta-grid">
+                            <div>
+                              <dt>Objet principal</dt>
+                              <dd>{{ st.type_reglementation || 'Non renseigné' }}</dd>
+                            </div>
+                            <div>
+                              <dt>Forme &amp; autorité</dt>
+                              <dd>
+                                {{ st.type_texte || '—' }}{{ st.autorite ? ' · ' + st.autorite : '' }}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>Calendrier juridique</dt>
+                              <dd>
+                                @if (st.date_signature) {
+                                  Signé le {{ ui.formatDate(st.date_signature) }}
+                                }
+                                @if (st.date_entree_vigueur) {
+                                  {{ st.date_signature ? ' · ' : '' }}Vigueur le {{ ui.formatDate(st.date_entree_vigueur) }}
+                                }
+                                @if (!st.date_signature && !st.date_entree_vigueur) {
+                                  Non renseigné
+                                }
+                              </dd>
+                            </div>
+                            <div>
+                              <dt>Validité &amp; contenu saisi</dt>
+                              <dd>
+                                {{ st.permanent_temporaire ? 'Permanent' : 'Temporaire' + (st.date_fin ? ' (fin ' + ui.formatDate(st.date_fin) + ')' : '') }}
+                                · {{ st.nb_zones }} zone(s) · {{ st.nb_dispositions }} disposition(s)
+                              </dd>
+                            </div>
+                          </dl>
+
+                          @if (st.url || st.document) {
+                            <div class="site-existing-texte-card__links">
+                              @if (st.url) {
+                                <a [href]="st.url" target="_blank" rel="noopener">
+                                  <i class="fi fi-rr-link-alt" aria-hidden="true"></i>
+                                  <span>Consulter le texte officiel</span>
+                                </a>
+                              }
+                              @if (st.document) {
+                                <a [href]="documentUrlFor(st.document)" download>
+                                  <i class="fi fi-rr-clip" aria-hidden="true"></i>
+                                  <span>Télécharger la pièce jointe</span>
+                                </a>
+                              }
+                            </div>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
         </div>
 
         <div class="field">
@@ -203,15 +390,194 @@
           <label for="t-modifie">
             Texte antérieur modifié ou abrogé (si applicable)
           </label>
-          <select id="t-modifie" name="id_texte_modifie" [(ngModel)]="form.id_texte_modifie">
+          <select
+            id="t-modifie"
+            name="id_texte_modifie"
+            [ngModel]="form.id_texte_modifie"
+            (ngModelChange)="onModifiedTexteChange($event)"
+          >
             <option value="">Aucun</option>
-            @for (t of store.textes(); track t.id_texte) {
-              @if (!texte || t.id_texte !== texte.id_texte) {
-                <option [value]="'' + t.id_texte">#{{ t.id_texte }} — {{ t.nom_reglementation }}</option>
+            @if (siteRelatedTextes.length > 0) {
+              <optgroup label="Textes du / des site(s) sélectionné(s)">
+                @for (t of siteRelatedTextes; track t.id_texte) {
+                  <option [value]="'' + t.id_texte">
+                    #{{ t.id_texte }} — {{ t.nom_reglementation }} ({{ t.statut_texte }})
+                  </option>
+                }
+              </optgroup>
+              @if (otherCandidateTextes.length > 0) {
+                <optgroup label="Autres textes réglementaires">
+                  @for (t of otherCandidateTextes; track t.id_texte) {
+                    <option [value]="'' + t.id_texte">
+                      #{{ t.id_texte }} — {{ t.nom_reglementation }} ({{ t.statut_texte }})
+                    </option>
+                  }
+                </optgroup>
+              }
+            } @else {
+              @for (t of candidatePreviousTextes; track t.id_texte) {
+                <option [value]="'' + t.id_texte">
+                  #{{ t.id_texte }} — {{ t.nom_reglementation }} ({{ t.statut_texte }})
+                </option>
               }
             }
           </select>
         </div>
+
+        <!-- Détail du texte antérieur rattaché + Confirmation d'abrogation par le gestionnaire -->
+        @if (selectedModifiedTexte; as prev) {
+          <div class="field col-span-full">
+            <div class="previous-texte-abrogation-box" data-testid="previous-texte-abrogation-box">
+              <!-- Si le texte rattaché ne figure pas déjà dans le panneau des sites ci-dessus, on offre son détail dépliable ici -->
+              @if (!isSelectedModifiedInSiteList) {
+                @let prevBadge = ui.statutConfig(prev.statut_texte);
+                <div class="previous-texte-external-card">
+                  <button
+                    type="button"
+                    class="site-existing-texte-card__toggle"
+                    [attr.aria-expanded]="externalPreviousDetailOpen()"
+                    (click)="toggleExternalPreviousDetail()"
+                  >
+                    <i
+                      class="fi site-existing-texte-card__chevron"
+                      [class.fi-rr-angle-small-up]="externalPreviousDetailOpen()"
+                      [class.fi-rr-angle-small-down]="!externalPreviousDetailOpen()"
+                      aria-hidden="true"
+                    ></i>
+                    <div class="site-existing-texte-card__summary">
+                      <div class="site-existing-texte-card__name-row">
+                        <span class="mono site-existing-texte-card__id">#{{ prev.id_texte }}</span>
+                        <strong class="site-existing-texte-card__name">{{ prev.nom_reglementation }}</strong>
+                        <app-tag-badge
+                          [variant]="prevBadge.variant"
+                          [icon]="prevBadge.icon"
+                          [label]="prevBadge.label"
+                        />
+                      </div>
+                      <div class="site-existing-texte-card__sub">
+                        @if (prev.type_texte) {
+                          <span>{{ prev.type_texte }}</span>
+                        }
+                        @if (prev.ref) {
+                          <span>· Réf. <span class="mono">{{ prev.ref }}</span></span>
+                        }
+                        <span class="site-existing-texte-card__detail-hint">
+                          {{ externalPreviousDetailOpen() ? 'Masquer le détail' : 'Voir le détail du texte' }}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+
+                  @if (externalPreviousDetailOpen()) {
+                    <div class="site-existing-texte-card__details">
+                      @if (prev.titre_texte) {
+                        <div class="site-existing-texte-card__official-title">
+                          {{ prev.titre_texte }}
+                        </div>
+                      }
+                      <dl class="site-existing-texte-meta-grid">
+                        <div>
+                          <dt>Objet principal</dt>
+                          <dd>{{ prev.type_reglementation || 'Non renseigné' }}</dd>
+                        </div>
+                        <div>
+                          <dt>Forme &amp; autorité</dt>
+                          <dd>{{ prev.type_texte || '—' }}{{ prev.autorite ? ' · ' + prev.autorite : '' }}</dd>
+                        </div>
+                        <div>
+                          <dt>Calendrier juridique</dt>
+                          <dd>
+                            @if (prev.date_signature) {
+                              Signé le {{ ui.formatDate(prev.date_signature) }}
+                            }
+                            @if (prev.date_entree_vigueur) {
+                              {{ prev.date_signature ? ' · ' : '' }}Vigueur le {{ ui.formatDate(prev.date_entree_vigueur) }}
+                            }
+                            @if (!prev.date_signature && !prev.date_entree_vigueur) {
+                              Non renseigné
+                            }
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Contenu saisi</dt>
+                          <dd>{{ prev.nb_zones }} zone(s) · {{ prev.nb_dispositions }} disposition(s)</dd>
+                        </div>
+                      </dl>
+                    </div>
+                  }
+                </div>
+              }
+
+              @if (isPreviousAlreadyAbrogated) {
+                <div class="previous-texte-status-notice">
+                  <i class="fi fi-rr-info" aria-hidden="true"></i>
+                  <span>
+                    Le texte antérieur <strong>#{{ prev.id_texte }} — {{ prev.nom_reglementation }}</strong> a déjà le statut juridique <strong>« Abrogé »</strong>.
+                  </span>
+                </div>
+              } @else if (prev.can_edit === false) {
+                <div class="previous-texte-status-notice">
+                  <i class="fi fi-rr-info" aria-hidden="true"></i>
+                  <span>
+                    Le lien de filiation avec <strong>#{{ prev.id_texte }} — {{ prev.nom_reglementation }}</strong> sera enregistré (son statut actuel <strong>« {{ prev.statut_texte }} »</strong> ne peut être modifié que par un référent habilité sur ce texte).
+                  </span>
+                </div>
+              } @else {
+                <div class="previous-texte-decision-head">
+                  <i class="fi fi-rr-code-branch" aria-hidden="true"></i>
+                  <div>
+                    <strong>
+                      Devenir du texte précédent rattaché (#{{ prev.id_texte }} — {{ prev.nom_reglementation }})
+                    </strong>
+                    <span>
+                      Statut actuel : « {{ prev.statut_texte }} ». Confirmez si ce rattachement entraîne ou non l'abrogation du texte précédent :
+                    </span>
+                  </div>
+                </div>
+
+                <div class="choice-cards" role="radiogroup" aria-label="Abrogation du texte précédent">
+                  <label
+                    class="choice-card"
+                    [class.choice-card--selected]="previousTexteDecision() === 'abrogate'"
+                  >
+                    <input
+                      type="radio"
+                      name="previous_texte_abrogation"
+                      value="abrogate"
+                      [checked]="previousTexteDecision() === 'abrogate'"
+                      (change)="setPreviousTexteDecision('abrogate')"
+                    />
+                    <div>
+                      <strong>Le texte précédent est abrogé</strong>
+                      <span>
+                        Le statut du texte #{{ prev.id_texte }} passera à « Abrogé » lors de l'enregistrement.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label
+                    class="choice-card"
+                    [class.choice-card--selected]="previousTexteDecision() === 'keep'"
+                  >
+                    <input
+                      type="radio"
+                      name="previous_texte_abrogation"
+                      value="keep"
+                      [checked]="previousTexteDecision() === 'keep'"
+                      (change)="setPreviousTexteDecision('keep')"
+                    />
+                    <div>
+                      <strong>Le texte précédent n'est pas abrogé</strong>
+                      <span>
+                        Le texte #{{ prev.id_texte }} reste applicable et conserve son statut « {{ prev.statut_texte }} ».
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              }
+            </div>
+          </div>
+        }
       </div>
     </div>
 

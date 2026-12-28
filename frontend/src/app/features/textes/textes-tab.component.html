@@ -87,10 +87,155 @@
                     @if (t.couvre_site_entier) {
                       · <span class="tag tag--primary tag--xs">Périmètre complet</span>
                     }
-                    @if (t.id_texte_modifie) {
-                      · Modifie texte #{{ t.id_texte_modifie }}
-                    }
                   </div>
+
+                  <!-- Rattachement / filiation visible directement sans scroller dans la liste -->
+                  @let prevT = parentTexte(t);
+                  @let nextList = succeedingTextes(t);
+                  @if (t.id_texte_modifie || nextList.length > 0) {
+                    <div class="texte-row-filiations" (click)="$event.stopPropagation()">
+                      @if (prevT) {
+                        @let prevExpanded = isLinkedPreviewExpanded(t.id_texte, prevT.id_texte);
+                        @let prevIsAbrogated = prevT.statut_texte === 'Abrogé';
+                        <div class="texte-filiation-inline" [class.texte-filiation-inline--open]="prevExpanded">
+                          <div class="texte-filiation-pill">
+                            <button
+                              type="button"
+                              class="texte-filiation-pill__toggle"
+                              [attr.aria-expanded]="prevExpanded"
+                              [title]="(prevExpanded ? 'Masquer' : 'Afficher') + ' le détail de #' + prevT.id_texte + ' — ' + prevT.nom_reglementation"
+                              (click)="toggleLinkedPreview(t.id_texte, prevT.id_texte, $event)"
+                            >
+                              <i class="fi fi-rr-code-branch" aria-hidden="true"></i>
+                              <span class="texte-filiation-pill__verb">
+                                {{ prevIsAbrogated ? 'Remplace / abroge' : 'Modifie' }}
+                              </span>
+                              <strong class="texte-filiation-pill__target">
+                                #{{ prevT.id_texte }} — {{ prevT.nom_reglementation }}
+                              </strong>
+                              @if (prevIsAbrogated) {
+                                <span class="texte-filiation-pill__status texte-filiation-pill__status--abroge">Abrogé</span>
+                              }
+                              <i
+                                class="fi texte-filiation-pill__chevron"
+                                [class.fi-rr-angle-small-up]="prevExpanded"
+                                [class.fi-rr-angle-small-down]="!prevExpanded"
+                                aria-hidden="true"
+                              ></i>
+                            </button>
+                            <button
+                              type="button"
+                              class="texte-filiation-pill__goto"
+                              [title]="'Ouvrir la fiche du texte #' + prevT.id_texte"
+                              (click)="openTexte(prevT, $event)"
+                            >
+                              <span>Fiche #{{ prevT.id_texte }}</span>
+                              <i class="fi fi-rr-arrow-small-right" aria-hidden="true"></i>
+                            </button>
+                          </div>
+
+                          @if (prevExpanded) {
+                            <div class="texte-filiation-preview">
+                              @if (prevT.titre_texte) {
+                                <div class="texte-filiation-preview__title">{{ prevT.titre_texte }}</div>
+                              }
+                              <div class="texte-filiation-preview__meta">
+                                @let pSt = ui.statutConfig(prevT.statut_texte);
+                                <app-tag-badge [variant]="pSt.variant" [icon]="pSt.icon" [label]="pSt.label" />
+                                @if (prevT.type_texte) {
+                                  <span>{{ prevT.type_texte }}</span>
+                                }
+                                @if (prevT.autorite) {
+                                  <span>· {{ prevT.autorite }}</span>
+                                }
+                                @if (prevT.ref) {
+                                  <span>· Réf. <span class="mono">{{ prevT.ref }}</span></span>
+                                }
+                                @if (prevT.date_entree_vigueur || prevT.date_signature) {
+                                  <span>
+                                    · {{ prevT.date_entree_vigueur ? 'Vigueur : ' + ui.formatDate(prevT.date_entree_vigueur) : 'Signé le ' + ui.formatDate(prevT.date_signature) }}
+                                  </span>
+                                }
+                                <span>· {{ prevT.nb_zones }} zone(s), {{ prevT.nb_dispositions }} disp.</span>
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      } @else if (t.id_texte_modifie) {
+                        <div class="texte-filiation-inline">
+                          <div class="texte-filiation-pill">
+                            <span class="texte-filiation-pill__toggle" style="cursor:default;">
+                              <i class="fi fi-rr-code-branch" aria-hidden="true"></i>
+                              <span class="texte-filiation-pill__verb">Rattaché au texte</span>
+                              <strong class="texte-filiation-pill__target">#{{ t.id_texte_modifie }}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      }
+
+                      @for (nxt of nextList; track nxt.id_texte) {
+                        @let nxtExpanded = isLinkedPreviewExpanded(t.id_texte, nxt.id_texte);
+                        <div class="texte-filiation-inline" [class.texte-filiation-inline--open]="nxtExpanded">
+                          <div class="texte-filiation-pill texte-filiation-pill--successor">
+                            <button
+                              type="button"
+                              class="texte-filiation-pill__toggle"
+                              [attr.aria-expanded]="nxtExpanded"
+                              [title]="(nxtExpanded ? 'Masquer' : 'Afficher') + ' le détail de #' + nxt.id_texte + ' — ' + nxt.nom_reglementation"
+                              (click)="toggleLinkedPreview(t.id_texte, nxt.id_texte, $event)"
+                            >
+                              <i class="fi fi-rr-time-past" aria-hidden="true"></i>
+                              <span class="texte-filiation-pill__verb">
+                                {{ t.statut_texte === 'Abrogé' ? 'Abrogé par' : 'Modifié par' }}
+                              </span>
+                              <strong class="texte-filiation-pill__target">
+                                #{{ nxt.id_texte }} — {{ nxt.nom_reglementation }}
+                              </strong>
+                              <i
+                                class="fi texte-filiation-pill__chevron"
+                                [class.fi-rr-angle-small-up]="nxtExpanded"
+                                [class.fi-rr-angle-small-down]="!nxtExpanded"
+                                aria-hidden="true"
+                              ></i>
+                            </button>
+                            <button
+                              type="button"
+                              class="texte-filiation-pill__goto"
+                              [title]="'Ouvrir la fiche du texte #' + nxt.id_texte"
+                              (click)="openTexte(nxt, $event)"
+                            >
+                              <span>Fiche #{{ nxt.id_texte }}</span>
+                              <i class="fi fi-rr-arrow-small-right" aria-hidden="true"></i>
+                            </button>
+                          </div>
+
+                          @if (nxtExpanded) {
+                            <div class="texte-filiation-preview">
+                              @if (nxt.titre_texte) {
+                                <div class="texte-filiation-preview__title">{{ nxt.titre_texte }}</div>
+                              }
+                              <div class="texte-filiation-preview__meta">
+                                @let nSt = ui.statutConfig(nxt.statut_texte);
+                                <app-tag-badge [variant]="nSt.variant" [icon]="nSt.icon" [label]="nSt.label" />
+                                @if (nxt.type_texte) {
+                                  <span>{{ nxt.type_texte }}</span>
+                                }
+                                @if (nxt.ref) {
+                                  <span>· Réf. <span class="mono">{{ nxt.ref }}</span></span>
+                                }
+                                @if (nxt.date_entree_vigueur || nxt.date_signature) {
+                                  <span>
+                                    · {{ nxt.date_entree_vigueur ? 'Vigueur : ' + ui.formatDate(nxt.date_entree_vigueur) : 'Signé le ' + ui.formatDate(nxt.date_signature) }}
+                                  </span>
+                                }
+                                <span>· {{ nxt.nb_zones }} zone(s), {{ nxt.nb_dispositions }} disp.</span>
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      }
+                    </div>
+                  }
                   @if (t.document || t.url) {
                     <div class="texte-links" (click)="$event.stopPropagation()">
                       @if (t.document) {

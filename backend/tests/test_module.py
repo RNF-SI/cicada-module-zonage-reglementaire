@@ -470,6 +470,12 @@ class _FakeConn:
                 textes[tid]['couvre_site_entier'] = True
             return _FakeCursor([])
 
+        if norm.startswith('UPDATE t_texte SET statut_texte = %s'):
+            tid = int(params[1])
+            if tid in textes:
+                textes[tid]['statut_texte'] = params[0]
+            return _FakeCursor([])
+
         if norm.startswith('UPDATE t_texte SET document = %s'):
             tid = int(params[1])
             if tid in textes:
@@ -483,6 +489,8 @@ class _FakeConn:
                 textes[tid]['nom_reglementation'] = params[2]
                 textes[tid]['titre_texte'] = params[4]
                 if len(params) >= 20:
+                    textes[tid]['statut_texte'] = params[9]
+                    textes[tid]['id_texte_modifie'] = params[16]
                     textes[tid]['couvre_site_entier'] = params[18]
             return _FakeCursor([])
 
@@ -3183,6 +3191,124 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
                 body=csv_bytes,
             )
             self.assertEqual(st, 409)
+
+    def test_previous_texte_link_and_abrogation_confirmation_workflow(self) -> None:
+        og3_hdrs = {
+            'X-Cicada-User-Id': '31',
+            'X-Cicada-User-Name': 'Gestionnaire Camargue',
+            'X-Cicada-Role-Level': 'admin_og',
+            'X-Cicada-Organisme-Id': '3',
+            'X-Cicada-Organisme-Name': 'SNPN',
+        }
+        og7_hdrs = {
+            'X-Cicada-User-Id': '71',
+            'X-Cicada-User-Name': 'Gestionnaire Aiguilles Rouges',
+            'X-Cicada-Role-Level': 'admin_og',
+            'X-Cicada-Organisme-Id': '7',
+            'X-Cicada-Organisme-Name': 'ASTERS',
+        }
+
+        # Verrouille le texte #1 (validé historiquement) pour vérifier que son passage
+        # au statut « Abrogé » par un texte ultérieur fonctionne tout en préservant sa validation.
+        self.state['textes'][1]['date_validation'] = '2026-11-15'
+        self.state['textes'][1]['validateur'] = 'Référent SNPN'
+
+        with (
+            patch.object(settings, 'CICADA_CORE_API_URL', ''),
+            patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)),
+        ):
+            # 1. Création d'un texte rattaché à #1 avec « Le texte précédent n'est pas abrogé »
+            code, created_keep = self._req(
+                'POST',
+                '/api/textes',
+                headers=og3_hdrs,
+                body={
+                    'nom_reglementation': 'Arrêté complémentaire Camargue',
+                    'titre_texte': 'Arrêté préfectoral modifiant ponctuellement la fréquentation',
+                    'site_ids': [101],
+                    'id_texte_modifie': 1,
+                    'abroger_texte_precedent': False,
+                },
+            )
+            self.assertEqual(code, 201)
+            self.assertEqual(created_keep['id_texte_modifie'], 1)
+
+            c_t1, t1_after_keep = self._req('GET', '/api/textes/1', headers=og3_hdrs)
+            self.assertEqual(c_t1, 200)
+            self.assertEqual(t1_after_keep['statut_texte'], 'En vigueur')
+            self.assertEqual(t1_after_keep['date_validation'], '2026-11-15')
+
+            # 2. Édition du texte rattaché avec confirmation « Le texte précédent est abrogé »
+            code, updated_abrog = self._req(
+                'PUT',
+                f"/api/textes/{created_keep['id_texte']}",
+                headers=og3_hdrs,
+                body={
+                    'nom_reglementation': 'Nouveau décret RNN Camargue',
+                    'titre_texte': 'Décret remplaçant et abrogeant le décret antérieur',
+                    'site_ids': [101],
+                    'id_texte_modifie': 1,
+                    'abroger_texte_precedent': True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(updated_abrog['id_texte_modifie'], 1)
+
+            c_t1, t1_after_abrog = self._req('GET', '/api/textes/1', headers=og3_hdrs)
+            self.assertEqual(c_t1, 200)
+            self.assertEqual(t1_after_abrog['statut_texte'], 'Abrogé')
+            self.assertEqual(t1_after_abrog['date_validation'], '2026-11-15')
+            self.assertTrue(t1_after_abrog['is_locked'])
+
+            # 3. Sécurité : le gestionnaire du site 101 ne peut pas abroger le texte #2 (site 202)
+            code_forbidden, err_body = self._req(
+                'POST',
+                '/api/textes',
+                headers=og3_hdrs,
+                body={
+                    'nom_reglementation': 'Tentative abrogation hors périmètre',
+                    'titre_texte': 'Texte sur site 101 tentant abrogation sur site 202',
+                    'site_ids': [101],
+                    'id_texte_modifie': 2,
+                    'abroger_texte_precedent': True,
+                },
+            )
+            self.assertEqual(code_forbidden, 403)
+            self.assertIn('droits de modification', err_body.get('detail', ''))
+            self.assertEqual(self.state['textes'][2]['statut_texte'], 'En vigueur')
+
+            # Mais il peut référencer #2 sans l'abroger
+            code_ref_only, _ = self._req(
+                'POST',
+                '/api/textes',
+                headers=og3_hdrs,
+                body={
+                    'nom_reglementation': 'Référence simple inter-sites',
+                    'titre_texte': 'Texte faisant référence sans abrogation',
+                    'site_ids': [101],
+                    'id_texte_modifie': 2,
+                    'abroger_texte_precedent': False,
+                },
+            )
+            self.assertEqual(code_ref_only, 201)
+            self.assertEqual(self.state['textes'][2]['statut_texte'], 'En vigueur')
+
+            # 4. Création directe avec abrogation par le gestionnaire habilité sur le site 202
+            code_direct, created_direct = self._req(
+                'POST',
+                '/api/textes',
+                headers=og7_hdrs,
+                body={
+                    'nom_reglementation': 'Nouvel arrêté Aiguilles Rouges 2027',
+                    'titre_texte': 'Arrêté préfectoral abrogeant AP-74-1',
+                    'site_ids': [202],
+                    'id_texte_modifie': 2,
+                    'abroger_texte_precedent': True,
+                },
+            )
+            self.assertEqual(code_direct, 201)
+            self.assertEqual(created_direct['id_texte_modifie'], 2)
+            self.assertEqual(self.state['textes'][2]['statut_texte'], 'Abrogé')
 
 
 if __name__ == '__main__':

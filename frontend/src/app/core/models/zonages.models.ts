@@ -252,6 +252,7 @@ export interface TextePayload {
   date_publication: string;
   date_entree_vigueur: string;
   id_texte_modifie: string | number | null;
+  abroger_texte_precedent?: boolean;
   auteur_saisie: string;
 }
 
@@ -435,6 +436,15 @@ export interface ConfirmDialogOptions {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  danger?: boolean;
+}
+
+export interface ChoiceDialogOptions {
+  title?: string;
+  message: string;
+  detail?: string;
+  confirmLabel: string;
+  alternateLabel: string;
   danger?: boolean;
 }
 

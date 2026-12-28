@@ -7,25 +7,33 @@
     aria-labelledby="modal-confirm-title"
     (click)="onBackdropClick($event)"
   >
-    <div class="modal-dialog modal-dialog--sm confirm-dialog-box">
+    <div
+      class="modal-dialog modal-dialog--sm confirm-dialog-box"
+      [class.confirm-dialog-box--choice]="dlg.isChoiceMode"
+    >
       <div class="role-modal-header">
         <h2 id="modal-confirm-title">{{ dlg.title }}</h2>
         <button
           type="button"
           class="role-modal-close"
           aria-label="Fermer"
-          (click)="ui.resolveConfirm(false)"
+          (click)="ui.dismissConfirm()"
         >
           <i class="fi fi-rr-cross-small" aria-hidden="true"></i>
         </button>
       </div>
       <div class="modal-body">
         <p class="confirm-message">{{ dlg.message }}</p>
+        @if (dlg.detail) {
+          <div class="confirm-detail-box">{{ dlg.detail }}</div>
+        }
       </div>
-      <div class="site-modal-footer">
+      <div class="site-modal-footer" [class.site-modal-footer--choice]="dlg.isChoiceMode">
         <button
           type="button"
-          class="btn btn-ghost"
+          class="btn"
+          [class.btn-ghost]="!dlg.isChoiceMode"
+          [class.btn-secondary]="dlg.isChoiceMode"
           (click)="ui.resolveConfirm(false)"
         >
           {{ dlg.cancelLabel }}

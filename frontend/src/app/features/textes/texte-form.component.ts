@@ -38,6 +38,11 @@ export class TexteFormComponent implements OnChanges {
 
   readonly dragOver = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
+  readonly siteTextesPanelOpen = signal<boolean>(true);
+  readonly expandedTexteDetailIds = signal<Record<number, boolean>>({});
+  readonly externalPreviousDetailOpen = signal<boolean>(true);
+  readonly previousTexteDecision = signal<'' | 'abrogate' | 'keep'>('');
+  readonly confirmedAbrogationForId = signal<number | null>(null);
   selectedFile: File | null = null;
   siteSearch = '';
   selectedSiteIds: number[] = [];
@@ -78,6 +83,25 @@ export class TexteFormComponent implements OnChanges {
         : [];
     this.selectedSiteIds = [...initialSiteIds];
     this.manualSiteIdsText = initialSiteIds.join(', ');
+    this.siteTextesPanelOpen.set(true);
+    this.expandedTexteDetailIds.set({});
+    this.externalPreviousDetailOpen.set(true);
+
+    const existingModifiedId = t && t.id_texte_modifie ? t.id_texte_modifie : null;
+    const existingPrev =
+      existingModifiedId !== null ? (this.store.textesById()[existingModifiedId] ?? null) : null;
+    if (existingPrev) {
+      if (existingPrev.statut_texte === 'Abrogé') {
+        this.previousTexteDecision.set('abrogate');
+        this.confirmedAbrogationForId.set(existingPrev.id_texte);
+      } else {
+        this.previousTexteDecision.set('keep');
+        this.confirmedAbrogationForId.set(null);
+      }
+    } else {
+      this.previousTexteDecision.set('');
+      this.confirmedAbrogationForId.set(null);
+    }
 
     this.form = {
       nom_reglementation: t ? t.nom_reglementation : '',
@@ -188,6 +212,181 @@ export class TexteFormComponent implements OnChanges {
       : '';
   }
 
+  documentUrlFor(filename: string): string {
+    return filename ? `./api/documents/${encodeURIComponent(filename)}` : '';
+  }
+
+  get candidatePreviousTextes(): Texte[] {
+    const currentId = this.texte?.id_texte ?? null;
+    return this.store.textes().filter((t) => currentId === null || t.id_texte !== currentId);
+  }
+
+  get siteRelatedTextes(): Texte[] {
+    const sids = this.effectiveSelectedSiteIds;
+    if (sids.length === 0) return [];
+    const sidSet = new Set<number>(sids);
+    const linkedIdStr = this.form.id_texte_modifie;
+
+    return this.candidatePreviousTextes
+      .filter((t) => this.store.getTexteSiteIds(t).some((sid) => sidSet.has(sid)))
+      .sort((a, b) => {
+        const aLinked = String(a.id_texte) === linkedIdStr ? 1 : 0;
+        const bLinked = String(b.id_texte) === linkedIdStr ? 1 : 0;
+        if (bLinked !== aLinked) return bLinked - aLinked;
+
+        const aActive = a.statut_texte !== 'Abrogé' && a.statut_texte !== 'Annulé' ? 1 : 0;
+        const bActive = b.statut_texte !== 'Abrogé' && b.statut_texte !== 'Annulé' ? 1 : 0;
+        if (bActive !== aActive) return bActive - aActive;
+
+        const dateA = a.date_entree_vigueur || a.date_publication || a.date_signature || '';
+        const dateB = b.date_entree_vigueur || b.date_publication || b.date_signature || '';
+        if (dateB !== dateA) return dateB.localeCompare(dateA);
+        return b.id_texte - a.id_texte;
+      });
+  }
+
+  get otherCandidateTextes(): Texte[] {
+    const siteRelatedIds = new Set<number>(this.siteRelatedTextes.map((t) => t.id_texte));
+    if (siteRelatedIds.size === 0) return this.candidatePreviousTextes;
+    return this.candidatePreviousTextes.filter((t) => !siteRelatedIds.has(t.id_texte));
+  }
+
+  get selectedModifiedTexte(): Texte | null {
+    const raw = (this.form.id_texte_modifie || '').trim();
+    if (!raw) return null;
+    const id = Number(raw);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    return this.store.textesById()[id] ?? null;
+  }
+
+  get isSelectedModifiedInSiteList(): boolean {
+    const mod = this.selectedModifiedTexte;
+    if (!mod) return false;
+    return this.siteRelatedTextes.some((t) => t.id_texte === mod.id_texte);
+  }
+
+  get isPreviousAlreadyAbrogated(): boolean {
+    return this.selectedModifiedTexte?.statut_texte === 'Abrogé';
+  }
+
+  get canAbrogatePreviousTexte(): boolean {
+    const prev = this.selectedModifiedTexte;
+    return Boolean(prev && prev.statut_texte !== 'Abrogé' && prev.can_edit !== false);
+  }
+
+  sharedSitesForTexte(t: Texte): string[] {
+    const selectedSet = new Set<number>(this.effectiveSelectedSiteIds);
+    const sites = this.store.getTexteSites(t).filter((s) => selectedSet.has(s.id_site));
+    return sites.map((s) => s.nom_site);
+  }
+
+  isLinkedAsPrevious(t: Texte): boolean {
+    return this.form.id_texte_modifie === String(t.id_texte);
+  }
+
+  isTexteDetailExpanded(t: Texte): boolean {
+    const map = this.expandedTexteDetailIds();
+    if (Object.prototype.hasOwnProperty.call(map, t.id_texte)) {
+      return Boolean(map[t.id_texte]);
+    }
+    return this.siteRelatedTextes.length === 1 || this.isLinkedAsPrevious(t);
+  }
+
+  toggleSiteTextesPanel(): void {
+    this.siteTextesPanelOpen.update((v) => !v);
+  }
+
+  toggleTexteDetail(idTexte: number, currentExpanded: boolean): void {
+    this.expandedTexteDetailIds.update((m) => ({
+      ...m,
+      [idTexte]: !currentExpanded,
+    }));
+  }
+
+  toggleExternalPreviousDetail(): void {
+    this.externalPreviousDetailOpen.update((v) => !v);
+  }
+
+  linkPreviousTexte(idTexte: number): void {
+    this.expandedTexteDetailIds.update((m) => ({ ...m, [idTexte]: true }));
+    void this.onModifiedTexteChange(String(idTexte));
+  }
+
+  unlinkPreviousTexte(): void {
+    void this.onModifiedTexteChange('');
+  }
+
+  setPreviousTexteDecision(decision: 'abrogate' | 'keep'): void {
+    this.previousTexteDecision.set(decision);
+    if (decision === 'keep') {
+      this.confirmedAbrogationForId.set(null);
+    }
+  }
+
+  async onModifiedTexteChange(rawValue: string): Promise<void> {
+    const val = (rawValue || '').trim();
+    this.form.id_texte_modifie = val;
+    this.confirmedAbrogationForId.set(null);
+
+    if (!val) {
+      this.previousTexteDecision.set('');
+      return;
+    }
+
+    const prev = this.selectedModifiedTexte;
+    if (!prev) {
+      this.previousTexteDecision.set('');
+      return;
+    }
+
+    if (prev.statut_texte === 'Abrogé') {
+      this.previousTexteDecision.set('abrogate');
+      this.confirmedAbrogationForId.set(prev.id_texte);
+      return;
+    }
+
+    if (prev.can_edit === false) {
+      this.previousTexteDecision.set('keep');
+      return;
+    }
+
+    this.previousTexteDecision.set('');
+    await this.promptPreviousTexteAbrogation(prev);
+  }
+
+  private async promptPreviousTexteAbrogation(
+    prev: Texte,
+  ): Promise<'confirm' | 'alternate' | 'dismiss'> {
+    const detailParts: string[] = [];
+    if (prev.type_texte) detailParts.push(prev.type_texte);
+    if (prev.titre_texte) detailParts.push(prev.titre_texte);
+    if (prev.ref) detailParts.push(`Réf. ${prev.ref}`);
+
+    const choice = await this.ui.confirmChoice({
+      title: 'Abrogation du texte précédent ?',
+      message:
+        `Vous rattachez ce texte au texte antérieur #${prev.id_texte} « ${prev.nom_reglementation} » ` +
+        `(statut actuel : « ${prev.statut_texte} »). Confirmez-vous si ce texte précédent est abrogé ou non :`,
+      detail: detailParts.length > 0 ? detailParts.join(' — ') : undefined,
+      confirmLabel: 'Le texte précédent est abrogé',
+      alternateLabel: "Le texte précédent n'est pas abrogé",
+      danger: false,
+    });
+
+    if (this.form.id_texte_modifie !== String(prev.id_texte)) {
+      return 'dismiss';
+    }
+
+    if (choice === 'confirm') {
+      this.previousTexteDecision.set('abrogate');
+      this.confirmedAbrogationForId.set(prev.id_texte);
+    } else if (choice === 'alternate') {
+      this.previousTexteDecision.set('keep');
+      this.confirmedAbrogationForId.set(null);
+    }
+    return choice;
+  }
+
   isSiteSelected(idSite: number): boolean {
     return this.selectedSiteIds.includes(idSite);
   }
@@ -288,6 +487,24 @@ export class TexteFormComponent implements OnChanges {
       return;
     }
 
+    const prev = this.selectedModifiedTexte;
+    if (prev && this.canAbrogatePreviousTexte) {
+      const needsChoice = this.previousTexteDecision() === '';
+      const needsAbrogationConfirm =
+        this.previousTexteDecision() === 'abrogate' &&
+        this.confirmedAbrogationForId() !== prev.id_texte;
+
+      if (needsChoice || needsAbrogationConfirm) {
+        const outcome = await this.promptPreviousTexteAbrogation(prev);
+        if (outcome === 'dismiss') {
+          return;
+        }
+      }
+    }
+
+    const abrogerPrecedent = Boolean(
+      prev && this.canAbrogatePreviousTexte && this.previousTexteDecision() === 'abrogate',
+    );
     const couvreSiteEntier = Boolean(this.form.couvre_site_entier && siteIds.length > 0);
     const payload: TextePayload = {
       nom_reglementation: this.form.nom_reglementation.trim(),
@@ -311,6 +528,7 @@ export class TexteFormComponent implements OnChanges {
       date_publication: this.form.date_publication,
       date_entree_vigueur: this.form.date_entree_vigueur,
       id_texte_modifie: this.form.id_texte_modifie || null,
+      abroger_texte_precedent: abrogerPrecedent,
       auteur_saisie: this.form.auteur_saisie.trim(),
     };
 
@@ -325,10 +543,16 @@ export class TexteFormComponent implements OnChanges {
         await this.api.uploadTexteDocument(savedTexte.id_texte, this.selectedFile);
       }
 
+      const abrogationNote =
+        abrogerPrecedent && prev
+          ? ` Le texte antérieur #${prev.id_texte} (« ${prev.nom_reglementation} ») est désormais marqué « Abrogé ».`
+          : '';
+
       this.ui.showToast(
-        isEdit
+        (isEdit
           ? 'Modifications du texte enregistrées.'
-          : 'Texte réglementaire enregistré. Vous êtes désormais référent de ce texte.',
+          : 'Texte réglementaire enregistré. Vous êtes désormais référent de ce texte.') +
+          abrogationNote,
       );
 
       const fullSiteNote = couvreSiteEntier
@@ -338,8 +562,8 @@ export class TexteFormComponent implements OnChanges {
       const goToZones = await this.ui.confirm({
         title: "Passer à l'étape suivante — Zones",
         message: isEdit
-          ? `Les modifications du texte « ${savedTexte.nom_reglementation} » ont été enregistrées.${fullSiteNote} Souhaitez-vous passer à l'étape suivante pour vérifier ou définir les zones géographiques ?`
-          : `Le texte « ${savedTexte.nom_reglementation} » a bien été enregistré.${fullSiteNote} Souhaitez-vous passer à l'étape suivante pour définir les zones géographiques ?`,
+          ? `Les modifications du texte « ${savedTexte.nom_reglementation} » ont été enregistrées.${abrogationNote}${fullSiteNote} Souhaitez-vous passer à l'étape suivante pour vérifier ou définir les zones géographiques ?`
+          : `Le texte « ${savedTexte.nom_reglementation} » a bien été enregistré.${abrogationNote}${fullSiteNote} Souhaitez-vous passer à l'étape suivante pour définir les zones géographiques ?`,
         confirmLabel: 'Passer aux zones',
         cancelLabel: "Voir la vue d'ensemble",
         danger: false,

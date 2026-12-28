@@ -1208,8 +1208,22 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         return
 
             id_modifie = clean_int_or_none(data.get('id_texte_modifie'))
+            abroger_precedent = bool(data.get('abroger_texte_precedent', False))
             if id_modifie is not None:
                 if not self._check_texte_exists(conn, id_modifie):
+                    return
+                if abroger_precedent and not access.user_can_edit_texte(
+                    conn, user, id_modifie, scope=scope,
+                ):
+                    self._send_json(
+                        {
+                            'detail': (
+                                "Vous n'avez pas les droits de modification nécessaires "
+                                "pour abroger le texte antérieur sélectionné."
+                            )
+                        },
+                        code=403,
+                    )
                     return
 
             zone_ids = parse_int_list(data.get('zone_ids'))
@@ -1262,6 +1276,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 conn.execute(
                     'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
                     (tid, zid),
+                )
+            if id_modifie is not None and abroger_precedent:
+                conn.execute(
+                    'UPDATE t_texte SET statut_texte = %s, updated_at = NOW() WHERE id_texte = %s',
+                    ('Abrogé', id_modifie),
                 )
             if couvre_site_entier and site_ids:
                 self._ensure_full_site_zones(
@@ -1346,8 +1365,23 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                 else bool(existing.get('couvre_site_entier', False))
             )
 
-            if id_modifie is not None and not self._check_texte_exists(conn, id_modifie):
-                return
+            abroger_precedent = bool(data.get('abroger_texte_precedent', False))
+            if id_modifie is not None:
+                if not self._check_texte_exists(conn, id_modifie):
+                    return
+                if abroger_precedent and not access.user_can_edit_texte(
+                    conn, user, id_modifie, scope=scope,
+                ):
+                    self._send_json(
+                        {
+                            'detail': (
+                                "Vous n'avez pas les droits de modification nécessaires "
+                                "pour abroger le texte antérieur sélectionné."
+                            )
+                        },
+                        code=403,
+                    )
+                    return
 
             document = clean_str(data.get('document'), 300) if 'document' in data else existing['document']
             conn.execute(
@@ -1401,6 +1435,11 @@ class ZonagesHandler(BaseHTTPRequestHandler):
                         'INSERT INTO cor_texte_zone (id_texte, id_zone) VALUES (%s, %s) ON CONFLICT DO NOTHING',
                         (tid, zid),
                     )
+            if id_modifie is not None and abroger_precedent:
+                conn.execute(
+                    'UPDATE t_texte SET statut_texte = %s, updated_at = NOW() WHERE id_texte = %s',
+                    ('Abrogé', id_modifie),
+                )
             if couvre_site_entier and new_site_ids:
                 self._ensure_full_site_zones(
                     conn,

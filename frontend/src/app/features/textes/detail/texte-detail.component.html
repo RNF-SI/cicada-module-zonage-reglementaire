@@ -154,6 +154,45 @@
                   />
                 }
               </div>
+
+              @if (hasFiliationLinks()) {
+                <div class="meta-row meta-row--filiation">
+                  @if (modifiedTexte(); as modT) {
+                    <span class="meta-label">
+                      <i class="fi fi-rr-code-branch" aria-hidden="true"></i>
+                      {{ modT.statut_texte === 'Abrogé' ? 'Remplace / abroge :' : 'Modifie :' }}
+                    </span>
+                    <button
+                      type="button"
+                      class="hero-filiation-link"
+                      (click)="openModifiedTexte(modT.id_texte)"
+                    >
+                      <span>#{{ modT.id_texte }} — {{ modT.nom_reglementation }}</span>
+                      <span class="hero-filiation-link__status">{{ modT.statut_texte }}</span>
+                      <i class="fi fi-rr-arrow-small-right" aria-hidden="true"></i>
+                    </button>
+                  }
+                  @if (modifiedTexte() && succeedingTextes().length > 0) {
+                    <span class="meta-separator">|</span>
+                  }
+                  @if (succeedingTextes().length > 0) {
+                    <span class="meta-label">
+                      <i class="fi fi-rr-time-past" aria-hidden="true"></i>
+                      {{ t.statut_texte === 'Abrogé' ? 'Abrogé par :' : 'Modifié par :' }}
+                    </span>
+                    @for (nxt of succeedingTextes(); track nxt.id_texte) {
+                      <button
+                        type="button"
+                        class="hero-filiation-link"
+                        (click)="openModifiedTexte(nxt.id_texte)"
+                      >
+                        <span>#{{ nxt.id_texte }} — {{ nxt.nom_reglementation }}</span>
+                        <i class="fi fi-rr-arrow-small-right" aria-hidden="true"></i>
+                      </button>
+                    }
+                  }
+                </div>
+              }
             </div>
 
             <!-- Boutons d'actions cycle de vie (identiques à Plans de gestion) -->
@@ -337,6 +376,139 @@
               </div>
 
               <div class="accordions">
+                <!-- Accordéon 0 : Rattachement & filiation réglementaire (ouvert par défaut si lié) -->
+                @if (hasFiliationLinks()) {
+                  <div class="accordion-card" [class.expanded]="filiationAccordionOpen()">
+                    <button
+                      type="button"
+                      class="accordion-header"
+                      (click)="filiationAccordionOpen.update(v => !v)"
+                    >
+                      <span class="accordion-dot accordion-dot--primary" aria-hidden="true"></span>
+                      <span class="accordion-title accordion-title--primary">
+                        Rattachement &amp; filiation réglementaire
+                      </span>
+                      <i
+                        class="fi accordion-icon"
+                        [class.fi-rr-angle-small-down]="!filiationAccordionOpen()"
+                        [class.fi-rr-angle-small-up]="filiationAccordionOpen()"
+                        aria-hidden="true"
+                      ></i>
+                    </button>
+
+                    @if (filiationAccordionOpen()) {
+                      <div class="accordion-content">
+                        <div class="synthese-list">
+                          @if (modifiedTexte(); as modT) {
+                            <span class="synthese-section-label">
+                              {{ modT.statut_texte === 'Abrogé' ? 'TEXTE ANTÉRIEUR ABROGÉ / REMPLACÉ' : 'TEXTE ANTÉRIEUR MODIFIÉ' }}
+                            </span>
+                            <div
+                              class="synthese-item synthese-item--filiation"
+                              role="button"
+                              tabindex="0"
+                              (click)="openModifiedTexte(modT.id_texte)"
+                              (keydown.enter)="openModifiedTexte(modT.id_texte)"
+                            >
+                              <span class="synthese-filiation-icon" aria-hidden="true">
+                                <i class="fi fi-rr-code-branch"></i>
+                              </span>
+                              <div class="synthese-item-body">
+                                <div class="synthese-item-title-line">
+                                  <span class="mono synthese-filiation-id">#{{ modT.id_texte }}</span>
+                                  <span class="synthese-item-label">{{ modT.nom_reglementation }}</span>
+                                </div>
+                                @if (modT.titre_texte) {
+                                  <span class="synthese-item-sub">{{ modT.titre_texte }}</span>
+                                }
+                                <span class="synthese-filiation-meta">
+                                  @if (modT.type_texte) {
+                                    {{ modT.type_texte }} ·
+                                  }
+                                  @if (modT.ref) {
+                                    Réf. {{ modT.ref }} ·
+                                  }
+                                  @if (modT.date_entree_vigueur || modT.date_signature) {
+                                    {{ modT.date_entree_vigueur ? 'Vigueur : ' + ui.formatDate(modT.date_entree_vigueur) : 'Signé le ' + ui.formatDate(modT.date_signature) }} ·
+                                  }
+                                  {{ modT.nb_zones }} zone(s) · {{ modT.nb_dispositions }} disp.
+                                </span>
+                              </div>
+                              <div class="synthese-item-badges">
+                                @let modStCfg = ui.statutConfig(modT.statut_texte);
+                                <app-tag-badge
+                                  [variant]="modStCfg.variant"
+                                  [icon]="modStCfg.icon"
+                                  [label]="modStCfg.label"
+                                />
+                                <span class="synthese-goto-label">
+                                  <span>Consulter</span>
+                                  <i class="fi fi-rr-arrow-small-right" aria-hidden="true"></i>
+                                </span>
+                              </div>
+                            </div>
+                          }
+
+                          @if (succeedingTextes().length > 0) {
+                            <span
+                              class="synthese-section-label"
+                              [style.margin-top]="modifiedTexte() ? '10px' : '0'"
+                            >
+                              {{ t.statut_texte === 'Abrogé' ? 'ABROGÉ / REMPLACÉ PAR' : 'MODIFIÉ / COMPLÉTÉ PAR' }}
+                            </span>
+                            @for (nxt of succeedingTextes(); track nxt.id_texte) {
+                              <div
+                                class="synthese-item synthese-item--filiation"
+                                role="button"
+                                tabindex="0"
+                                (click)="openModifiedTexte(nxt.id_texte)"
+                                (keydown.enter)="openModifiedTexte(nxt.id_texte)"
+                              >
+                                <span class="synthese-filiation-icon" aria-hidden="true">
+                                  <i class="fi fi-rr-time-past"></i>
+                                </span>
+                                <div class="synthese-item-body">
+                                  <div class="synthese-item-title-line">
+                                    <span class="mono synthese-filiation-id">#{{ nxt.id_texte }}</span>
+                                    <span class="synthese-item-label">{{ nxt.nom_reglementation }}</span>
+                                  </div>
+                                  @if (nxt.titre_texte) {
+                                    <span class="synthese-item-sub">{{ nxt.titre_texte }}</span>
+                                  }
+                                  <span class="synthese-filiation-meta">
+                                    @if (nxt.type_texte) {
+                                      {{ nxt.type_texte }} ·
+                                    }
+                                    @if (nxt.ref) {
+                                      Réf. {{ nxt.ref }} ·
+                                    }
+                                    @if (nxt.date_entree_vigueur || nxt.date_signature) {
+                                      {{ nxt.date_entree_vigueur ? 'Vigueur : ' + ui.formatDate(nxt.date_entree_vigueur) : 'Signé le ' + ui.formatDate(nxt.date_signature) }} ·
+                                    }
+                                    {{ nxt.nb_zones }} zone(s) · {{ nxt.nb_dispositions }} disp.
+                                  </span>
+                                </div>
+                                <div class="synthese-item-badges">
+                                  @let nxtStCfg = ui.statutConfig(nxt.statut_texte);
+                                  <app-tag-badge
+                                    [variant]="nxtStCfg.variant"
+                                    [icon]="nxtStCfg.icon"
+                                    [label]="nxtStCfg.label"
+                                  />
+                                  <span class="synthese-goto-label">
+                                    <span>Consulter</span>
+                                    <i class="fi fi-rr-arrow-small-right" aria-hidden="true"></i>
+                                  </span>
+                                </div>
+                              </div>
+                            }
+                          }
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+
                 <!-- Accordéon 1 : Zones géographiques -->
                 <div class="accordion-card terra-cotta" [class.expanded]="zonesAccordionOpen()">
                   <button
@@ -639,8 +811,10 @@
                         }
                         @if (modifiedTexte(); as modT) {
                           <div class="legal-meta-full">
-                            <dt>Texte antérieur modifié / abrogé</dt>
-                            <dd>
+                            <dt>
+                              Texte antérieur {{ modT.statut_texte === 'Abrogé' ? 'abrogé / remplacé' : 'modifié' }}
+                            </dt>
+                            <dd style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                               <button
                                 type="button"
                                 class="btn-link-inline"
@@ -648,6 +822,12 @@
                               >
                                 #{{ modT.id_texte }} — {{ modT.nom_reglementation }}
                               </button>
+                              @let modStCfg = ui.statutConfig(modT.statut_texte);
+                              <app-tag-badge
+                                [variant]="modStCfg.variant"
+                                [icon]="modStCfg.icon"
+                                [label]="modStCfg.label"
+                              />
                             </dd>
                           </div>
                         }

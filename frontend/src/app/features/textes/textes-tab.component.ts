@@ -26,6 +26,17 @@ export class TextesTabComponent {
 
   readonly formOpen = signal<boolean>(false);
   readonly editingTexte = signal<Texte | null>(null);
+  readonly expandedLinkedPreviewKeys = signal<Record<string, boolean>>({});
+
+  readonly succeedingTextesMap = computed<Record<number, Texte[]>>(() => {
+    const map: Record<number, Texte[]> = {};
+    for (const t of this.store.textes()) {
+      if (t.id_texte_modifie) {
+        (map[t.id_texte_modifie] ??= []).push(t);
+      }
+    }
+    return map;
+  });
 
   readonly filteredTextes = computed<Texte[]>(() => {
     const q = this.filterQuery().trim().toLowerCase();
@@ -102,8 +113,31 @@ export class TextesTabComponent {
     }
   }
 
-  openTexte(texte: Texte): void {
+  openTexte(texte: Texte, event?: Event): void {
+    event?.stopPropagation();
     this.store.openTexteDetail(texte.id_texte, 'overview');
+  }
+
+  parentTexte(texte: Texte): Texte | null {
+    if (!texte.id_texte_modifie) return null;
+    return this.store.textesById()[texte.id_texte_modifie] ?? null;
+  }
+
+  succeedingTextes(texte: Texte): Texte[] {
+    return this.succeedingTextesMap()[texte.id_texte] ?? [];
+  }
+
+  isLinkedPreviewExpanded(rowId: number, linkedId: number): boolean {
+    return Boolean(this.expandedLinkedPreviewKeys()[`${rowId}:${linkedId}`]);
+  }
+
+  toggleLinkedPreview(rowId: number, linkedId: number, event: Event): void {
+    event.stopPropagation();
+    const key = `${rowId}:${linkedId}`;
+    this.expandedLinkedPreviewKeys.update((m) => ({
+      ...m,
+      [key]: !m[key],
+    }));
   }
 
   siteLabel(texte: Texte): string {
