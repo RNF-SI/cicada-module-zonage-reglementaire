@@ -3,6 +3,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import {
   ActiveRole,
   ActiviteZpf,
+  AttributTransversal,
   CicadaPlan,
   CicadaSite,
   Disposition,
@@ -15,7 +16,9 @@ import {
   ModuleAccess,
   ModuleContext,
   ModuleViewMode,
+  NomenclatureItem,
   PendingRoleRequestItem,
+  PratiqueAssociee,
   QualificatifRef,
   ReferentielPayload,
   RequestableOrganismeItem,
@@ -31,6 +34,7 @@ import { ApiService } from './api.service';
 import { UiService } from './ui.service';
 import { getCicadaHostOrigin, setCicadaHostOrigin } from '../utils/cicada-host';
 import { normalizeParenCount } from '../../shared/portees-logic';
+import { SearchIndex } from '../../shared/search-index';
 
 export const ZONE_COLORS = ['#025359', '#B74D5D', '#04854B', '#C97B2B', '#4E6B8A', '#8A4F7D'] as const;
 
@@ -219,6 +223,100 @@ export class ZonagesStoreService {
       map[t.id_texte] = t;
     }
     return map;
+  });
+
+  // Index de recherche français pré-calculés en mémoire (accents, pluriels, synonymes ZPF, fautes)
+  readonly activitesSearchIndex = computed<SearchIndex<ActiviteZpf>>(() => {
+    const acts = this.referentiel()?.activites_zpf ?? [];
+    return new SearchIndex(acts, (a) => [
+      { text: a.code, weight: 3.5 },
+      { text: a.libelle, weight: 3.0 },
+      { text: a.exemples, weight: 1.8 },
+      { text: a.definition, weight: 1.0 },
+      { text: (a.milieux || []).join(' '), weight: 1.1 },
+    ]);
+  });
+
+  readonly themesSearchIndex = computed<SearchIndex<NomenclatureItem>>(() => {
+    const themes = this.referentiel()?.nomenclatures?.THEME ?? [];
+    return new SearchIndex(themes, (t) => [
+      { text: t.label, weight: 3.0 },
+      { text: t.detail || '', weight: 1.2 },
+    ]);
+  });
+
+  readonly attributsTransversauxSearchIndex = computed<SearchIndex<AttributTransversal>>(() => {
+    const attrs = this.referentiel()?.attributs_transversaux ?? [];
+    return new SearchIndex(attrs, (a) => [
+      { text: `${a.code} ${a.valeur}`, weight: 3.0 },
+      { text: `${a.attribut} ${a.parent_valeur || ''} ${a.parent_code || ''}`, weight: 2.4 },
+      { text: a.description, weight: 1.3 },
+      { text: 'transversal', weight: 0.6 },
+    ]);
+  });
+
+  readonly pratiquesAssocieesSearchIndex = computed<SearchIndex<PratiqueAssociee>>(() => {
+    const pratiques = this.referentiel()?.pratiques_associees ?? [];
+    return new SearchIndex(pratiques, (p) => [
+      { text: `${p.code} ${p.valeur}`, weight: 3.0 },
+      { text: `${p.attribut} ${p.branche_label}`, weight: 2.2 },
+      { text: `${p.branche} pratique`, weight: 0.8 },
+    ]);
+  });
+
+  readonly textesSearchIndex = computed<SearchIndex<Texte>>(() => {
+    const textes = this.textes();
+    return new SearchIndex(textes, (t) => {
+      const siteNames =
+        this.getTexteSites(t)
+          .map((s) => s.nom_site)
+          .join(' ') ||
+        t.nom_site ||
+        '';
+      return [
+        { text: `${t.nom_reglementation} ${t.ref} #${t.id_texte}`, weight: 3.0 },
+        { text: t.titre_texte, weight: 2.4 },
+        { text: siteNames, weight: 2.0 },
+        { text: `${t.autorite} ${t.type_texte} ${t.type_reglementation} ${t.statut_texte}`, weight: 1.4 },
+      ];
+    });
+  });
+
+  readonly dispositionsSearchIndex = computed<SearchIndex<Disposition>>(() => {
+    const disps = this.dispositions();
+    const textesById = this.textesById();
+    // Lecture réactive du référentiel pour ré-indexer dès que les libellés ZPF sont chargés
+    void this.referentiel();
+    return new SearchIndex(disps, (d) => {
+      const portees = this.dispositionPortees(d);
+      const porteeCodes = portees.map((p) => p.code_portee).join(' ');
+      const zpfDetails = portees
+        .map((p) => {
+          if (p.type_portee === 'Activité') {
+            const act = this.zpfByCode()[p.code_portee];
+            return act ? `${act.libelle} ${act.exemples || ''}` : '';
+          }
+          if (p.type_portee === 'Qualificatif') {
+            const q = this.qualificatifsByCode()[p.code_portee];
+            return q ? `${q.attribut} ${q.parent_valeur || ''} ${q.valeur} ${q.description || ''}` : '';
+          }
+          return '';
+        })
+        .join(' ');
+      const attrsStr = (d.attributs || [])
+        .map((a) => `${a.attribut} ${a.valeur} ${a.code}`)
+        .join(' ');
+      const zoneNames = (d.zones || []).map((z) => z.nom_zone).join(' ');
+      const tName = textesById[d.id_texte]?.nom_reglementation || '';
+      return [
+        { text: this.dispositionPorteeSummary(d), weight: 3.0 },
+        { text: `${d.article} ${d.alinea || ''} ${this.formatArticleAlinea(d)} ${porteeCodes}`, weight: 2.6 },
+        { text: d.verbatim, weight: 2.2 },
+        { text: `${attrsStr} ${zpfDetails}`, weight: 1.8 },
+        { text: `${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre}`, weight: 1.5 },
+        { text: `${d.regime} ${tName} ${zoneNames}`, weight: 1.2 },
+      ];
+    });
   });
 
   isEmbeddedInCicada(): boolean {

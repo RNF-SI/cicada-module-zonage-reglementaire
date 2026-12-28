@@ -21,6 +21,12 @@ import { PorteesDisplayComponent } from '../../shared/components/disposition-log
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 import { zoneInsideOrIntersectsSite } from '../../shared/geo-spatial';
 import { attachBaseLayers, escapeHtml, getLeaflet } from '../../shared/map-layers';
+import {
+  SearchIndex,
+  matchesParsedQuery,
+  normalizeSearchText,
+  parseSearchQuery,
+} from '../../shared/search-index';
 
 export type RegimeGroupKey = '' | 'autorise' | 'reglemente' | 'interdit';
 
@@ -35,7 +41,8 @@ export interface PorteeOption {
   code: string;
   label: string;
   detail: string;
-  searchText: string;
+  exemples?: string;
+  definition?: string;
   usageCount: number;
   zoneCount: number;
 }
@@ -333,7 +340,6 @@ export class ExplorerMapComponent implements OnDestroy {
         code: t.code,
         label: t.label,
         detail: 'Thème transversal',
-        searchText: this.normalizeText(`${t.code} ${t.label} theme transversal`),
         usageCount: themeDispCounts[t.code] || 0,
         zoneCount: themeZoneSets[t.code]?.size || 0,
       });
@@ -345,15 +351,32 @@ export class ExplorerMapComponent implements OnDestroy {
         code: a.code,
         label: a.libelle,
         detail: a.exemples || a.definition || `Activité ZPF · Niveau ${a.niveau}`,
-        searchText: this.normalizeText(
-          `${a.code} ${a.libelle} ${a.exemples || ''} ${a.definition || ''}`,
-        ),
+        exemples: a.exemples,
+        definition: a.definition,
         usageCount: actDispCounts[a.code] || 0,
         zoneCount: actZoneSets[a.code]?.size || 0,
       });
     }
 
     return options;
+  });
+
+  // Index plein texte français sur l'ensemble des portées (Activités ZPF + Thèmes)
+  readonly porteeSearchIndex = computed<SearchIndex<PorteeOption>>(() => {
+    const all = this.allPorteeOptions();
+    return new SearchIndex(all, (o) =>
+      o.type === 'Thème'
+        ? [
+            { text: o.label, weight: 3.2 },
+            { text: 'theme transversal', weight: 0.8 },
+          ]
+        : [
+            { text: o.code, weight: 3.5 },
+            { text: o.label, weight: 3.0 },
+            { text: o.exemples || '', weight: 1.8 },
+            { text: o.definition || '', weight: 1.0 },
+          ],
+    );
   });
 
   // Options présentes dans les données (pour suggestions rapides)
@@ -368,10 +391,10 @@ export class ExplorerMapComponent implements OnDestroy {
     inData: PorteeOption[];
     referentiel: PorteeOption[];
   }>(() => {
-    const q = this.normalizeText(this.porteeInput().trim());
+    const rawQuery = this.porteeInput().trim();
     const all = this.allPorteeOptions();
 
-    if (!q) {
+    if (!rawQuery) {
       const inData = this.usedPorteeOptions();
       // Quelques activités populaires du référentiel si l'utilisateur n'a pas encore tapé
       const featuredCodes = new Set(['L.1.11.4', 'L.1.1.1', 'A.5.1', 'L.1.4', 'L.1.3.1', 'A.3']);
@@ -381,22 +404,25 @@ export class ExplorerMapComponent implements OnDestroy {
       return { inData, referentiel };
     }
 
-    const tokens = q.split(/\s+/).filter(Boolean);
-    const matched = all.filter((o) => tokens.every((tok) => o.searchText.includes(tok)));
+    const hits = this.porteeSearchIndex().search(rawQuery);
 
-    const inData = matched
-      .filter((o) => o.usageCount > 0)
-      .sort((a, b) => b.usageCount - a.usageCount || a.label.localeCompare(b.label, 'fr'))
-      .slice(0, 20);
+    const inData = hits
+      .filter((h) => h.item.usageCount > 0)
+      .sort(
+        (a, b) =>
+          Math.floor(b.score / 45) - Math.floor(a.score / 45) ||
+          b.item.usageCount - a.item.usageCount ||
+          b.score - a.score ||
+          a.item.label.localeCompare(b.item.label, 'fr'),
+      )
+      .slice(0, 20)
+      .map((h) => h.item);
 
-    const referentiel = matched
-      .filter((o) => o.usageCount === 0)
-      .sort((a, b) => {
-        const aStarts = this.normalizeText(a.label).startsWith(q) ? 0 : 1;
-        const bStarts = this.normalizeText(b.label).startsWith(q) ? 0 : 1;
-        return aStarts - bStarts || a.label.localeCompare(b.label, 'fr');
-      })
-      .slice(0, 30);
+    const referentiel = hits
+      .filter((h) => h.item.usageCount === 0)
+      .sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label, 'fr'))
+      .slice(0, 30)
+      .map((h) => h.item);
 
     return { inData, referentiel };
   });
@@ -464,7 +490,12 @@ export class ExplorerMapComponent implements OnDestroy {
     const texteIdStr = this.filterTexteId();
     const statut = this.filterStatut();
     const attrCode = this.filterAttributCode();
-    const normSearch = this.normalizeText(this.searchQuery().trim());
+    const rawSearch = this.searchQuery().trim();
+    const parsedSearch = parseSearchQuery(rawSearch);
+    const hasTextSearch = parsedSearch.tokens.length > 0;
+    const matchingDispsSet = hasTextSearch
+      ? this.store.dispositionsSearchIndex().matchingSet(rawSearch)
+      : null;
     const dispsById = this.dispositionsById();
 
     const hasDispFilter = this.hasDispositionFilter();
@@ -580,17 +611,8 @@ export class ExplorerMapComponent implements OnDestroy {
     };
 
     const matchesDispSearch = (d: Disposition): boolean => {
-      if (!normSearch) return true;
-      const tName = textesById[d.id_texte]?.nom_reglementation || '';
-      const attrStr = (d.attributs || []).map((a) => `${a.attribut} ${a.valeur}`).join(' ');
-      const porteeCodes = this.store
-        .dispositionPortees(d)
-        .map((p) => p.code_portee)
-        .join(' ');
-      const hay = this.normalizeText(
-        `${d.article} ${d.alinea || ''} ${this.store.formatArticleAlinea(d)} ${porteeCodes} ${this.store.dispositionPorteeSummary(d)} ${d.regime} ${d.verbatim} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre} ${attrStr} ${tName}`,
-      );
-      return hay.includes(normSearch);
+      if (!matchingDispsSet) return true;
+      return matchingDispsSet.has(d);
     };
 
     const selectedSite = siteIdStr ? sitesById[Number(siteIdStr)] ?? null : null;
@@ -671,11 +693,14 @@ export class ExplorerMapComponent implements OnDestroy {
         ) {
           return;
         }
-        if (normSearch) {
-          const zoneHay = this.normalizeText(
-            `${zone.nom_zone} ${zone.description || ''} ${visibleTextes.map((t) => t.nom_reglementation).join(' ')}`,
+        if (hasTextSearch) {
+          const zoneMatches = matchesParsedQuery(
+            parsedSearch,
+            zone.nom_zone,
+            zone.description,
+            visibleTextes.map((t) => t.nom_reglementation).join(' '),
           );
-          if (!zoneHay.includes(normSearch) && matchedDisps.length === 0) return;
+          if (!zoneMatches && matchedDisps.length === 0) return;
         }
       }
 
@@ -1181,10 +1206,7 @@ export class ExplorerMapComponent implements OnDestroy {
   }
 
   private normalizeText(text: string): string {
-    return text
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
+    return normalizeSearchText(text);
   }
 
   private uniqueRegimesOrdered(disps: Disposition[]): string[] {

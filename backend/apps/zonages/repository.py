@@ -15,6 +15,8 @@ from apps.core import access
 from apps.core.db import iso_dt
 from apps.core.http_utils import clean_int_or_none, clean_str
 
+from . import search_index
+
 VALID_TYPES_PORTEE = frozenset({'Activité', 'Thème', 'Qualificatif'})
 READ_TYPES_PORTEE = VALID_TYPES_PORTEE | frozenset({'Texte'})
 VALID_CONNECTORS = frozenset({'ET', 'OU'})
@@ -549,14 +551,44 @@ def list_dispositions(
         wheres.append('d.regime = %s')
         params.append(regime)
     if query:
-        like = f'%{query}%'
-        wheres.append(
-            '(d.code_portee ILIKE %s OR d.portees::text ILIKE %s '
-            'OR d.attributs::text ILIKE %s OR d.verbatim ILIKE %s '
-            'OR d.article ILIKE %s OR d.alinea ILIKE %s OR d.condition_autre ILIKE %s '
-            'OR d.condition_temporelle ILIKE %s)'
+        norm_q = search_index.normalize_search_text(query)
+        tsquery_expr = search_index.build_pg_tsquery_expr(query)
+        matched_codes = search_index.find_matching_referentiel_codes(query)
+
+        q_clauses: list[str] = []
+        if tsquery_expr:
+            q_clauses.append(
+                'f_disposition_search_vector('
+                'd.code_portee, d.portees, d.attributs, d.verbatim, '
+                'd.article, d.alinea, d.condition_temporelle, '
+                'd.condition_quantitative, d.condition_autre'
+                ") @@ to_tsquery('pg_catalog.french'::regconfig, %s)"
+            )
+            params.append(tsquery_expr)
+
+        like_val = f'%{norm_q or query.lower()}%'
+        q_clauses.append(
+            'f_unaccent_text('
+            "COALESCE(d.code_portee, '') || ' ' || COALESCE(d.portees::text, '') || ' ' || "
+            "COALESCE(d.attributs::text, '') || ' ' || COALESCE(d.verbatim, '') || ' ' || "
+            "COALESCE(d.article, '') || ' ' || COALESCE(d.alinea, '') || ' ' || "
+            "COALESCE(d.condition_temporelle, '') || ' ' || COALESCE(d.condition_quantitative, '') || ' ' || "
+            "COALESCE(d.condition_autre, '')"
+            ') LIKE %s'
         )
-        params.extend([like, like, like, like, like, like, like, like])
+        params.append(like_val)
+
+        if matched_codes:
+            q_clauses.append(
+                '(d.code_portee = ANY(%s) '
+                "OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(d.portees, '[]'::jsonb)) elem "
+                "WHERE elem->>'code_portee' = ANY(%s)) "
+                "OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(d.attributs, '[]'::jsonb)) attr "
+                "WHERE attr->>'code' = ANY(%s)))"
+            )
+            params.extend([matched_codes, matched_codes, matched_codes])
+
+        wheres.append('(' + ' OR '.join(q_clauses) + ')')
 
     if wheres:
         sql += ' WHERE ' + ' AND '.join(wheres)

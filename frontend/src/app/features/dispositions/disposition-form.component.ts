@@ -44,6 +44,7 @@ import {
   reorderConnectorSlot,
   reorderPorteeItem,
 } from '../../shared/portees-logic';
+import { normalizeSearchText } from '../../shared/search-index';
 
 type DragPayload =
   | { kind: 'portee'; index: number }
@@ -158,6 +159,23 @@ export class DispositionFormComponent implements OnChanges {
   dragState: DragPayload | null = null;
   dropHint: DropHint | null = null;
   hoveredParenKey: string | null = null;
+
+  private activitesMemo: { indexRef: unknown; query: string; result: ActiviteZpf[] } | null = null;
+  private themesMemo: { indexRef: unknown; query: string; result: NomenclatureItem[] } | null =
+    null;
+  private qualifsMemo: {
+    key: string;
+    attrsRef: unknown;
+    pratsRef: unknown;
+    result: QualificatifGroup[];
+  } | null = null;
+  private parentsMemo: {
+    indexRef: unknown;
+    idTexte: string;
+    editId: number | null;
+    query: string;
+    result: Disposition[];
+  } | null = null;
 
   ngOnChanges(): void {
     const { disposition, parent, multiParents, defaultZoneIds } = this.context || {};
@@ -362,18 +380,36 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   get filteredParentCandidates(): Disposition[] {
-    const q = this.parentSearch.trim().toLowerCase();
+    const q = this.parentSearch.trim();
     const candidates = this.parentCandidates;
     if (!q) return candidates;
-    return candidates.filter((c) => {
-      const porteesCodes = this.store
-        .dispositionPortees(c)
-        .map((p) => p.code_portee)
-        .join(' ');
-      const hay =
-        `${c.article} ${c.alinea || ''} ${this.store.formatArticleAlinea(c)} ${porteesCodes} ${this.store.dispositionPorteeSummary(c)} ${c.regime} ${c.verbatim}`.toLowerCase();
-      return hay.includes(q);
-    });
+
+    const dispIndex = this.store.dispositionsSearchIndex();
+    const editId = this.context.disposition?.id_disposition ?? null;
+    if (
+      this.parentsMemo &&
+      this.parentsMemo.indexRef === dispIndex &&
+      this.parentsMemo.idTexte === this.idTexte &&
+      this.parentsMemo.editId === editId &&
+      this.parentsMemo.query === q
+    ) {
+      return this.parentsMemo.result;
+    }
+
+    const candidateSet = new Set<Disposition>(candidates);
+    const result = dispIndex
+      .search(q)
+      .map((h) => h.item)
+      .filter((d) => candidateSet.has(d));
+
+    this.parentsMemo = {
+      indexRef: dispIndex,
+      idTexte: this.idTexte,
+      editId,
+      query: q,
+      result,
+    };
+    return result;
   }
 
   get allFilteredParentsSelected(): boolean {
@@ -785,12 +821,7 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   private normalizeSearchText(raw: string | null | undefined): string {
-    return (raw || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
+    return normalizeSearchText(raw);
   }
 
   private normalizeArticleKey(raw: string | null | undefined): string {
@@ -1204,19 +1235,35 @@ export class DispositionFormComponent implements OnChanges {
   }
 
   get filteredThemes(): NomenclatureItem[] {
-    const q = this.themeSearch.trim().toLowerCase();
+    const q = this.themeSearch.trim();
     const themes = this.store.referentiel()?.nomenclatures?.THEME ?? [];
     if (!q) return themes;
-    return themes.filter((t) => t.label.toLowerCase().includes(q));
+
+    const idx = this.store.themesSearchIndex();
+    if (this.themesMemo && this.themesMemo.indexRef === idx && this.themesMemo.query === q) {
+      return this.themesMemo.result;
+    }
+    const result = idx.filterRanked(q);
+    this.themesMemo = { indexRef: idx, query: q, result };
+    return result;
   }
 
   get filteredActivites(): ActiviteZpf[] {
-    const q = this.activiteSearch.trim().toLowerCase();
+    const q = this.activiteSearch.trim();
     const acts = this.store.referentiel()?.activites_zpf ?? [];
     if (!q) return acts;
-    return acts.filter((a) =>
-      `${a.code} ${a.libelle} ${a.definition} ${a.exemples}`.toLowerCase().includes(q),
-    );
+
+    const idx = this.store.activitesSearchIndex();
+    if (
+      this.activitesMemo &&
+      this.activitesMemo.indexRef === idx &&
+      this.activitesMemo.query === q
+    ) {
+      return this.activitesMemo.result;
+    }
+    const result = idx.filterRanked(q);
+    this.activitesMemo = { indexRef: idx, query: q, result };
+    return result;
   }
 
   get visibleActivites(): ActiviteZpf[] {
@@ -1231,48 +1278,99 @@ export class DispositionFormComponent implements OnChanges {
     const ref = this.store.referentiel();
     if (!ref) return [];
 
-    const q = this.qualificatifSearch.trim().toLowerCase();
-    const groups: QualificatifGroup[] = [];
-
-    const transMap: Record<string, QualificatifOption[]> = {};
-    for (const a of ref.attributs_transversaux || []) {
-      if (q) {
-        const hay =
-          `${a.code} ${a.attribut} ${a.parent_code || ''} ${a.parent_valeur || ''} ${a.valeur} ${a.description || ''} transversal`.toLowerCase();
-        if (!hay.includes(q)) continue;
-      }
-      (transMap[a.attribut] ??= []).push({ ...a, type: 'transversal' });
-    }
-    for (const [k, items] of Object.entries(transMap)) {
-      groups.push({ title: `Transversal · ${k}`, items });
-    }
-
+    const q = this.qualificatifSearch.trim();
     const selectedActs = this.selectedActiviteCodes;
-    const pratMap: Record<string, QualificatifOption[]> = {};
-    for (const p of ref.pratiques_associees || []) {
-      const matchBranch =
-        this.showAllPratiques ||
-        Boolean(q) ||
-        this.isPorteeSelected('Qualificatif', p.code) ||
-        selectedActs.some(
-          (c) =>
-            c === p.branche ||
-            c.startsWith(p.branche + '.') ||
-            p.branche.startsWith(c + '.'),
-        );
-      if (!matchBranch) continue;
-      if (q) {
-        const hay = `${p.code} ${p.attribut} ${p.valeur} ${p.branche} ${p.branche_label} pratique`.toLowerCase();
-        if (!hay.includes(q)) continue;
-      }
-      const key = `${p.branche_label} — ${p.attribut}`;
-      (pratMap[key] ??= []).push({ ...p, type: 'pratique' });
-    }
-    for (const [k, items] of Object.entries(pratMap)) {
-      groups.push({ title: `Pratique · ${k}`, items });
+    const selectedQualifsKey = this.selectedPortees
+      .filter((p) => p.type_portee === 'Qualificatif')
+      .map((p) => p.code_portee)
+      .join(',');
+    const attrsIdx = this.store.attributsTransversauxSearchIndex();
+    const pratsIdx = this.store.pratiquesAssocieesSearchIndex();
+    const memoKey = `${q}|${this.showAllPratiques ? '1' : '0'}|${selectedActs.join(',')}|${selectedQualifsKey}`;
+
+    if (
+      this.qualifsMemo &&
+      this.qualifsMemo.key === memoKey &&
+      this.qualifsMemo.attrsRef === attrsIdx &&
+      this.qualifsMemo.pratsRef === pratsIdx
+    ) {
+      return this.qualifsMemo.result;
     }
 
-    return groups;
+    if (!q) {
+      const groups: QualificatifGroup[] = [];
+      const transMap: Record<string, QualificatifOption[]> = {};
+      for (const a of ref.attributs_transversaux || []) {
+        (transMap[a.attribut] ??= []).push({ ...a, type: 'transversal' });
+      }
+      for (const [k, items] of Object.entries(transMap)) {
+        groups.push({ title: `Transversal · ${k}`, items });
+      }
+
+      const pratMap: Record<string, QualificatifOption[]> = {};
+      for (const p of ref.pratiques_associees || []) {
+        const matchBranch =
+          this.showAllPratiques ||
+          this.isPorteeSelected('Qualificatif', p.code) ||
+          selectedActs.some(
+            (c) =>
+              c === p.branche ||
+              c.startsWith(p.branche + '.') ||
+              p.branche.startsWith(c + '.'),
+          );
+        if (!matchBranch) continue;
+        const key = `${p.branche_label} — ${p.attribut}`;
+        (pratMap[key] ??= []).push({ ...p, type: 'pratique' });
+      }
+      for (const [k, items] of Object.entries(pratMap)) {
+        groups.push({ title: `Pratique · ${k}`, items });
+      }
+
+      this.qualifsMemo = { key: memoKey, attrsRef: attrsIdx, pratsRef: pratsIdx, result: groups };
+      return groups;
+    }
+
+    const scoredGroups: Array<{ title: string; maxScore: number; order: number; items: QualificatifOption[] }> = [];
+    let groupOrder = 0;
+
+    const transHitsByGroup = new Map<string, { maxScore: number; order: number; items: QualificatifOption[] }>();
+    for (const hit of attrsIdx.search(q)) {
+      const a = hit.item;
+      const title = `Transversal · ${a.attribut}`;
+      let entry = transHitsByGroup.get(title);
+      if (!entry) {
+        entry = { maxScore: hit.score, order: groupOrder++, items: [] };
+        transHitsByGroup.set(title, entry);
+      } else if (hit.score > entry.maxScore) {
+        entry.maxScore = hit.score;
+      }
+      entry.items.push({ ...a, type: 'transversal' });
+    }
+    for (const [title, entry] of transHitsByGroup.entries()) {
+      scoredGroups.push({ title, ...entry });
+    }
+
+    const pratHitsByGroup = new Map<string, { maxScore: number; order: number; items: QualificatifOption[] }>();
+    for (const hit of pratsIdx.search(q)) {
+      const p = hit.item;
+      const title = `Pratique · ${p.branche_label} — ${p.attribut}`;
+      let entry = pratHitsByGroup.get(title);
+      if (!entry) {
+        entry = { maxScore: hit.score, order: groupOrder++, items: [] };
+        pratHitsByGroup.set(title, entry);
+      } else if (hit.score > entry.maxScore) {
+        entry.maxScore = hit.score;
+      }
+      entry.items.push({ ...p, type: 'pratique' });
+    }
+    for (const [title, entry] of pratHitsByGroup.entries()) {
+      scoredGroups.push({ title, ...entry });
+    }
+
+    scoredGroups.sort((a, b) => b.maxScore - a.maxScore || a.order - b.order);
+    const result = scoredGroups.map(({ title, items }) => ({ title, items }));
+    this.qualifsMemo = { key: memoKey, attrsRef: attrsIdx, pratsRef: pratsIdx, result };
+    return result;
   }
 
   get submitButtonLabel(): string {

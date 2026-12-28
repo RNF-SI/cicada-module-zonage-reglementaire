@@ -16,6 +16,7 @@ import { ApiService } from '../../core/services/api.service';
 import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
+import { matchesParsedQuery, parseSearchQuery } from '../../shared/search-index';
 
 @Component({
   selector: 'app-texte-form',
@@ -157,11 +158,13 @@ export class TexteFormComponent implements OnChanges {
   }
 
   get filteredSelectableSites(): CicadaSite[] {
-    const q = this.normalizeText(this.siteSearch.trim());
+    const raw = this.siteSearch.trim();
     const list = this.selectableSites;
-    if (!q) return list;
+    if (!raw) return list;
+    const parsed = parseSearchQuery(raw);
+    if (!parsed.tokens.length) return list;
     return list.filter((s) =>
-      this.normalizeText(`${s.id_site} ${s.nom_site} ${s.type_site || ''} ${s.id_inpn || ''}`).includes(q),
+      matchesParsedQuery(parsed, String(s.id_site), s.nom_site, s.type_site, s.id_inpn),
     );
   }
 
@@ -422,13 +425,6 @@ export class TexteFormComponent implements OnChanges {
       }
     }
     return out;
-  }
-
-  private normalizeText(text: string): string {
-    return text
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
   }
 
   private applySelectedFile(file: File | null): void {
