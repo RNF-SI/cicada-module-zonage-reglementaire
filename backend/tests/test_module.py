@@ -34,7 +34,7 @@ from apps.referentiel import (  # noqa: E402
     get_referentiel_payload,
     list_cicada_referentiels,
 )
-from apps.zonages import views  # noqa: E402
+from apps.zonages import search_index, views  # noqa: E402
 from apps.zonages.geo_utils import validate_wgs84_geojson  # noqa: E402
 from config import settings  # noqa: E402
 
@@ -179,6 +179,10 @@ class LayoutAndSqlTests(unittest.TestCase):
         self.assertIn(f'"{settings.DB_SCHEMA}".t_texte', rendered)
         self.assertIn(f'"{settings.DB_SCHEMA}".t_zone', rendered)
         self.assertIn(f'"{settings.DB_SCHEMA}".t_disposition', rendered)
+        self.assertIn(f'"{settings.DB_SCHEMA}".f_unaccent_text', rendered)
+        self.assertIn(f'"{settings.DB_SCHEMA}".f_disposition_search_vector', rendered)
+        self.assertIn('idx_mod_disp_search_fts', rendered)
+        self.assertNotIn('CREATE EXTENSION', rendered.upper())
         self.assertNotIn('t_texte_access', rendered)
 
     def test_dockerfile_requires_access_and_hardening_contract(self) -> None:
@@ -204,6 +208,7 @@ class LayoutAndSqlTests(unittest.TestCase):
             src / 'app' / 'core' / 'services' / 'ui.service.ts',
             src / 'app' / 'core' / 'services' / 'zonages-store.service.ts',
             src / 'app' / 'shared' / 'map-layers.ts',
+            src / 'app' / 'shared' / 'search-index.ts',
             src / 'app' / 'shared' / 'components' / 'confirm-dialog' / 'confirm-dialog.component.ts',
             src / 'app' / 'shared' / 'components' / 'confirm-dialog' / 'confirm-dialog.component.html',
             src / 'app' / 'shared' / 'components' / 'toast' / 'toast.component.ts',
@@ -724,6 +729,17 @@ class _FakeConn:
                 target_tid = int(params[p_idx])
                 p_idx += 1
                 items = [d for d in items if int(d['id_texte']) == target_tid]
+            if 'f_unaccent_text(' in norm:
+                raw_q = next(
+                    (
+                        p[1:-1]
+                        for p in params[p_idx:]
+                        if isinstance(p, str) and len(p) >= 2 and p.startswith('%') and p.endswith('%')
+                    ),
+                    '',
+                )
+                if raw_q:
+                    items = [d for d in items if search_index.matches_disposition_row(d, raw_q)]
             return _FakeCursor(items)
         if norm.startswith('SELECT COUNT('):
             if 'FROM cor_texte_zone' in norm and 'WHERE tz.id_texte = %s' in norm:
@@ -3309,6 +3325,213 @@ class HttpPublicReadAndRoleWriteTests(unittest.TestCase):
             self.assertEqual(code_direct, 201)
             self.assertEqual(created_direct['id_texte_modifie'], 2)
             self.assertEqual(self.state['textes'][2]['statut_texte'], 'Abrogé')
+
+    def test_dispositions_search_index_inflections_synonyms_and_typos(self) -> None:
+        admin_hdrs = {
+            'X-Cicada-User-Id': '1',
+            'X-Cicada-User-Superadmin': '1',
+            'X-Cicada-User-Name': 'Super Admin',
+        }
+        with patch.object(db, 'get_conn', side_effect=lambda: _FakeConn(self.state)):
+            # 1. Disposition avec thème "Introduction d'animaux domestiques"
+            c1, res1 = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'portees': [
+                        {
+                            'type_portee': 'Thème',
+                            'code_portee': "Introduction d'animaux domestiques",
+                            'connecteur': None,
+                        }
+                    ],
+                    'regime': 'Interdit strict',
+                    'article': '4',
+                    'verbatim': "L'introduction des animaux domestiques est interdite dans le cœur.",
+                },
+            )
+            self.assertEqual(c1, 201)
+            d_anim = res1['created'][0]
+
+            # 2. Disposition avec activité ZPF A.1.3.1 et qualificatif ANI.1 (Bovin) sans texte explicite
+            c2, res2 = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'portees': [
+                        {'type_portee': 'Activité', 'code_portee': 'A.1.3.1', 'connecteur': None},
+                        {'type_portee': 'Qualificatif', 'code_portee': 'ANI.1', 'connecteur': 'ET'},
+                    ],
+                    'regime': 'Soumis à autorisation',
+                    'article': '5',
+                    'verbatim': 'Estive soumise à convention.',
+                },
+            )
+            self.assertEqual(c2, 201)
+            d_bovin = res2['created'][0]
+
+            # 3. Disposition sur les végétaux
+            c3, res3 = self._req(
+                'POST',
+                '/api/dispositions',
+                headers=admin_hdrs,
+                body={
+                    'id_texte': 1,
+                    'portees': [
+                        {
+                            'type_portee': 'Thème',
+                            'code_portee': 'Atteinte aux végétaux non cultivés',
+                            'connecteur': None,
+                        }
+                    ],
+                    'regime': 'Interdit strict',
+                    'article': '6',
+                    'verbatim': 'Tout prélèvement de végétaux est proscrit.',
+                },
+            )
+            self.assertEqual(c3, 201)
+            d_veg = res3['created'][0]
+
+            # "animal" (singulier) doit trouver "animaux" (pluriel) + le qualificatif Animaux (ANI.1)
+            code, res_animal = self._req('GET', '/api/dispositions?q=animal', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            found_ids = {item['id_disposition'] for item in res_animal['items']}
+            self.assertIn(d_anim['id_disposition'], found_ids)
+            self.assertIn(d_bovin['id_disposition'], found_ids)
+            self.assertNotIn(d_veg['id_disposition'], found_ids)
+
+            # Ligature œ -> "coeur" doit trouver "cœur" dans le verbatim
+            code, res_coeur = self._req('GET', '/api/dispositions?q=coeur', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            self.assertEqual(
+                [item['id_disposition'] for item in res_coeur['items']],
+                [d_anim['id_disposition']],
+            )
+
+            # Synonyme métier "vache" -> qualificatif ANI.1 (Bovin)
+            code, res_vache = self._req('GET', '/api/dispositions?q=vache', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            self.assertIn(
+                d_bovin['id_disposition'],
+                {item['id_disposition'] for item in res_vache['items']},
+            )
+
+            # Flexion "vegetal" (singulier sans accent) -> "végétaux"
+            code, res_veg = self._req('GET', '/api/dispositions?q=vegetal', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            self.assertIn(
+                d_veg['id_disposition'],
+                {item['id_disposition'] for item in res_veg['items']},
+            )
+
+            # Faute de frappe "aminaux" -> "animaux"
+            code, res_typo = self._req('GET', '/api/dispositions?q=aminaux', headers=admin_hdrs)
+            self.assertEqual(code, 200)
+            self.assertIn(
+                d_anim['id_disposition'],
+                {item['id_disposition'] for item in res_typo['items']},
+            )
+
+
+class SearchIndexUnitTests(unittest.TestCase):
+    def test_french_stemming_inflections_and_irregular_plurals(self) -> None:
+        pairs = [
+            ('animal', 'animaux'),
+            ('animal', 'animale'),
+            ('animal', 'animales'),
+            ('végétal', 'végétaux'),
+            ('végétal', 'végétales'),
+            ('végétal', 'végétation'),
+            ('minéral', 'minéraux'),
+            ('cheval', 'chevaux'),
+            ('travail', 'travaux'),
+            ('véhicule', 'véhicules'),
+            ('embarcation', 'embarcations'),
+            ('eau', 'eaux'),
+            ('feu', 'feux'),
+            ('bateau', 'bateaux'),
+            ('oiseau', 'oiseaux'),
+            ('caillou', 'cailloux'),
+            ('sportif', 'sportives'),
+            ('récréatif', 'récréatives'),
+            ('extractif', 'extractives'),
+            ('lumineux', 'lumineuse'),
+            ('aérien', 'aériennes'),
+            ('naturel', 'naturelles'),
+            ('industriel', 'industrielles'),
+            ('forestier', 'forestières'),
+            ('pâturage', 'pâturer'),
+            ('stationnement', 'stationner'),
+            ('circulation', 'circuler'),
+            ('navigation', 'naviguer'),
+            ('cueillette', 'cueillir'),
+            ('débroussaillage', 'débroussaillement'),
+            ('randonnée', 'randonner'),
+        ]
+        for left, right in pairs:
+            s_left = search_index.stem_french(search_index.normalize_search_text(left))
+            s_right = search_index.stem_french(search_index.normalize_search_text(right))
+            self.assertEqual(
+                s_left,
+                s_right,
+                f'Racines différentes pour ({left!r} -> {s_left!r}) vs ({right!r} -> {s_right!r})',
+            )
+
+        # Pas de collision entre "animal" et "animation"
+        self.assertNotEqual(
+            search_index.stem_french('animal'),
+            search_index.stem_french('animation'),
+        )
+
+    def test_referentiel_zpf_search_precision_and_recall(self) -> None:
+        # "animal" remonte les thèmes/activités/qualificatifs sur les animaux, pas les animations scolaires
+        animal_codes = set(search_index.find_matching_referentiel_codes('animal'))
+        self.assertIn("Introduction d'animaux domestiques", animal_codes)
+        self.assertIn("Dérangement et atteinte aux animaux d'espèces non domestiques", animal_codes)
+        self.assertIn('L.1.1.2', animal_codes)
+        self.assertIn('L.1.5.1', animal_codes)
+        self.assertIn('ANI.1', animal_codes)
+        self.assertIn('ANI.8', animal_codes)
+        self.assertNotIn('K.1.1', animal_codes)
+
+        # Synonymes métier ZPF et variantes sans trait d'union / sans espaces
+        self.assertIn('ANI.7', search_index.find_matching_referentiel_codes('cheval'))
+        self.assertIn('L.1.2', search_index.find_matching_referentiel_codes('cheval'))
+        self.assertIn('ANI.1', search_index.find_matching_referentiel_codes('vache'))
+        self.assertIn('ANI.2', search_index.find_matching_referentiel_codes('mouton'))
+        self.assertIn('ANI.3', search_index.find_matching_referentiel_codes('chevre'))
+        self.assertIn('ATCHIEN.4', search_index.find_matching_referentiel_codes('aveugle'))
+        self.assertIn('Perturbation sonore', search_index.find_matching_referentiel_codes('bruit'))
+        self.assertIn('Perturbation lumineuse', search_index.find_matching_referentiel_codes('lumiere'))
+        self.assertIn(
+            'Circulation de véhicule terrestre motorisé',
+            search_index.find_matching_referentiel_codes('vehicules motorises'),
+        )
+        self.assertIn('L.1.3.6', search_index.find_matching_referentiel_codes('4x4'))
+        self.assertIn('PR.3.J.2.1', search_index.find_matching_referentiel_codes('ecopaturage'))
+        self.assertIn('A.3', search_index.find_matching_referentiel_codes('peche'))
+
+        # Fautes de frappe courantes vs mots valides proches ("avion" ne doit pas matcher "aviron")
+        self.assertIn('L.1.11.4', search_index.find_matching_referentiel_codes('bivouaque'))
+        self.assertIn('L.1.1.1', search_index.find_matching_referentiel_codes('randonee'))
+        self.assertIn('L.1.1.2', search_index.find_matching_referentiel_codes('aminaux'))
+        avion_codes = set(search_index.find_matching_referentiel_codes('avion'))
+        self.assertIn('H.1.5', avion_codes)
+        self.assertIn('Survol moto-propulsé', avion_codes)
+        self.assertNotIn('L.1.4.2', avion_codes)  # L.1.4.2 = Embarcation à rames (Aviron)
+
+    def test_pg_tsquery_builder_is_injection_safe(self) -> None:
+        expr = search_index.build_pg_tsquery_expr("d'animaux & (); -- 'véhicules' !")
+        self.assertTrue(expr)
+        self.assertNotIn("'", expr)
+        self.assertNotIn(';', expr)
+        self.assertNotIn('--', expr)
+        self.assertIn('animal:*', expr)
+        self.assertIn('vehicul:*', expr)
 
 
 if __name__ == '__main__':

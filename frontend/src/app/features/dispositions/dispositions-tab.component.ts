@@ -117,7 +117,8 @@ export class DispositionsTabComponent implements OnDestroy {
     const zid = this.store.dispFilterZoneId();
     const tp = this.filterPortee();
     const reg = this.filterRegime();
-    const q = this.filterQuery().trim().toLowerCase();
+    const q = this.filterQuery().trim();
+    const matchingDispsSet = q ? this.store.dispositionsSearchIndex().matchingSet(q) : null;
 
     const matches = (d: Disposition): boolean => {
       if (tid && d.id_texte !== Number(tid)) return false;
@@ -128,16 +129,7 @@ export class DispositionsTabComponent implements OnDestroy {
         if (!matchPortee && !matchLegacyQualif) return false;
       }
       if (reg && d.regime !== reg) return false;
-      if (q) {
-        const porteesCodes = this.store
-          .dispositionPortees(d)
-          .map((p) => p.code_portee)
-          .join(' ');
-        const attrsStr = (d.attributs || []).map((a) => `${a.attribut} ${a.valeur} ${a.code}`).join(' ');
-        const hay =
-          `${d.article} ${d.alinea || ''} ${this.store.formatArticleAlinea(d)} ${d.verbatim} ${porteesCodes} ${this.store.dispositionPorteeSummary(d)} ${attrsStr} ${d.condition_temporelle} ${d.condition_quantitative} ${d.condition_autre}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      if (matchingDispsSet && !matchingDispsSet.has(d)) return false;
       return true;
     };
 

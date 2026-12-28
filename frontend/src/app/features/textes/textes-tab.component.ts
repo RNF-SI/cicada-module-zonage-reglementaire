@@ -39,10 +39,11 @@ export class TextesTabComponent {
   });
 
   readonly filteredTextes = computed<Texte[]>(() => {
-    const q = this.filterQuery().trim().toLowerCase();
+    const q = this.filterQuery().trim();
     const st = this.filterStatut();
     const tp = this.filterType();
     const intFilter = this.store.integrationStatusFilter();
+    const matchingTextesSet = q ? this.store.textesSearchIndex().matchingSet(q) : null;
 
     return this.store.textes().filter((t) => {
       const locked = this.store.isTexteLocked(t);
@@ -50,11 +51,7 @@ export class TextesTabComponent {
       if (intFilter === 'in_progress' && locked) return false;
       if (st && t.statut_texte !== st) return false;
       if (tp && t.type_texte !== tp) return false;
-      if (q) {
-        const hay =
-          `${t.nom_reglementation} ${t.titre_texte} ${t.ref} ${t.autorite} ${t.type_reglementation} ${this.siteLabel(t)}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+      if (matchingTextesSet && !matchingTextesSet.has(t)) return false;
       return true;
     });
   });

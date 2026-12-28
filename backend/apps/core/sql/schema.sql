@@ -97,6 +97,71 @@ CREATE INDEX IF NOT EXISTS idx_mod_disp_texte ON "{{SCHEMA}}".t_disposition(id_t
 CREATE INDEX IF NOT EXISTS idx_mod_disp_parent ON "{{SCHEMA}}".t_disposition(id_disposition_parente);
 CREATE INDEX IF NOT EXISTS idx_mod_disp_groupe_exc ON "{{SCHEMA}}".t_disposition(id_groupe_exception);
 
+CREATE OR REPLACE FUNCTION "{{SCHEMA}}".f_unaccent_text(val TEXT)
+RETURNS TEXT
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+AS $$
+    SELECT translate(
+        replace(
+            replace(lower(COALESCE(val, '')), 'œ', 'oe'),
+            'æ',
+            'ae'
+        ),
+        'àâäáãåçéèêëíìîïñóòôöõúùûüýÿ',
+        'aaaaaaceeeeiiiinooooouuuuyy'
+    );
+$$;
+
+CREATE OR REPLACE FUNCTION "{{SCHEMA}}".f_disposition_search_vector(
+    p_code_portee TEXT,
+    p_portees JSONB,
+    p_attributs JSONB,
+    p_verbatim TEXT,
+    p_article TEXT,
+    p_alinea TEXT,
+    p_condition_temporelle TEXT,
+    p_condition_quantitative TEXT,
+    p_condition_autre TEXT
+)
+RETURNS tsvector
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+AS $$
+    SELECT to_tsvector(
+        'pg_catalog.french'::regconfig,
+        "{{SCHEMA}}".f_unaccent_text(
+            COALESCE(p_code_portee, '')
+            || ' ' || COALESCE(p_portees::text, '')
+            || ' ' || COALESCE(p_attributs::text, '')
+            || ' ' || COALESCE(p_verbatim, '')
+            || ' ' || COALESCE(p_article, '')
+            || ' ' || COALESCE(p_alinea, '')
+            || ' ' || COALESCE(p_condition_temporelle, '')
+            || ' ' || COALESCE(p_condition_quantitative, '')
+            || ' ' || COALESCE(p_condition_autre, '')
+        )
+    );
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_mod_disp_search_fts
+ON "{{SCHEMA}}".t_disposition
+USING GIN (
+    "{{SCHEMA}}".f_disposition_search_vector(
+        code_portee,
+        portees,
+        attributs,
+        verbatim,
+        article,
+        alinea,
+        condition_temporelle,
+        condition_quantitative,
+        condition_autre
+    )
+);
+
 CREATE TABLE IF NOT EXISTS "{{SCHEMA}}".cor_disposition_zone (
     id_disposition INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_disposition(id_disposition) ON DELETE CASCADE,
     id_zone INTEGER NOT NULL REFERENCES "{{SCHEMA}}".t_zone(id_zone) ON DELETE CASCADE,

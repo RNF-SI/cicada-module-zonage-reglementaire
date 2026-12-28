@@ -9,6 +9,7 @@ import { UiService } from '../../core/services/ui.service';
 import { ZonagesStoreService } from '../../core/services/zonages-store.service';
 import { isTrustedCicadaHostMessage } from '../../core/utils/cicada-host';
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
+import { SearchIndex } from '../../shared/search-index';
 
 export type RoleModalFilter = 'all' | 'site' | 'og';
 
@@ -27,22 +28,31 @@ export class RoleRequestModalComponent {
   readonly searchTerm = signal<string>('');
   readonly activeFilter = signal<RoleModalFilter>('all');
 
+  private readonly sitesSearchIndex = computed<SearchIndex<RequestableSiteItem>>(
+    () =>
+      new SearchIndex(this.store.requestableSites(), (s) => [
+        { text: `${s.nom_site} #${s.id_site}`, weight: 3.0 },
+        { text: s.nom_organisme, weight: 1.8 },
+      ]),
+  );
+
+  private readonly organismesSearchIndex = computed<SearchIndex<RequestableOrganismeItem>>(
+    () =>
+      new SearchIndex(this.store.requestableOrganismes(), (o) => [
+        { text: `${o.nom_organisme} #${o.id_organisme}`, weight: 3.0 },
+      ]),
+  );
+
   readonly filteredSites = computed<RequestableSiteItem[]>(() => {
-    const q = this.normalize(this.searchTerm().trim());
-    const list = this.store.requestableSites();
-    if (!q) return list;
-    return list.filter((s) =>
-      this.normalize(`${s.nom_site} ${s.nom_organisme} #${s.id_site}`).includes(q),
-    );
+    const q = this.searchTerm().trim();
+    if (!q) return this.store.requestableSites();
+    return this.sitesSearchIndex().filterRanked(q);
   });
 
   readonly filteredOrganismes = computed<RequestableOrganismeItem[]>(() => {
-    const q = this.normalize(this.searchTerm().trim());
-    const list = this.store.requestableOrganismes();
-    if (!q) return list;
-    return list.filter((o) =>
-      this.normalize(`${o.nom_organisme} #${o.id_organisme}`).includes(q),
-    );
+    const q = this.searchTerm().trim();
+    if (!q) return this.store.requestableOrganismes();
+    return this.organismesSearchIndex().filterRanked(q);
   });
 
   readonly showSitesSection = computed<boolean>(
@@ -91,12 +101,5 @@ export class RoleRequestModalComponent {
     if (data && typeof data === 'object' && data.type === 'cicada:host:access-requested') {
       void this.store.refreshAllData();
     }
-  }
-
-  private normalize(text: string): string {
-    return text
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
   }
 }

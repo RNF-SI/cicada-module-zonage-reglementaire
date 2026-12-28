@@ -26,6 +26,7 @@ import { ZONE_COLORS, ZonagesStoreService } from '../../core/services/zonages-st
 import { TagBadgeComponent } from '../../shared/components/tag-badge/tag-badge.component';
 import { zoneInsideOrIntersectsSite } from '../../shared/geo-spatial';
 import { attachBaseLayers, escapeHtml, getLeaflet } from '../../shared/map-layers';
+import { SearchIndex } from '../../shared/search-index';
 import { ZoneModalComponent, ZoneSavedEvent } from './zone-modal.component';
 
 const GEOMETRY_TYPE_LABELS: Record<string, string> = {
@@ -199,20 +200,21 @@ export class ZonesTabComponent implements OnDestroy {
     return [...inside, ...outside];
   });
 
-  // Zones affichées après recherche textuelle insensible aux accents
-  readonly displayedZones = computed<Zone[]>(() => {
+  readonly scopedZonesSearchIndex = computed<SearchIndex<Zone>>(() => {
     const zones = this.scopedZones();
-    const term = this.normalizeText(this.searchTerm().trim());
-    if (!term) return zones;
+    return new SearchIndex(zones, (z) => [
+      { text: `${z.nom_zone} #${z.id_zone}`, weight: 3.0 },
+      { text: z.description || '', weight: 1.8 },
+      { text: this.formatGeometryType(z), weight: 1.4 },
+      { text: (z.textes || []).map((t) => t.nom_reglementation).join(' '), weight: 1.5 },
+    ]);
+  });
 
-    return zones.filter(
-      (z) =>
-        this.normalizeText(z.nom_zone).includes(term) ||
-        this.normalizeText(z.description || '').includes(term) ||
-        this.normalizeText(this.formatGeometryType(z)).includes(term) ||
-        String(z.id_zone).includes(term) ||
-        (z.textes || []).some((t) => this.normalizeText(t.nom_reglementation).includes(term)),
-    );
+  // Zones affichées après recherche plein texte française (accents, ligatures, pluriels, fautes)
+  readonly displayedZones = computed<Zone[]>(() => {
+    const term = this.searchTerm().trim();
+    if (!term) return this.scopedZones();
+    return this.scopedZonesSearchIndex().filterPreservingOrder(term);
   });
 
   readonly paginatedZones = computed<Zone[]>(() => {
@@ -610,13 +612,6 @@ export class ZonesTabComponent implements OnDestroy {
     } catch (err) {
       this.ui.showToast(err instanceof Error ? err.message : 'Erreur lors de la suppression.', true);
     }
-  }
-
-  private normalizeText(text: string): string {
-    return text
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
   }
 
   private syncPageToZone(zoneId: number): void {
