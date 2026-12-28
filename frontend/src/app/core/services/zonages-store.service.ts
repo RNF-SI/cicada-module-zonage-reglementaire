@@ -405,7 +405,9 @@ export class ZonagesStoreService {
         seq: this.pipelineSeq,
       });
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!(section === 'dispositions' && opts?.focusDispositionId != null)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   switchTexteSection(
@@ -428,12 +430,9 @@ export class ZonagesStoreService {
       this.dispFilterZoneId.set('');
     }
     this.formResetSeq.update((v) => v + 1);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  setFocusedDisposition(dispositionId: number | null): void {
-    this.focusedDispositionId.set(dispositionId);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!(section === 'dispositions' && focusDispositionId !== null)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   clearFocusedDisposition(): void {

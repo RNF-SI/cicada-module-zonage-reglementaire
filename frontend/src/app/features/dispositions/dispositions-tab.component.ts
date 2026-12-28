@@ -1,4 +1,4 @@
-import { Component, Input, computed, effect, inject, signal } from '@angular/core';
+import { Component, ElementRef, Input, OnDestroy, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { Disposition, Texte, Zone } from '../../core/models/zonages.models';
@@ -30,10 +30,11 @@ interface DispositionGroup {
   ],
   templateUrl: './dispositions-tab.component.html',
 })
-export class DispositionsTabComponent {
+export class DispositionsTabComponent implements OnDestroy {
   readonly store = inject(ZonagesStoreService);
   readonly ui = inject(UiService);
   private readonly api = inject(ApiService);
+  private readonly hostRef: ElementRef<HTMLElement> = inject(ElementRef);
 
   readonly scopedTexteIdSig = signal<number | null>(null);
   readonly lockedSig = signal<boolean>(false);
@@ -55,7 +56,10 @@ export class DispositionsTabComponent {
 
   readonly selectedParentIds = signal<number[]>([]);
   readonly formContext = signal<DispositionFormContext | null>(null);
-  readonly showSiblingExceptions = signal<boolean>(false);
+  readonly highlightedDispositionId = signal<number | null>(null);
+
+  private scrollTimer: ReturnType<typeof setTimeout> | null = null;
+  private highlightTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly effectiveTexteFilterId = computed<string>(() => {
     const scoped = this.scopedTexteIdSig();
@@ -99,52 +103,6 @@ export class DispositionsTabComponent {
       map[d.id_disposition] = d;
     }
     return map;
-  });
-
-  readonly totalScopedDispositionsCount = computed<number>(() => {
-    const tid = this.effectiveTexteFilterId();
-    const all = this.store.dispositions();
-    if (!tid) return all.length;
-    const numericTid = Number(tid);
-    return all.filter((d) => d.id_texte === numericTid).length;
-  });
-
-  readonly focusedDisposition = computed<Disposition | null>(() => {
-    const id = this.store.focusedDispositionId();
-    if (id === null) return null;
-    const d = this.dispositionsById()[id] ?? null;
-    if (!d) return null;
-    const tid = this.effectiveTexteFilterId();
-    if (tid && d.id_texte !== Number(tid)) return null;
-    return d;
-  });
-
-  readonly focusedParent = computed<Disposition | null>(() => {
-    const focused = this.focusedDisposition();
-    if (!focused?.id_disposition_parente) return null;
-    return this.dispositionsById()[focused.id_disposition_parente] ?? null;
-  });
-
-  readonly focusedRelatedExceptions = computed<Disposition[]>(() => {
-    const focused = this.focusedDisposition();
-    if (!focused) return [];
-    const parent = this.focusedParent();
-    const all = this.store.dispositions();
-    if (parent) {
-      return all.filter(
-        (d) =>
-          d.id_disposition_parente === parent.id_disposition &&
-          d.id_disposition !== focused.id_disposition,
-      );
-    }
-    return all.filter((d) => d.id_disposition_parente === focused.id_disposition);
-  });
-
-  readonly otherDispositionsCount = computed<number>(() => {
-    const total = this.totalScopedDispositionsCount();
-    const focused = this.focusedDisposition();
-    if (!focused) return 0;
-    return Math.max(0, total - 1);
   });
 
   readonly validSelectedParentIds = computed<number[]>(() => {
@@ -238,21 +196,84 @@ export class DispositionsTabComponent {
     });
 
     effect(() => {
-      this.store.focusedDispositionId();
-      this.showSiblingExceptions.set(false);
+      const targetId = this.store.focusedDispositionId();
+      const groups = this.visibleGroups();
+      const isFormOpen = Boolean(this.formContext());
+      if (targetId === null || isFormOpen) return;
+
+      const existsInStore = Boolean(this.dispositionsById()[targetId]);
+      if (!existsInStore) {
+        if (this.store.dispositions().length > 0) {
+          this.scheduleClearFocus();
+        }
+        return;
+      }
+
+      const isVisible = groups.some(
+        (g) =>
+          g.root.id_disposition === targetId ||
+          g.kids.some((k) => k.id_disposition === targetId),
+      );
+      if (!isVisible) {
+        const hasActiveFilters = Boolean(
+          this.filterQuery().trim() ||
+            this.filterPortee() ||
+            this.filterRegime() ||
+            this.store.dispFilterZoneId(),
+        );
+        if (hasActiveFilters) {
+          setTimeout(() => {
+            this.filterQuery.set('');
+            this.filterPortee.set('');
+            this.filterRegime.set('');
+            this.store.dispFilterZoneId.set('');
+          }, 0);
+        } else {
+          this.scheduleClearFocus();
+        }
+        return;
+      }
+
+      this.scheduleScrollToDisposition(targetId);
     });
   }
 
-  focusDisposition(disp: Disposition): void {
-    this.store.setFocusedDisposition(disp.id_disposition);
+  ngOnDestroy(): void {
+    if (this.scrollTimer !== null) {
+      clearTimeout(this.scrollTimer);
+    }
+    if (this.highlightTimer !== null) {
+      clearTimeout(this.highlightTimer);
+    }
   }
 
-  clearFocus(): void {
-    this.store.clearFocusedDisposition();
+  private scheduleClearFocus(): void {
+    setTimeout(() => this.store.clearFocusedDisposition(), 0);
   }
 
-  toggleSiblingExceptions(): void {
-    this.showSiblingExceptions.update((v) => !v);
+  private scheduleScrollToDisposition(targetId: number): void {
+    if (this.scrollTimer !== null) {
+      clearTimeout(this.scrollTimer);
+    }
+    this.scrollTimer = setTimeout(() => {
+      this.scrollTimer = null;
+      const el = this.hostRef.nativeElement.querySelector<HTMLElement>(
+        `[data-disposition-id="${targetId}"]`,
+      );
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      this.highlightedDispositionId.set(targetId);
+      if (this.highlightTimer !== null) {
+        clearTimeout(this.highlightTimer);
+      }
+      this.highlightTimer = setTimeout(() => {
+        if (this.highlightedDispositionId() === targetId) {
+          this.highlightedDispositionId.set(null);
+        }
+        this.highlightTimer = null;
+      }, 3000);
+      this.store.clearFocusedDisposition();
+    }, 60);
   }
 
   isParentSelected(id: number): boolean {
@@ -341,14 +362,8 @@ export class DispositionsTabComponent {
   }
 
   async onFormSaved(ev: { clearSelection: boolean }): Promise<void> {
-    const ctx = this.formContext();
     if (ev.clearSelection) {
       this.selectedParentIds.set([]);
-    }
-    if (ctx && !ctx.disposition && !ctx.parent) {
-      this.store.clearFocusedDisposition();
-    } else if (ctx?.parent && this.focusedParent()?.id_disposition === ctx.parent.id_disposition) {
-      this.showSiblingExceptions.set(true);
     }
     this.closeForm();
     await this.store.refreshAllData();
@@ -363,18 +378,7 @@ export class DispositionsTabComponent {
     if (!ok) return;
 
     try {
-      const wasFocused = this.store.focusedDispositionId() === disp.id_disposition;
-      const wasFocusedParent = this.focusedParent()?.id_disposition === disp.id_disposition;
       await this.api.deleteDisposition(disp.id_disposition);
-      if (wasFocused) {
-        if (disp.id_disposition_parente) {
-          this.store.setFocusedDisposition(disp.id_disposition_parente);
-        } else {
-          this.store.clearFocusedDisposition();
-        }
-      } else if (wasFocusedParent) {
-        this.store.clearFocusedDisposition();
-      }
       await this.store.refreshAllData();
       this.ui.showToast('Disposition supprimée.');
     } catch (err) {

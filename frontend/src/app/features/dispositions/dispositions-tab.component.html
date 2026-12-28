@@ -14,11 +14,7 @@
         <h2 class="scoped-section-bar__title">
           <i class="fi fi-rr-list-check" aria-hidden="true"></i>
           <span>Dispositions &amp; Exceptions</span>
-          @if (focusedDisposition()) {
-            <span class="badge">1 / {{ totalScopedDispositionsCount() }}</span>
-          } @else {
-            <span class="badge">{{ visibleGroups().length }}</span>
-          }
+          <span class="badge">{{ visibleGroups().length }}</span>
         </h2>
       </div>
       <div class="scoped-section-bar__actions">
@@ -53,472 +49,6 @@
     </div>
   }
 
-  @if (focusedDisposition(); as focused) {
-    <!-- ================= VUE FOCALISÉE (EXCEPTION OU DISPOSITION CLIQUÉE) ================= -->
-    <div class="disp-focus-view">
-      <!-- Bandeau de focus avec retour rapide vers toutes les dispositions -->
-      <div class="disp-focus-banner" role="status">
-        <div class="disp-focus-banner__info">
-          <span
-            class="disp-focus-banner__icon"
-            [class.disp-focus-banner__icon--exception]="!!focusedParent()"
-            aria-hidden="true"
-          >
-            <i class="fi fi-rr-eye"></i>
-          </span>
-          <div>
-            <div class="disp-focus-banner__title">
-              @if (focusedParent(); as p) {
-                Exception sélectionnée
-                <span class="disp-focus-banner__sep">·</span>
-                <span class="muted">rattachée à : {{ store.dispositionPorteeSummary(p) }}</span>
-              } @else {
-                Disposition sélectionnée
-              }
-            </div>
-            @if (otherDispositionsCount() > 0) {
-              <div class="disp-focus-banner__sub">
-                Affichage ciblé pour faciliter la lecture ({{ otherDispositionsCount() }} autre{{ otherDispositionsCount() > 1 ? 's' : '' }} disposition{{ otherDispositionsCount() > 1 ? 's' : '' }} masquée{{ otherDispositionsCount() > 1 ? 's' : '' }}).
-              </div>
-            }
-          </div>
-        </div>
-
-        <div class="disp-focus-banner__actions">
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            (click)="clearFocus()"
-          >
-            <i class="fi fi-rr-list-check" aria-hidden="true"></i>
-            <span>Voir toutes les dispositions ({{ totalScopedDispositionsCount() }})</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Carte principale : la disposition / exception cliquée -->
-      <article
-        class="disp-focus-card"
-        [class.disp-focus-card--exception]="!!focusedParent()"
-      >
-        <div class="disp-focus-card__head">
-          <div class="disp-meta">
-            @if (focusedParent()) {
-              <span class="tag tag--terra">Exception</span>
-            } @else {
-              <span class="tag tag--primary">Règle principale</span>
-            }
-            @if (focused.article) {
-              <span class="tag tag--primary">{{ store.formatArticle(focused.article) }}</span>
-            }
-            @if (focused.alinea) {
-              <span class="tag tag--alinea">{{ store.formatAlinea(focused.alinea) }}</span>
-            }
-            <app-tag-badge [variant]="store.regimeVariant(focused.regime)" [label]="focused.regime" />
-          </div>
-
-          @if (focused.can_edit && !lockedSig() && !focused.is_locked) {
-            <div class="disp-actions">
-              @if (!focusedParent()) {
-                <button
-                  type="button"
-                  class="btn btn-terra btn-sm"
-                  (click)="openForm({ parent: focused })"
-                >
-                  <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
-                </button>
-              }
-              <button
-                type="button"
-                class="btn-icon-only"
-                title="Modifier la disposition"
-                aria-label="Modifier la disposition"
-                (click)="openForm({ disposition: focused })"
-              >
-                <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-              </button>
-              <button
-                type="button"
-                class="btn-icon-only btn-icon-only--danger"
-                title="Supprimer la disposition"
-                aria-label="Supprimer la disposition"
-                (click)="deleteDisposition(focused)"
-              >
-                <i class="fi fi-rr-trash" aria-hidden="true"></i>
-              </button>
-            </div>
-          }
-        </div>
-
-        <h3 class="disp-focus-card__title">
-          <app-portees-display [disposition]="focused" />
-        </h3>
-
-        @if (focused.verbatim) {
-          <div class="disp-verbatim disp-verbatim--featured">« {{ focused.verbatim }} »</div>
-        }
-
-        @if (focused.zones.length > 0) {
-          <div class="disp-zones disp-focus-card__tags">
-            @for (z of focused.zones; track z.id_zone) {
-              <span class="tag tag--zone">
-                <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
-                {{ z.nom_zone }}
-              </span>
-            }
-          </div>
-        }
-
-        @let focusedExtraAttrs = store.unlistedAttributs(focused);
-        @if (focusedExtraAttrs.length > 0) {
-          <div class="disp-attributs">
-            <app-attributs-display [attributs]="focusedExtraAttrs" />
-          </div>
-        }
-
-        @if (focused.condition_temporelle || focused.condition_quantitative || focused.condition_autre) {
-          <div class="disp-conditions disp-conditions--featured">
-            @if (focused.condition_temporelle) {
-              <span><strong>Période :</strong> {{ focused.condition_temporelle }}</span>
-            }
-            @if (focused.condition_quantitative) {
-              <span><strong>Quantité :</strong> {{ focused.condition_quantitative }}</span>
-            }
-            @if (focused.condition_autre) {
-              <span><strong>Conditions d'application :</strong> {{ focused.condition_autre }}</span>
-            }
-          </div>
-        }
-      </article>
-
-      <!-- Contexte : règle mère associée (quand l'élément ciblé est une exception) -->
-      @if (focusedParent(); as parent) {
-        <section class="disp-focus-context" aria-label="Règle mère associée">
-          <div class="disp-focus-context__header">
-            <span class="disp-focus-section-label">
-              Règle mère associée
-            </span>
-            <div class="disp-focus-context__actions">
-              <button
-                type="button"
-                class="btn-link-inline"
-                (click)="focusDisposition(parent)"
-              >
-                Voir cette règle
-              </button>
-              @if (parent.can_edit && !lockedSig() && !parent.is_locked) {
-                <button
-                  type="button"
-                  class="btn btn-terra btn-sm"
-                  (click)="openForm({ parent })"
-                >
-                  <i class="fi fi-rr-plus-small" aria-hidden="true"></i> Exception
-                </button>
-              }
-            </div>
-          </div>
-
-          <div class="disp-focus-context__body">
-            <div class="disp-meta">
-              @if (parent.article) {
-                <span class="tag tag--primary">{{ store.formatArticle(parent.article) }}</span>
-              }
-              @if (parent.alinea) {
-                <span class="tag tag--alinea">{{ store.formatAlinea(parent.alinea) }}</span>
-              }
-              <strong><app-portees-display [disposition]="parent" /></strong>
-              <app-tag-badge [variant]="store.regimeVariant(parent.regime)" [label]="parent.regime" />
-            </div>
-
-            @if (parent.verbatim) {
-              <div class="disp-verbatim">« {{ parent.verbatim }} »</div>
-            }
-
-            @if (parent.zones.length > 0) {
-              <div class="disp-zones">
-                @for (z of parent.zones; track z.id_zone) {
-                  <span class="tag tag--zone">
-                    <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
-                    {{ z.nom_zone }}
-                  </span>
-                }
-              </div>
-            }
-
-            @let parentExtraAttrs = store.unlistedAttributs(parent);
-            @if (parentExtraAttrs.length > 0) {
-              <div class="disp-attributs">
-                <app-attributs-display [attributs]="parentExtraAttrs" />
-              </div>
-            }
-
-            @if (parent.condition_temporelle || parent.condition_quantitative || parent.condition_autre) {
-              <div class="disp-conditions">
-                @if (parent.condition_temporelle) {
-                  <span><strong>Période :</strong> {{ parent.condition_temporelle }}</span>
-                }
-                @if (parent.condition_quantitative) {
-                  <span><strong>Quantité :</strong> {{ parent.condition_quantitative }}</span>
-                }
-                @if (parent.condition_autre) {
-                  <span><strong>Conditions d'application :</strong> {{ parent.condition_autre }}</span>
-                }
-              </div>
-            }
-          </div>
-        </section>
-
-        <!-- Autres exceptions de la même règle (repliées par défaut) -->
-        @if (focusedRelatedExceptions().length > 0) {
-          <section class="disp-focus-siblings">
-            <button
-              type="button"
-              class="disp-focus-siblings__toggle"
-              [attr.aria-expanded]="showSiblingExceptions()"
-              (click)="toggleSiblingExceptions()"
-            >
-              <span class="disp-focus-siblings__toggle-left">
-                <i
-                  class="fi"
-                  [class.fi-rr-angle-small-down]="showSiblingExceptions()"
-                  [class.fi-rr-angle-small-right]="!showSiblingExceptions()"
-                  aria-hidden="true"
-                ></i>
-                <span>
-                  Autres exceptions de la règle
-                  ({{ focusedRelatedExceptions().length }})
-                </span>
-              </span>
-              <span class="disp-focus-siblings__toggle-hint">
-                {{ showSiblingExceptions() ? 'Masquer' : 'Afficher' }}
-              </span>
-            </button>
-
-            @if (showSiblingExceptions()) {
-              <div class="disp-focus-siblings__list">
-                @for (sib of focusedRelatedExceptions(); track sib.id_disposition) {
-                  <div class="disp-row disp-row--exception">
-                    <div>
-                      <span
-                        title="Exception rattachée à la règle mère"
-                        style="color:var(--terra-cotta); font-weight:800;"
-                      >
-                        ↳
-                      </span>
-                    </div>
-
-                    <div>
-                      <div class="disp-meta">
-                        <span class="tag tag--terra">Exception</span>
-                        @if (sib.article) {
-                          <span class="tag tag--primary">{{ store.formatArticle(sib.article) }}</span>
-                        }
-                        @if (sib.alinea) {
-                          <span class="tag tag--alinea">{{ store.formatAlinea(sib.alinea) }}</span>
-                        }
-                        <strong><app-portees-display [disposition]="sib" /></strong>
-                        <app-tag-badge [variant]="store.regimeVariant(sib.regime)" [label]="sib.regime" />
-                      </div>
-
-                      @if (sib.verbatim) {
-                        <div class="disp-verbatim">« {{ sib.verbatim }} »</div>
-                      }
-
-                      @if (sib.zones.length > 0) {
-                        <div class="disp-zones">
-                          @for (z of sib.zones; track z.id_zone) {
-                            <span class="tag tag--zone">
-                              <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
-                              {{ z.nom_zone }}
-                            </span>
-                          }
-                        </div>
-                      }
-
-                      @let sibExtraAttrs = store.unlistedAttributs(sib);
-                      @if (sibExtraAttrs.length > 0) {
-                        <div class="disp-attributs">
-                          <app-attributs-display [attributs]="sibExtraAttrs" />
-                        </div>
-                      }
-
-                      @if (sib.condition_temporelle || sib.condition_quantitative || sib.condition_autre) {
-                        <div class="disp-conditions">
-                          @if (sib.condition_temporelle) {
-                            <span><strong>Période :</strong> {{ sib.condition_temporelle }}</span>
-                          }
-                          @if (sib.condition_quantitative) {
-                            <span><strong>Quantité :</strong> {{ sib.condition_quantitative }}</span>
-                          }
-                          @if (sib.condition_autre) {
-                            <span><strong>Conditions d'application :</strong> {{ sib.condition_autre }}</span>
-                          }
-                        </div>
-                      }
-                    </div>
-
-                    <div class="disp-actions">
-                      <button
-                        type="button"
-                        class="btn-icon-only"
-                        title="Afficher uniquement cette exception"
-                        aria-label="Afficher uniquement cette exception"
-                        (click)="focusDisposition(sib)"
-                      >
-                        <i class="fi fi-rr-eye" aria-hidden="true"></i>
-                      </button>
-                      @if (sib.can_edit && !lockedSig() && !sib.is_locked) {
-                        <button
-                          type="button"
-                          class="btn-icon-only"
-                          title="Modifier la disposition"
-                          aria-label="Modifier la disposition"
-                          (click)="openForm({ disposition: sib })"
-                        >
-                          <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-                        </button>
-                        <button
-                          type="button"
-                          class="btn-icon-only btn-icon-only--danger"
-                          title="Supprimer la disposition"
-                          aria-label="Supprimer la disposition"
-                          (click)="deleteDisposition(sib)"
-                        >
-                          <i class="fi fi-rr-trash" aria-hidden="true"></i>
-                        </button>
-                      }
-                    </div>
-                  </div>
-                }
-              </div>
-            }
-          </section>
-        }
-      } @else if (focusedRelatedExceptions().length > 0) {
-        <!-- Exceptions rattachées quand l'élément ciblé est une règle principale -->
-        <section class="disp-focus-siblings">
-          <div class="disp-focus-siblings__header">
-            <span class="disp-focus-section-label">
-              Exceptions rattachées à cette règle ({{ focusedRelatedExceptions().length }})
-            </span>
-          </div>
-          <div class="disp-focus-siblings__list">
-            @for (k of focusedRelatedExceptions(); track k.id_disposition) {
-              <div class="disp-row disp-row--exception">
-                <div>
-                  <span
-                    title="Exception rattachée à la règle mère"
-                    style="color:var(--terra-cotta); font-weight:800;"
-                  >
-                    ↳
-                  </span>
-                </div>
-
-                <div>
-                  <div class="disp-meta">
-                    <span class="tag tag--terra">Exception</span>
-                    @if (k.article) {
-                      <span class="tag tag--primary">{{ store.formatArticle(k.article) }}</span>
-                    }
-                    @if (k.alinea) {
-                      <span class="tag tag--alinea">{{ store.formatAlinea(k.alinea) }}</span>
-                    }
-                    <strong><app-portees-display [disposition]="k" /></strong>
-                    <app-tag-badge [variant]="store.regimeVariant(k.regime)" [label]="k.regime" />
-                  </div>
-
-                  @if (k.verbatim) {
-                    <div class="disp-verbatim">« {{ k.verbatim }} »</div>
-                  }
-
-                  @if (k.zones.length > 0) {
-                    <div class="disp-zones">
-                      @for (z of k.zones; track z.id_zone) {
-                        <span class="tag tag--zone">
-                          <i class="fi fi-rr-map-marker" aria-hidden="true"></i>
-                          {{ z.nom_zone }}
-                        </span>
-                      }
-                    </div>
-                  }
-
-                  @let kExtraAttrs = store.unlistedAttributs(k);
-                  @if (kExtraAttrs.length > 0) {
-                    <div class="disp-attributs">
-                      <app-attributs-display [attributs]="kExtraAttrs" />
-                    </div>
-                  }
-
-                  @if (k.condition_temporelle || k.condition_quantitative || k.condition_autre) {
-                    <div class="disp-conditions">
-                      @if (k.condition_temporelle) {
-                        <span><strong>Période :</strong> {{ k.condition_temporelle }}</span>
-                      }
-                      @if (k.condition_quantitative) {
-                        <span><strong>Quantité :</strong> {{ k.condition_quantitative }}</span>
-                      }
-                      @if (k.condition_autre) {
-                        <span><strong>Conditions d'application :</strong> {{ k.condition_autre }}</span>
-                      }
-                    </div>
-                  }
-                </div>
-
-                <div class="disp-actions">
-                  <button
-                    type="button"
-                    class="btn-icon-only"
-                    title="Afficher uniquement cette exception"
-                    aria-label="Afficher uniquement cette exception"
-                    (click)="focusDisposition(k)"
-                  >
-                    <i class="fi fi-rr-eye" aria-hidden="true"></i>
-                  </button>
-                  @if (k.can_edit && !lockedSig() && !k.is_locked) {
-                    <button
-                      type="button"
-                      class="btn-icon-only"
-                      title="Modifier la disposition"
-                      aria-label="Modifier la disposition"
-                      (click)="openForm({ disposition: k })"
-                    >
-                      <i class="fi fi-rr-pencil" aria-hidden="true"></i>
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-icon-only btn-icon-only--danger"
-                      title="Supprimer la disposition"
-                      aria-label="Supprimer la disposition"
-                      (click)="deleteDisposition(k)"
-                    >
-                      <i class="fi fi-rr-trash" aria-hidden="true"></i>
-                    </button>
-                  }
-                </div>
-              </div>
-            }
-          </div>
-        </section>
-      }
-
-      <!-- Pied de vue focalisée : bascule explicite vers l'ensemble des dispositions -->
-      @if (otherDispositionsCount() > 0) {
-        <div class="disp-focus-footer">
-          <span class="muted">
-            Besoin de parcourir les autres règles ou de filtrer ?
-          </span>
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm"
-            (click)="clearFocus()"
-          >
-            <i class="fi fi-rr-list-check" aria-hidden="true"></i>
-            <span>Afficher toutes les dispositions ({{ totalScopedDispositionsCount() }})</span>
-          </button>
-        </div>
-      }
-    </div>
-  } @else {
   <div class="toolbar">
     <div class="search-bar">
       <i class="fi fi-rr-search search-bar__icon" aria-hidden="true"></i>
@@ -621,7 +151,12 @@
         <div class="disp-group">
           <!-- Règle mère -->
           @let d = group.root;
-          <div class="disp-row">
+          <div
+            class="disp-row"
+            [attr.id]="'disposition-' + d.id_disposition"
+            [attr.data-disposition-id]="d.id_disposition"
+            [class.disp-row--highlighted]="highlightedDispositionId() === d.id_disposition"
+          >
             <div>
               @if (d.can_edit && !lockedSig() && !d.is_locked) {
                 <input
@@ -684,15 +219,6 @@
             </div>
 
             <div class="disp-actions">
-              <button
-                type="button"
-                class="btn-icon-only"
-                title="Afficher uniquement cette disposition"
-                aria-label="Afficher uniquement cette disposition"
-                (click)="focusDisposition(d)"
-              >
-                <i class="fi fi-rr-eye" aria-hidden="true"></i>
-              </button>
               @if (d.can_edit && !lockedSig() && !d.is_locked) {
                 <button
                   type="button"
@@ -725,7 +251,12 @@
 
           <!-- Exceptions rattachées -->
           @for (k of group.kids; track k.id_disposition) {
-            <div class="disp-row disp-row--exception">
+            <div
+              class="disp-row disp-row--exception"
+              [attr.id]="'disposition-' + k.id_disposition"
+              [attr.data-disposition-id]="k.id_disposition"
+              [class.disp-row--highlighted]="highlightedDispositionId() === k.id_disposition"
+            >
               <div>
                 <span
                   title="Exception rattachée à la règle mère"
@@ -786,15 +317,6 @@
               </div>
 
               <div class="disp-actions">
-                <button
-                  type="button"
-                  class="btn-icon-only"
-                  title="Afficher uniquement cette exception"
-                  aria-label="Afficher uniquement cette exception"
-                  (click)="focusDisposition(k)"
-                >
-                  <i class="fi fi-rr-eye" aria-hidden="true"></i>
-                </button>
                 @if (k.can_edit && !lockedSig() && !k.is_locked) {
                   <button
                     type="button"
@@ -834,7 +356,6 @@
         <span>Ajouter une disposition</span>
       </button>
     </div>
-  }
   }
 </div>
 }
